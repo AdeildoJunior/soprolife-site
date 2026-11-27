@@ -19,6 +19,7 @@ from .routers import (
     crm,
     funnel,
     whatsapp,
+    connect,
     eeg,
     finance,
     fiscal,
@@ -69,6 +70,7 @@ def create_app() -> FastAPI:
     app.include_router(crm.router, prefix=prefix)
     app.include_router(funnel.router, prefix=prefix)
     app.include_router(whatsapp.router, prefix=prefix)
+    app.include_router(connect.router, prefix=prefix)  # CONNECT-01: 404 até M15_CONNECT_ENABLED
     app.include_router(marketing.router, prefix=prefix)
     app.include_router(finance.router, prefix=prefix)
     app.include_router(profit.router, prefix=prefix)

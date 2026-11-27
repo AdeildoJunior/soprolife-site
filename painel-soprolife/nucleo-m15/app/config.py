@@ -79,6 +79,15 @@ class Settings(BaseSettings):
     # Stable HMAC key: rotates neither with Meta credentials nor login sessions.
     whatsapp_identity_key: SecretStr | None = Field(None, validation_alias="WHATSAPP_IDENTITY_KEY")
 
+    # CONNECT-01 — SoproLife Connect (caixa de entrada omnichannel).
+    # Desligado por padrão; nesta fase só existe o modo `simulation`, em
+    # memória de processo e recusado quando env=prod. Independente do
+    # receptor WhatsApp acima, que continua com seu próprio portão.
+    connect_enabled: bool = False
+    connect_mode: Literal["simulation"] = "simulation"
+    connect_sim_secret: SecretStr | None = None
+    connect_identity_key: SecretStr | None = None
+
     # Fiscal foundation: only the in-process mock has an implementation.
     nfse_enabled: bool = False
     nfse_environment: Literal["mock", "restricted", "production"] = "mock"

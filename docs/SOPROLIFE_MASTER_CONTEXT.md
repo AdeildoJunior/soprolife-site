@@ -9,7 +9,22 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-21 (home operacional; base `d22bdc7`).
+Última atualização: 2026-11-26 (SoproLife Connect CONNECT-01; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-01) — 26/11/2026
+
+Fundação omnichannel em `nucleo-m15/app/connect/` (adaptadores, contrato
+canônico, motor, Soprana determinística, diretório somente-leitura) e rotas
+`/connect/*`. **Desligado** (`M15_CONNECT_ENABLED=false`), só modo
+`simulation`, só memória de processo, recusado com `M15_ENV=prod`. Sem tabela,
+migration, envio, webhook Meta ou dado real. Reutiliza `exact_people`,
+consentimento WhatsApp, RBAC e `can_access_eeg`; nunca cria pessoa; uma
+correspondência por telefone é só sugestão; nada sai sem humano atribuído.
+O receptor `/integrations/whatsapp/*` (`w141126wa`) não foi alterado e segue
+descartando conteúdo. Ativação Meta bloqueada (perfil incompleto, portfólio
+não verificado, app em desenvolvimento, sem número de produção; coexistência
+exige Tech Provider/Solution Partner). Contrato, riscos e roadmap:
+[SoproLife Connect](SOPROLIFE_CONNECT.md). Skill: `soprolife-connect`.
 
 ## Home operacional — 21/11/2026
 
@@ -860,6 +875,7 @@ Skills do repositório (`.claude/skills/`, permanentes — não apagar/renomear)
 | `soprolife-vps-deploy-safe` | Deploy seguro via Tailscale, conferindo estado antes | Deploy na VPS |
 | `soprolife-review-pack` | Pacote de revisão para o GPT em `~/Documents/SoproLife/_REVISOES_GPT` | Ao fechar etapa que vai para revisão externa |
 | `soprolife-ai-orchestrator` | Divisão de papéis entre IAs; nunca duas IAs no mesmo diff | Ao decidir qual IA executa/revisa |
+| `soprolife-connect` | Connect omnichannel: contrato de canais, identidade, Soprana, saída humana, bloqueios Meta | Qualquer mudança em `app/connect/`, `/connect/*`, WhatsApp/Instagram/chat |
 
 Na branch `main` (site) existe também `soprolife-site-html-repair`, para
 reparo estrutural de HTML do site público.

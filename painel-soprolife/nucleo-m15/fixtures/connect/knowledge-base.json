@@ -1,0 +1,31 @@
+{
+  "_aviso": "Base FICTÍCIA de demonstração (CONNECT-01). 'approved_by' = fixture-ficticia NÃO é aprovação real. A base de produção exige revisão humana da SoproLife e da responsável técnica antes de status approved.",
+  "entries": [
+    {"id": "sl-boas-vindas", "version": 1, "status": "approved", "tenant": "soprolife", "intent": "boas_vindas",
+     "text": "Olá! Aqui é a equipe SoproLife. Recebemos sua mensagem e já vamos te atender. Como podemos ajudar?",
+     "approved_by": "fixture-ficticia", "approved_at": "2026-11-26"},
+    {"id": "sl-agendamento", "version": 1, "status": "retired", "tenant": "soprolife", "intent": "agendamento",
+     "text": "Versão antiga — não deve ser usada.",
+     "approved_by": "fixture-ficticia", "approved_at": "2026-11-20"},
+    {"id": "sl-agendamento", "version": 2, "status": "approved", "tenant": "soprolife", "intent": "agendamento",
+     "text": "Podemos ajudar com o agendamento. Um atendente vai confirmar com você os horários e locais disponíveis.",
+     "approved_by": "fixture-ficticia", "approved_at": "2026-11-26"},
+    {"id": "sl-agendamento", "version": 3, "status": "draft", "tenant": "soprolife", "intent": "agendamento",
+     "text": "Rascunho ainda não aprovado — não deve ser usado."},
+    {"id": "sl-clinica", "version": 1, "status": "approved", "tenant": "soprolife", "intent": "clinica",
+     "text": "Obrigado pela mensagem. Questões sobre saúde, exames ou medicamentos são respondidas pela nossa equipe. Vamos te encaminhar a um atendente.",
+     "approved_by": "fixture-ficticia", "approved_at": "2026-11-26"},
+    {"id": "sl-urgencia", "version": 1, "status": "approved", "tenant": "soprolife", "intent": "urgencia",
+     "text": "Se você está com sintomas fortes ou uma emergência, procure atendimento imediato ou ligue 192 (SAMU). Um atendente vai acompanhar sua mensagem.",
+     "approved_by": "fixture-ficticia", "approved_at": "2026-11-26"},
+    {"id": "sl-transferencia", "version": 1, "status": "approved", "tenant": "soprolife", "intent": "transferencia",
+     "text": "Certo! Vamos transferir você para um atendente.",
+     "approved_by": "fixture-ficticia", "approved_at": "2026-11-26"},
+    {"id": "sl-midia", "version": 1, "status": "approved", "tenant": "soprolife", "intent": "midia",
+     "text": "Recebemos seu arquivo. Um atendente vai verificar e responder.",
+     "approved_by": "fixture-ficticia", "approved_at": "2026-11-26"},
+    {"id": "eeg-boas-vindas", "version": 1, "status": "approved", "tenant": "eeglife", "intent": "boas_vindas",
+     "text": "Olá! Aqui é a equipe EEGLife. Recebemos sua mensagem e já vamos te atender.",
+     "approved_by": "fixture-ficticia", "approved_at": "2026-11-26"}
+  ]
+}
