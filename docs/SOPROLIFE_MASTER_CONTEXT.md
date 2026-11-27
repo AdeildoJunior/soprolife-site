@@ -9,7 +9,7 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-26 (SoproLife Connect CONNECT-01; base `77c8a5f`).
+Última atualização: 2026-11-27 (auditoria CONNECT-01-A; base `77c8a5f`).
 
 ## SoproLife Connect (CONNECT-01) — 26/11/2026
 
@@ -18,8 +18,11 @@ canônico, motor, Soprana determinística, diretório somente-leitura) e rotas
 `/connect/*`. **Desligado** (`M15_CONNECT_ENABLED=false`), só modo
 `simulation`, só memória de processo, recusado com `M15_ENV=prod`. Sem tabela,
 migration, envio, webhook Meta ou dado real. Reutiliza `exact_people`,
-consentimento WhatsApp, RBAC e `can_access_eeg`; nunca cria pessoa; uma
-correspondência por telefone é só sugestão; nada sai sem humano atribuído.
+consentimento WhatsApp por marca, RBAC e `can_access_eeg`. Uma
+correspondência por telefone é só sugestão; telefone compartilhado exige
+confirmação explícita de candidato elegível antes da resposta. O portão
+precede autenticação e parsing. O motor serializa operações dentro de um
+processo, expira conteúdo no acesso e exige humano atribuído para responder.
 O receptor `/integrations/whatsapp/*` (`w141126wa`) não foi alterado e segue
 descartando conteúdo. Ativação Meta bloqueada (perfil incompleto, portfólio
 não verificado, app em desenvolvimento, sem número de produção; coexistência

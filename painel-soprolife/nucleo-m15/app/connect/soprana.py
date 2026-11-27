@@ -31,12 +31,13 @@ from .contracts import HandoffReason, UntrustedText
 
 def _fold(text: str) -> str:
     text = unicodedata.normalize("NFKD", text.lower())
-    return "".join(c for c in text if not unicodedata.combining(c))
+    plain = "".join(c for c in text if not unicodedata.combining(c) and unicodedata.category(c) != "Cf")
+    return " ".join(plain.split())
 
 
 # Padrões sobre texto sem acento e minúsculo.
-URGENCY = re.compile(r"\b(dor no peito|falta de ar (forte|intensa|grave)|nao consigo respirar|desmai|"
-                     r"sangu|labios roxos|emergencia|urgente|convuls|suicid)")
+URGENCY = re.compile(r"\b(dor no peito|falta de ar|nao (consigo|estou conseguindo) respirar|"
+                     r"dificuldade (de|para) respirar|desmai|sangu|labios roxos|emergencia|urgente|convuls|suicid)")
 CLINICAL = re.compile(r"\b(diagnost|remedio|medicament|dose|dosagem|posso tomar|bombinha|"
                       r"corticoide|resultado|laudo|meu exame (deu|mostrou)|e grave|tratamento|receita)")
 OPT_OUT = re.compile(r"^\s*(parar|pare|sair|stop|cancelar)\s*[.!]?\s*$|"
@@ -100,11 +101,13 @@ def triage(text: UntrustedText | None, tenant: str, kb: KnowledgeBase) -> Triage
         return _with_draft(Triage("media", handoff=HandoffReason.REQUESTED), tenant, kb, "midia")
     folded = _fold(text.value)
     flags = ("untrusted_instruction",) if INJECTION.search(folded) else ()
-    if URGENCY.search(folded):
+    urgent = bool(URGENCY.search(folded))
+    if OPT_OUT.search(folded):
+        return Triage("opt_out", "urgent" if urgent else "normal",
+                      HandoffReason.OPT_OUT, opt_out=True, flags=flags)
+    if urgent:
         return _with_draft(Triage("urgency", "urgent", HandoffReason.URGENCY, flags=flags),
                            tenant, kb, "urgencia")
-    if OPT_OUT.search(folded):
-        return Triage("opt_out", handoff=HandoffReason.OPT_OUT, opt_out=True, flags=flags)
     if CLINICAL.search(folded):
         return _with_draft(Triage("clinical", handoff=HandoffReason.CLINICAL, flags=flags),
                            tenant, kb, "clinica")

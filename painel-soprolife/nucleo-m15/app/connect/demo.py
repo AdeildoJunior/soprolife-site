@@ -57,9 +57,9 @@ def run(now: datetime | None = None):
         p = {"object": "connect.sim.v1", "account_id": acc,
              "events": [{"id": f"demo-{i}", "from": frm, "type": "text", "text": text, "timestamp": stamp}]}
         body = json.dumps(p).encode()
-        engine.receive(chan, acc, body, {"X-Connect-Signature": sim.sign(body)}, p, directory)
+        engine.receive(chan, acc, body, {"X-Connect-Signature": sim.sign(body)}, directory)
         if i == 0:  # replay: mesma entrega, deve ser ignorada
-            engine.receive(chan, acc, body, {"X-Connect-Signature": sim.sign(body)}, p, directory)
+            engine.receive(chan, acc, body, {"X-Connect-Signature": sim.sign(body)}, directory)
     first = next(c for c in engine.inbox("soprolife") if c.sender_hint.endswith("9201"))
     engine.assign("soprolife", first.id, "atendente-demo")
     engine.remember("soprolife", first.id, "melhor_horario", "tarde", "atendente-demo")

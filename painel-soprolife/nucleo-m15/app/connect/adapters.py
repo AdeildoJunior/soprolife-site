@@ -74,7 +74,7 @@ class SimulatedAdapter:
         self._secret = secret
         self._identity_key = identity_key
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self.outbox: list[OutboundMessage] = []
+        self.sent_count = 0
 
     # -- autenticação dos bytes originais -------------------------------
     def sign(self, body: bytes) -> str:
@@ -104,7 +104,7 @@ class SimulatedAdapter:
                 raise AdapterError("simulation_requires_fictitious_identifier", 422)
             ident, hint = TransientIdentity(raw, "session"), "Web •••• " + raw[-4:]
         ref = keyed_digest(self._identity_key, "connect-sender-v1",
-                           f"{account.tenant}:{account.channel.value}:{account.account_id}:{raw}")
+                           f"{account.tenant}:{account.channel.value}:{account.account_id}:{ident.raw}")
         return ref, hint, ident
 
     def parse(self, payload: dict, account: ChannelAccount) -> list[ParsedInbound]:
@@ -124,15 +124,22 @@ class SimulatedAdapter:
             stamp = item.get("timestamp")
             if not isinstance(ext_id, str) or not 1 <= len(ext_id) <= 128:
                 continue
-            if not isinstance(raw, str) or kind not in SIM_TYPES:
+            if not isinstance(raw, str) or not isinstance(kind, str) or kind not in SIM_TYPES:
                 continue  # grupos, sistema, status e tipos novos: ignorados
             if isinstance(stamp, bool) or not isinstance(stamp, int):
                 continue
-            at = datetime.fromtimestamp(stamp, timezone.utc)
+            try:
+                at = datetime.fromtimestamp(stamp, timezone.utc)
+            except (OverflowError, OSError, ValueError):
+                continue
             if at > now:
                 continue
             ref, hint, ident = self._sender(account, raw)
             text = item.get("text") if kind == "text" else None
+            if isinstance(text, str) and any(0xD800 <= ord(char) <= 0xDFFF for char in text):
+                raise AdapterError("invalid_text_encoding", 422)
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in ext_id):
+                raise AdapterError("invalid_event_id", 422)
             out.append(ParsedInbound(InboundEvent(
                 tenant=account.tenant, channel=account.channel, account_id=account.account_id,
                 event_key=keyed_digest(self._identity_key, "connect-event-v1",
@@ -145,8 +152,8 @@ class SimulatedAdapter:
     def send(self, message: OutboundMessage) -> SendResult:
         if not message.approved_by:
             return SendResult(False, blocked_reason="human_approval_required")
-        self.outbox.append(message)
-        return SendResult(True, provider_ref=f"sim-out-{len(self.outbox):04d}")
+        self.sent_count += 1
+        return SendResult(True, provider_ref=f"sim-out-{self.sent_count:04d}")
 
 
 class MetaPendingAdapter:

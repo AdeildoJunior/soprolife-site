@@ -136,7 +136,7 @@ class OutboundMessage:
     channel: Channel
     account_id: str
     sender_ref: str
-    text: str
+    text: str = field(repr=False)
     approved_by: str        # user_id humano; obrigatório — não existe envio automático
     conversation_id: str
 
@@ -162,6 +162,8 @@ class IdentityLookup:
     status: IdentityStatus
     person_id: str | None = None
     candidates: int = 0
+    candidate_ids: tuple[str, ...] = field(default=(), repr=False)
+    archived_match: bool = False
 
 
 @dataclass(frozen=True)

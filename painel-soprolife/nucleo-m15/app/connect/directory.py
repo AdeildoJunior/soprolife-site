@@ -19,8 +19,10 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from .adapters import SIM_PHONE
 from .contracts import ContactPolicy, IdentityLookup, IdentityStatus, TransientIdentity
 
 
@@ -34,8 +36,8 @@ def _classify(ids: list[str]) -> IdentityLookup:
     if not ids:
         return IdentityLookup(IdentityStatus.UNKNOWN)
     if len(ids) == 1:
-        return IdentityLookup(IdentityStatus.SUGGESTED, ids[0], 1)
-    return IdentityLookup(IdentityStatus.AMBIGUOUS, None, len(ids))
+        return IdentityLookup(IdentityStatus.SUGGESTED, ids[0], 1, tuple(ids))
+    return IdentityLookup(IdentityStatus.AMBIGUOUS, candidates=2, candidate_ids=tuple(ids))
 
 
 class CoreDirectory:
@@ -57,40 +59,73 @@ class CoreDirectory:
             raise PermissionError("tenant_not_served_by_core_directory")
         if tenant != "eeglife" or not ids:
             return ids
-        from sqlalchemy import select
         from ..models import EegEnrollment
         enrolled = set(self.db.scalars(select(EegEnrollment.person_id).where(
             EegEnrollment.person_id.in_(ids), EegEnrollment.status == "ativo")))
         return [i for i in ids if i in enrolled]
 
     def lookup(self, tenant: str, identity: TransientIdentity) -> IdentityLookup:
+        self._scope(tenant, [])
         if identity.kind != "phone":
             # IGSID/sessão de chat não existem no cadastro: identificação humana.
             return IdentityLookup(IdentityStatus.UNKNOWN)
         from ..normalize import normalize_phone
+        from ..models import Person, PersonContact
         from ..services.whatsapp import exact_people
         phone = normalize_phone("+" + identity.raw.lstrip("+"))
         ids = [p.id for p in exact_people(self.db, phone)]
+        matching = select(Person.id).join(PersonContact).where(
+            PersonContact.valor_normalizado == phone, PersonContact.ativo.is_(True),
+            PersonContact.tipo.in_(("telefone", "whatsapp")),
+        ).distinct()
         if len(ids) > 1:
             # Compartilhado no cadastro corporativo continua ambíguo em
-            # qualquer marca: o recorte por vínculo não desfaz a dúvida.
-            self._scope(tenant, [])
-            return _classify(ids)
-        return _classify(self._scope(tenant, ids))
+            # qualquer marca. O receptor retorna até dois, mas a seleção
+            # humana pode usar qualquer candidato ativo da marca.
+            active = self.db.scalars(matching.where(
+                Person.arquivado.is_(False), Person.arquivado_em.is_(None),
+            )).all()
+            return IdentityLookup(IdentityStatus.AMBIGUOUS, candidates=2,
+                                  candidate_ids=tuple(self._scope(tenant, list(active))))
+        scoped = self._scope(tenant, ids)
+        if not scoped:
+            archived = self.db.scalars(matching.where(
+                or_(Person.arquivado.is_(True), Person.arquivado_em.is_not(None)),
+            )).all()
+            if self._scope(tenant, list(archived)):
+                return IdentityLookup(IdentityStatus.UNKNOWN, archived_match=True)
+        return _classify(scoped)
 
     def policy(self, tenant: str, person_id: str) -> ContactPolicy:
-        from ..models import Person
+        from ..models import EegEnrollment, Person
         from ..services.followup import whatsapp_consent_status
-        person = self.db.get(Person, person_id) if self._scope(tenant, [person_id]) else None
+        self._scope(tenant, [])
+        person = self.db.get(Person, person_id)
         if person is None:
             return ContactPolicy(do_not_contact=True, archived=True)
-        return ContactPolicy(whatsapp_consent_status(self.db, person_id),
+        if tenant == "eeglife":
+            enrollment = self.db.scalar(select(EegEnrollment).where(
+                EegEnrollment.person_id == person_id, EegEnrollment.status == "ativo",
+            ))
+            if enrollment is None:
+                return ContactPolicy(do_not_contact=True, archived=True)
+            consent = enrollment.consentimento_whatsapp
+        else:
+            consent = whatsapp_consent_status(self.db, person_id)
+        return ContactPolicy(consent,
                              bool(person.nao_contatar), bool(person.arquivado or person.arquivado_em))
 
     def exists(self, tenant: str, person_id: str) -> bool:
-        from ..models import Person
+        from ..models import Person, PersonContact
         person = self.db.get(Person, person_id) if self._scope(tenant, [person_id]) else None
-        return bool(person and not person.arquivado and not person.arquivado_em)
+        if not person or person.arquivado or person.arquivado_em:
+            return False
+        # A confirmação manual da API simulada também exige cadastro de teste.
+        phones = self.db.scalars(select(PersonContact.valor_normalizado).where(
+            PersonContact.person_id == person_id, PersonContact.ativo.is_(True),
+            PersonContact.tipo.in_(("telefone", "whatsapp")),
+        ))
+        return any(value and SIM_PHONE.fullmatch(value) for value in phones)
 
 
 class FixtureDirectory:

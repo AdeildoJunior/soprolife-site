@@ -20,7 +20,7 @@ O receptor WhatsApp oficial (`/integrations/whatsapp/*`, `w141126wa`) segue
 | Tabelas `whatsapp_peers`, `whatsapp_intakes`, `whatsapp_events` | migration `w141126wa` | Intocadas; CONNECT-02 decide se o intake vira ponte para conversas |
 | Funil (`leads`, `funnel_events`, `/funil/*`) | `services/funnel.py` | Integração futura via o próprio receptor; Connect não cria lead |
 | Pessoas, contatos, consentimentos, `nao_contatar`, arquivamento | `people`, `person_contacts`, `consents` | Lidos via `CoreDirectory` (somente leitura) |
-| Consentimento WhatsApp fail-closed | `services/followup.py::whatsapp_consent_status` | Reutilizado na política de saída |
+| Consentimento WhatsApp por marca | `services/followup.py::whatsapp_consent_status`, `eeg_enrollments.consentimento_whatsapp` | Política de saída lê a fonte da marca. `nao_contatar` e arquivamento continuam corporativos |
 | Cinco modelos do CRM + `wa.me` assistido | `services/crm.py::TEMPLATES`, `build_whatsapp_url` | Seguem como canal assistido; viram candidatos a templates Meta (CONNECT-05) |
 | Follow-up semestral | `services/crm.py::semestral_rows` | Futuro disparo por template **só** com consentimento e aprovação humana |
 | RBAC `admin ⊃ gestor ⊃ operacional ⊃ leitura`, `can_access_eeg` | `app/security.py` | Mesmas dependências nas rotas `/connect/*` |
@@ -60,9 +60,11 @@ o pacote com outro `ContactDirectory`, outra base e outro `tenant`.
 ### Estados da conversa
 
 `new → triage → awaiting_human → human_active → resolved` (`resolved → new`
-em nova mensagem). `blocked` é terminal no Connect: sair dele exige novo
-consentimento registrado no CRM. Transição fora da tabela `TRANSITIONS` é
-recusada.
+em nova mensagem). Eventos atrasados entram no histórico, preservam a
+ordem da triagem e podem sinalizar handoff ou bloquear por opt-out. `blocked`
+é terminal durante a simulação. Transições seguem `TRANSITIONS`. O atendente
+atribuído pode transferir ou encerrar a conversa ativa. Outra atribuição
+exige que a conversa volte à fila.
 
 ### Identidade
 
@@ -71,57 +73,70 @@ recusada.
 | nenhum cadastro | `unknown` | atendimento normal, sem dado pessoal |
 | exatamente um | `suggested` | **sugestão**; API não devolve `person_id` na lista |
 | mais de um (telefone compartilhado) | `ambiguous` | handoff `identity_required` |
-| ato humano sobre pessoa existente | `confirmed` | único estado que vincula |
+| ato humano sobre pessoa existente | `confirmed` | único estado que vincula. Havendo candidatos, só aceita um deles |
 
-Mensagem nunca cria pessoa. Para `eeglife`, só pessoas com `eeg_enrollments`
-ativo; telefone compartilhado no cadastro corporativo é ambíguo em qualquer
-marca. Instagram/chat (IGSID/sessão) sempre começam `unknown`.
+Mensagem nunca cria pessoa. A confirmação pela API simulada exige cadastro
+com contato ativo de teste. Para `eeglife`, o vínculo `eeg_enrollments`
+precisa estar ativo. Telefone compartilhado no cadastro corporativo sinaliza
+`ambiguous` em qualquer marca e exige confirmação antes da resposta. A
+confirmação só aceita candidatos da marca e a API oculta a referência quando
+o cadastro deixa de ser elegível. A forma do telefone com e sem `+` usa a
+mesma conversa. Instagram e chat começam como `unknown`.
 
 ### Soprana (nesta fase)
 
 Triagem determinística; não é LLM, não envia, não diagnostica, não prescreve.
-Prioridade: urgência → opt-out → clínica → instrução suspeita → pedido de
-humano → agendamento → geral. Urgência, clínica, mídia e instrução suspeita
-sempre transferem. Rascunho só de entrada `approved` (maior versão; `draft` e
+O opt-out bloqueia mesmo quando a mesma mensagem sinaliza urgência, que
+continua visível na fila. Os demais sinais seguem a ordem urgência,
+clínica, instrução suspeita, pedido de humano, agendamento e geral.
+Urgência, clínica, mídia e instrução suspeita encaminham ao atendimento
+humano ou sinalizam a conversa já assumida. Rascunho só de entrada
+`approved` (maior versão; `draft` e
 `retired` nunca), com evidência `approved_by`/`approved_at`. Texto do contato
 é `UntrustedText`: lido por expressões fixas, nunca concatenado a instrução,
 `repr` sem conteúdo.
 
 ### Saída (sempre humana)
 
-`reply` exige: conversa `human_active` atribuída ao mesmo usuário; sem
-`blocked`; pessoa (sugerida ou confirmada) não arquivada, sem `nao_contatar`
-e consentimento ≠ `revogado`; janela de 24 h desde a última mensagem do
-contato (fora dela: `service_window_closed_template_required`). Consentimento
-`desconhecido` **permite responder** a quem escreveu primeiro (resposta
-solicitada, não campanha) — decisão a validar na auditoria. Envio proativo
-(semestral, campanhas) continua exigindo `concedido` e fica para CONNECT-05.
+`reply` exige conversa `human_active` atribuída ao mesmo usuário e janela
+aberta de menos de 24 h desde a última entrada. Opt-out, ambiguidade sem
+confirmação, arquivamento, `nao_contatar` e revogação na marca impedem a saída.
+Na simulação, `desconhecido` permite resposta humana no mesmo canal e conversa
+iniciada pelo contato. A regra de resposta solicitada em produção exige
+decisão formal sobre a finalidade e a base legal. Envio proativo continua
+sujeito a `concedido` e fica para CONNECT-05.
 
 ## 3. Contratos da API (simulação)
 
 Prefixo `/api/v1/connect` (proxy do painel: `/painel-soprolife/api/m15/connect/...`).
-Todas: 404 `connect_disabled` se flag desligada ou `M15_ENV=prod`; 503
-`connect_simulation_keys_missing` sem chaves. `tenant=soprolife|eeglife`;
-`eeglife` exige `can_access_eeg`. Conversa de outra marca ⇒ 404.
+A checagem de configuração antecede autenticação e leitura do corpo. Todas as
+rotas devolvem 404 `connect_disabled` com flag desligada ou `M15_ENV=prod` e
+503 quando faltam chaves independentes e válidas. `tenant=soprolife|eeglife`
+tem padrão `soprolife`. `eeglife` exige `can_access_eeg` além do papel da
+rota. Conversa de outra marca devolve 404. Respostas bem-sucedidas usam
+`Cache-Control: no-store`.
 
 | Método e rota | Papel | Função |
 |---|---|---|
 | `GET /status` | admin | contas, adaptadores, base, retenção |
-| `POST /sim/{canal}/{conta}/inbound` | admin | entrada simulada assinada (`X-Connect-Signature: sha256=…`, formato `connect.sim.v1`) |
+| `POST /sim/{channel}/{account_id}/inbound` | admin | entrada simulada `connect.sim.v1`, teto de 64 KiB e 5 s de leitura. Verifica `X-Connect-Signature: sha256=…` sobre bytes originais antes do JSON. Devolve `processed`, `duplicates`, `conversations` |
 | `GET /inbox` | operacional | conversas ordenadas: urgente, aguardando, triagem… |
 | `GET /conversations/{id}` | operacional | mensagens (marcadas `untrusted`), rascunhos, memória, sugestão |
 | `POST /conversations/{id}/handoff` | operacional | transferir para humano |
 | `POST /conversations/{id}/assign` | operacional | assumir |
-| `POST /conversations/{id}/reply` | operacional | responder (texto próprio ou `draft_id`) |
+| `POST /conversations/{id}/reply` | operacional | texto próprio ou `draft_id`. Se ambos forem informados, o texto precisa corresponder ao rascunho. `Idempotency-Key` opcional (UUID) reapresenta o recibo para o mesmo autor, conversa e pedido com conteúdo ainda disponível. Reuso divergente devolve 409 |
 | `POST /conversations/{id}/identity` | operacional | confirmar pessoa **existente** |
-| `POST /conversations/{id}/memory` | operacional | chave allowlist (`canal_preferido`, `melhor_horario`, `unidade_preferida`, `idioma`) |
+| `POST /conversations/{id}/memory` | operacional | preferência por chave e valor de vocabulário fechado |
 | `POST /conversations/{id}/resolve` | operacional | encerrar |
 | `POST /conversations/{id}/erase` | gestor | eliminação: conteúdo, rascunhos, memória |
 | `GET /metrics` | gestor | por estado, urgentes abertas, handoffs por motivo, mediana da 1ª resposta |
 
 Configuração (`m15.env`, nunca em Git): `M15_CONNECT_ENABLED` (false),
-`M15_CONNECT_MODE` (`simulation`), `M15_CONNECT_SIM_SECRET` (≥16),
-`M15_CONNECT_IDENTITY_KEY` (≥32, distinta de `WHATSAPP_IDENTITY_KEY`).
+`M15_CONNECT_MODE` (`simulation`), `M15_CONNECT_SIM_SECRET` (≥16 bytes),
+`M15_CONNECT_IDENTITY_KEY` (≥32 bytes, distinta de `WHATSAPP_IDENTITY_KEY`).
+Deduplicação e atribuição são serializadas dentro de um processo. Use um
+processo e banco local com fixtures para a simulação. Reiniciar descarta
+conversas, recibos, trilha e opt-outs locais.
 
 Simulação aceita só identificadores fictícios: `+55210000xxxx`,
 `sim-ig-NNNN`, `sim-web-NNNN`. Demonstração estática:
@@ -161,11 +176,11 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 
 | Risco | Mitigação atual | Pendente |
 |---|---|---|
-| Conteúdo de saúde em mensagens (dado sensível, art. 11) | simulação só memória, TTL 24 h, truncado 2000, fora da trilha | política de retenção aprovada; cifra em repouso (AES-GCM por chave em `EnvironmentFile`) antes de persistir |
-| Telefone compartilhado | nunca auto-confirma; `ambiguous` transfere | — |
+| Conteúdo de saúde em mensagens (dado sensível, art. 11) | simulação em memória, limite de 2000 caracteres na entrada, expiração aplicada no acesso, exclusão de conteúdo e preferências. Adaptador guarda apenas contador de respostas | política aprovada, cifra autenticada em repouso e expurgo periódico antes de uso real |
+| Telefone compartilhado | `ambiguous` transfere e impede saída até confirmação de candidato elegível | validação operacional da relação da pessoa com o número em uso real |
 | Injeção de instruções | `UntrustedText`, regras fixas, flag + handoff | guarda antes/depois do LLM (CONNECT-04) |
 | Resposta automática indevida / diagnóstico | nada sai sem humano; base aprovada | revisão médica da base; logs de aprovação |
-| Opt-out / revogação | bloqueio imediato + sinal "registrar no CRM" | gravar revogação em `consents` por ato humano auditado |
+| Opt-out / revogação | bloqueio imediato da conversa e sinal para registrar na marca | supressão persistente do canal e registro humano auditado na fonte canônica da marca |
 | Vazamento entre marcas | `tenant` obrigatório, 404 cruzado, pseudônimo distinto por tenant | RBAC granular por marca |
 | Dados para modelos/MCP externos | nenhum envio; MCP Meta só metadados de conta | DPA/base legal antes de LLM externo |
 | Histórico importado na coexistência | não assinar `history`/`smb_app_state_sync` | decisão formal |
