@@ -132,8 +132,28 @@
 #soprana .si-providers li small { grid-column: 1 / -1; color: var(--muted, #6e80a0); }
 #soprana .si-providers li.is-off { opacity: .8; }
 
+/* CONNECT-05-B — fatos, aprendizado e fonte do atendimento. */
+#soprana .si-kbsrc { margin-left: auto; padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, .14);
+  border: 1px solid rgba(255, 255, 255, .28); font-size: 12px; font-weight: 700; }
+#soprana .si-kbsrc[data-kb-source=published] { background: rgba(22, 163, 125, .35); }
+#soprana .si-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+#soprana .si-facts li { padding: 8px 10px; border: 1px solid var(--line, #dbe5ef); border-radius: 10px; }
+#soprana .si-facts li[data-state=published] { border-color: #7fcdb8; }
+#soprana .si-facts small { color: var(--muted, #6e80a0); font-size: 12px; }
+#soprana .si-days { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 13px; }
+#soprana .si-factpick { display: grid; gap: 4px; margin: 0; padding: 8px 10px; border: 1px dashed #b9d6d3; border-radius: 10px; font-size: 13px; }
+#soprana .si-factpick legend { font-size: 12.5px; font-weight: 700; color: #127a78; padding: 0 4px; }
+#soprana .si-facts-used { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+#soprana .si-facts-used small { color: var(--muted, #6e80a0); }
+#soprana .si-kpis-inline { grid-template-columns: repeat(2, minmax(0, 160px)); }
+#soprana .si-metrics td:not(:first-child), #soprana .si-metrics th:not(:first-child) { text-align: right; }
+#soprana .si-learning { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+#soprana .si-table-wrap { overflow-x: auto; min-width: 0; }
+#soprana .si-metrics { font-size: 12.5px; }
+#soprana .si-metrics td:first-child { overflow-wrap: anywhere; }
+
 @media (max-width: 1100px) {
-  #soprana .si-kb, #soprana .si-fb { grid-template-columns: minmax(0, 1fr); }
+  #soprana .si-kb, #soprana .si-fb, #soprana .si-learning { grid-template-columns: minmax(0, 1fr); }
   #soprana .si-col-list { position: static; max-height: none; }
   #soprana .si-persona, #soprana .si-sources { grid-template-columns: minmax(0, 1fr); }
 }

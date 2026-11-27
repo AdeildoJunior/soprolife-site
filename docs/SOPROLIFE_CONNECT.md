@@ -1,4 +1,4 @@
-# SoproLife Connect — arquitetura e contrato (CONNECT-01, 02-A/B/C, 03-A/B e 05-A)
+# SoproLife Connect — arquitetura e contrato (CONNECT-01, 02-A/B/C, 03-A/B e 05-A/B)
 
 Plataforma própria de comunicação omnichannel do Centro de Comando Life,
 integrada ao Núcleo M15, sobre APIs oficiais da Meta. Este documento é o
@@ -423,6 +423,63 @@ Demo: `connect-local-demo.sh` semeia 12 artigos e 2 personas sintéticos
 (`scripts/soprana_seed_sintetico.py`). Teste de navegador:
 `scripts/test-soprana-intelligence-browser.cjs`.
 
+## 3G. Inteligência no atendimento (CONNECT-05-B)
+
+**Flag** `M15_CONNECT_SOPRANA_KB_SOURCE` = `fixture` (padrão: base fixa da 02-C)
+ou `published` (só com persistência `database`): os rascunhos do Connect
+passam a sair da base PUBLICADA da Soprana Intelligence.
+
+**Ordem no motor** (`engine._record_inbound`): triagem da Soprana PRIMEIRO —
+urgência, clínica, opt-out, instrução suspeita e pedido de humano continuam
+com os textos FIXOS de segurança e transferência; só mensagem sem
+transferência consulta a base (`learning.PublishedKnowledge`). Escolha
+(`intelligence.best`): correspondência FORTE (termo no título/palavras-chave),
+categoria do tópico PRINCIPAL da triagem primeiro (“qual o valor da
+espirometria?” é preço, não “o que é espirometria”), depois tópicos
+secundários. Sem resposta: nenhum rascunho e `connect.knowledge.gap` (só a
+intenção). Com resposta: rascunho = texto publicado LITERAL + fatos
+verificados renderizados; trilha `draft.suggested` = `kb:slug@vN:relevância`.
+
+**Fatos verificados** (`app/connect/facts.py`, `soprana_facts`, migration
+aditiva `c271127skb`): preço (`amount` + `service_ref` do catálogo existente —
+modalidades de espirometria de `report_origin` e de EEG de `eeg_modalidades`),
+horário (grade estruturada), unidade/endereço (FK para `partner_units`
+EXISTENTE, nome e endereço lidos AO VIVO; unidade inativa some da resposta) e
+pagamento (`schemas.FormaPagamento`, o mesmo vocabulário do financeiro).
+Mesmo fluxo de quatro olhos, fonte e validade; artigos ligam fatos por
+`fact_slugs` (tipo compatível com a categoria). O VALOR nunca é texto: é
+renderizado pelo sistema; texto livre (artigo, fato, persona, proposta) não
+aceita dígito algum além do 192.
+
+**Aprovação médica**: preparo OU qualquer texto com termo clínico
+(`soprana.CLINICAL`) exige o papel `medico` (admin não implica médico);
+conteúdo não clínico exige `gestor`. Publicar continua com o gestor. Limite:
+quem só tem o papel `medico` usa o shell clínico podado pelo `boot-gate` e
+ainda não vê a central — a aprovação médica na tela exige `medico` +
+acesso administrativo (ex.: operacional); a API já aceita o médico.
+
+**Aprendizado** (`soprana_proposals`): o atendente edita uma sugestão e envia →
+`reply` com `corrects_draft_id` marca a sugestão como corrigida
+(`draft.corrected`, sem conteúdo) → a tela oferece “Propor à base” com o texto
+para o atendente revisar (aviso: remover dados do paciente; número, contato e
+link são recusados) → proposta revisada por OUTRA pessoa (médico se clínica)
+→ NOVA versão `approved` (autor = quem propôs; herda fonte, palavras-chave e
+fatos) → publicação é ato separado. Lacuna pode virar artigo novo pelo mesmo
+fluxo.
+
+**Métricas** (`GET /connect/soprana/metrics`): da trilha de auditoria, só
+referências e contagens — sugeridas, aprovadas sem mudança, corrigidas,
+descartadas e relevância média por artigo/versão; lacunas por intenção;
+decisões do laboratório. Isoladas por marca.
+
+| Rota (`/connect/soprana`) | Papel |
+|---|---|
+| `GET /facts`, `GET /units`, `GET /proposals`, `GET /metrics` | operacional ou médico |
+| `POST /facts`, `POST /facts/{id}/approve\|publish\|archive` | gestor |
+| `POST /proposals` | operacional |
+| `POST /proposals/{id}/review`, `POST /versions/{id}/approve` | gestor ou médico (o serviço decide pelo conteúdo) |
+| `POST /conversations/{id}/reply` com `corrects_draft_id` (Connect) | operacional responsável |
+
 ## 3A. Persistência (CONNECT-02-A)
 
 | Tabela | Conteúdo | Garantias |
@@ -532,8 +589,11 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
   (o registro de provedores da 05-A é o ponto de entrada; hoje desligado).
 - **CONNECT-05-A** (feito, antecipado): Soprana Intelligence — base versionada,
   busca local, laboratório, persona, retornos (§3F).
-- **CONNECT-05-B** ligar a base publicada aos rascunhos do atendimento (atrás
-  de flag), métricas de uso por artigo e fluxo retorno → nova versão.
+- **CONNECT-05-B** (feito): base publicada nos rascunhos (flag), fatos
+  verificados, aprovação médica, correção → proposta → nova versão, métricas
+  e lacunas (§3G).
+- **CONNECT-05-C** aprovação médica na bancada clínica (médico sem papel
+  administrativo), métricas no tempo e busca semântica local (decisão própria).
 - **CONNECT-05** envio real com aprovação humana sobre o outbox da 02-C
   (a Cloud API não tem `lookup` por chave: incerto se resolve por
   `biz_opaque_callback_data` ou humano); modelos reais aprovados no WhatsApp

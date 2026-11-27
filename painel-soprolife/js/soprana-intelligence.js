@@ -26,7 +26,7 @@
   var FB_STATE = { "new": "Novo", accepted: "Aceito", rejected: "Recusado" };
   var ERR = {
     soprana_four_eyes_required: "Quem aprova precisa ser outra pessoa (quatro olhos).",
-    soprana_clinical_approval_required: "Preparo de exame só pode ser aprovado por médico ou admin.",
+    soprana_clinical_approval_required: "Orientação clínica e preparo só podem ser aprovados por médico.",
     soprana_review_already_open: "Já existe uma revisão aberta para este item.",
     soprana_only_author_edits_draft: "Só quem escreveu o rascunho pode editá-lo.",
     soprana_only_draft_is_editable: "Só rascunho pode ser editado; crie uma nova versão.",
@@ -42,7 +42,19 @@
     soprana_feedback_note_invalid: "Descreva o retorno (10 a 600 caracteres).",
     soprana_provider_disabled: "Provedor desligado nesta etapa.",
     soprana_question_invalid: "Pergunta de 2 a 500 caracteres.",
+    soprana_content_approval_requires_gestor: "Conteúdo não clínico é aprovado por um gestor.",
+    soprana_fact_links_invalid: "Fato ligado inexistente ou de tipo incompatível com a categoria.",
+    soprana_fact_service_invalid: "Escolha um serviço do catálogo.", soprana_fact_amount_invalid: "Valor inválido.",
+    soprana_fact_unit_required: "Escolha a unidade do cadastro.", soprana_fact_unit_invalid: "Unidade inexistente ou inativa.",
+    soprana_fact_schedule_invalid: "Horário inválido: escolha dias e abertura antes do fechamento.",
+    soprana_fact_payment_invalid: "Escolha ao menos uma forma de pagamento.",
+    soprana_fact_label_invalid: "Rótulo de 3 a 80 caracteres.",
+    soprana_proposal_already_reviewed: "Esta proposta já foi revisada.",
   };
+  var KIND = { preco: "Preço", horario: "Horário", unidade: "Unidade e endereço", pagamento: "Pagamento" };
+  var DAYS = [["seg", "Seg"], ["ter", "Ter"], ["qua", "Qua"], ["qui", "Qui"], ["sex", "Sex"], ["sab", "Sáb"], ["dom", "Dom"]];
+  var ORIGIN = { draft_correction: "Correção no atendimento", knowledge_gap: "Lacuna", manual: "Manual" };
+  var P_STATE = { pending: "Pendente", approved: "Aprovada", rejected: "Recusada" };
   var GUARD = {
     states_unapproved_fact: "não pode afirmar preço, horário, endereço ou número (só 192). O valor vem de fonte canônica ou de uma pessoa.",
     contains_contact_or_link: "não pode ter e-mail, telefone ou link.",
@@ -51,7 +63,8 @@
 
   function fresh() {
     return { tenant: null, tab: "kb", overview: null, items: [], category: "", query: "", selected: null,
-             detail: null, editing: null, lab: null, persona: null, feedback: null, busy: false };
+             detail: null, editing: null, lab: null, persona: null, feedback: null, busy: false,
+             facts: null, factsMeta: null, units: null, proposals: null, metrics: null, factForm: false };
   }
   var state = fresh();
 
@@ -74,6 +87,7 @@
     return node;
   }
   function root() { return document.getElementById("sopranaRoot"); }
+  function lab(label, input) { return el("label", { class: "si-field" }, el("span", { text: label }), input); }
   function $(sel) { var r = root(); return r && r.querySelector(sel); }
   function fmt(iso) {
     if (!iso) return "—";
@@ -115,8 +129,8 @@
   }
 
   // ------------------------------------------------------------------ esqueleto
-  var TABS = [["kb", "Conhecimento"], ["lab", "Laboratório"], ["persona", "Persona"], ["feedback", "Retornos"],
-              ["sources", "Fontes e provedores"]];
+  var TABS = [["kb", "Conhecimento"], ["facts", "Fatos verificados"], ["lab", "Laboratório"], ["learning", "Aprendizado"],
+              ["persona", "Persona"], ["feedback", "Retornos"], ["sources", "Fontes e provedores"]];
 
   function shell() {
     var r = root();
@@ -138,6 +152,7 @@
         el("div", { class: "si-title" }, el("span", { class: "si-mark", "aria-hidden": "true", text: "S" }),
           el("div", null, el("strong", { text: "Soprana Intelligence" }),
             el("span", { text: "Conhecimento aprovado, testado e com fonte — processamento local" }))),
+        el("span", { class: "si-kbsrc", "data-kb-source": "", text: "" }),
         brand),
       el("div", { class: "si-kpis", "aria-label": "Resumo" }),
       tabs,
@@ -148,6 +163,11 @@
   function kpis() {
     var box = $(".si-kpis"), o = state.overview;
     if (!box || !o) return;
+    var src = $(".si-kbsrc");
+    if (src) {
+      src.dataset.kbSource = o.kb_source || "fixture";
+      src.textContent = o.kb_source === "published" ? "Atendimento: base publicada" : "Atendimento: base fixa (02-C)";
+    }
     box.textContent = "";
     [["published", "Publicados", o.published], ["pending", "Em revisão", o.pending_review],
      ["expired", "Validade vencida", o.expired], ["feedback", "Retornos novos", o.feedback_new]].forEach(function (k) {
@@ -163,11 +183,15 @@
     var body = $(".si-body");
     body.textContent = "";
     body.dataset.tab = state.tab;
-    ({ kb: drawKb, lab: drawLab, persona: drawPersona, feedback: drawFeedback, sources: drawSources })[state.tab](body);
+    ({ kb: drawKb, facts: drawFacts, lab: drawLab, learning: drawLearning, persona: drawPersona,
+       feedback: drawFeedback, sources: drawSources })[state.tab](body);
   }
 
   // ------------------------------------------------------------------ Conhecimento
   function drawKb(body) {
+    // Redesenhar a lista não pode roubar o foco nem o texto de quem está digitando na busca.
+    var old = $(".si-search"), typing = old && document.activeElement === old
+      ? { start: old.selectionStart, end: old.selectionEnd } : null;
     var counts = (state.overview && state.overview.categories) || {};
     var cats = el("div", { class: "si-cats", role: "list" });
     [["", "Todas"]].concat(Object.keys(CAT).map(function (c) { return [c, CAT[c]]; })).forEach(function (c) {
@@ -205,6 +229,7 @@
       el("p", { text: "Só versões publicadas e dentro da validade são usadas pela Soprana. Preço, horário e endereço " +
                       "nunca entram como texto: a resposta descreve a política e uma pessoa confirma o valor." })));
     body.appendChild(el("div", { class: "si-kb" }, side, pane));
+    if (typing) { search.focus(); try { search.setSelectionRange(typing.start, typing.end); } catch (e) {} }
   }
 
   function articleDetail(d) {
@@ -221,7 +246,7 @@
       var mineDraft = v.state === "draft" && v.author_id === me();
       if (can("edit") && mineDraft) actions.appendChild(el("button", { type: "button", class: "si-ghost", "data-act": "edit",
         text: "Editar", onclick: function () { state.editing = { mode: "edit", base: v }; draw(); } }));
-      if (can("edit") && v.state === "draft") actions.appendChild(el("button", { type: "button", class: "si-primary",
+      if (can("approve") && v.state === "draft") actions.appendChild(el("button", { type: "button", class: "si-primary",
         "data-act": "approve", disabled: mineDraft, title: mineDraft ? "Outra pessoa precisa aprovar" : "",
         text: "Aprovar", onclick: function () { transition(v.id, "approve", "Versão aprovada."); } }));
       if (can("edit") && v.state === "approved") actions.appendChild(el("button", { type: "button", class: "si-primary",
@@ -237,6 +262,9 @@
           el("dt", { text: "Fonte" }), el("dd", { text: v.source }),
           el("dt", { text: "Validade" }), el("dd", { text: (v.valid_from || "—") + " até " + (v.valid_until || "sem fim") }),
           el("dt", { text: "Palavras-chave" }), el("dd", { text: (v.keywords || []).join(", ") || "—" }),
+          (v.fact_slugs || []).length ? el("dt", { text: "Fatos verificados" }) : null,
+          (v.fact_slugs || []).length ? el("dd", { "data-facts": v.fact_slugs.join(","), text: v.fact_slugs.join(", ") +
+            " (valores renderizados do cadastro verificado)" }) : null,
           v.canonical_ref ? el("dt", { text: "Fonte canônica" }) : null,
           v.canonical_ref ? el("dd", { text: v.canonical_ref + " (referência viva, não copiada)" }) : null,
           el("dt", { text: "Trilha" }), el("dd", { text: "criada " + fmt(v.created_at) +
@@ -277,6 +305,14 @@
     var vf = el("input", { type: "date", name: "valid_from", value: base.valid_from || "" });
     var vu = el("input", { type: "date", name: "valid_until", value: base.valid_until || "" });
     var note = el("input", { name: "change_note", maxlength: "200", placeholder: "o que mudou e por quê" });
+    var linked = base.fact_slugs || [];
+    var factBox = el("fieldset", { class: "si-factpick" }, el("legend", { text: "Fatos verificados ligados (valores vêm daqui, nunca do texto)" }));
+    var pubFacts = (state.facts || []).filter(function (x) { return x.state === "published"; });
+    pubFacts.forEach(function (x) {
+      factBox.appendChild(el("label", null, el("input", { type: "checkbox", name: "fact", value: x.slug,
+        checked: linked.indexOf(x.slug) !== -1 }), " " + KIND[x.kind] + ": " + (x.preview || x.label)));
+    });
+    if (!pubFacts.length) factBox.appendChild(el("small", { text: "Nenhum fato publicado ainda (aba Fatos verificados)." }));
     var counter = el("small", { class: "si-counter", text: bodyTa.value.length + "/2000" });
     bodyTa.addEventListener("input", function () { counter.textContent = bodyTa.value.length + "/2000"; });
     f.appendChild(el("h3", { text: e.mode === "create" ? "Novo artigo (rascunho)" : e.mode === "edit"
@@ -290,6 +326,7 @@
     f.appendChild(el("div", { class: "si-grid2" }, field("Palavras-chave", kw), field("Fonte (obrigatória)", source)));
     f.appendChild(el("div", { class: "si-grid3" }, field("Fonte canônica", ref), field("Válido a partir de", vf),
                      field("Válido até", vu)));
+    f.appendChild(factBox);
     f.appendChild(field("Nota da alteração", note));
     f.appendChild(el("div", { class: "si-actions" },
       el("button", { type: "button", class: "si-ghost", text: "Cancelar", onclick: function () { state.editing = null; draw(); } }),
@@ -298,7 +335,9 @@
       ev.preventDefault();
       var payload = { title: title.value, body: bodyTa.value, source: source.value, change_note: note.value || null,
         keywords: kw.value.split(",").map(function (x) { return x.trim(); }).filter(Boolean),
-        canonical_ref: ref.value || null, valid_from: vf.value || null, valid_until: vu.value || null };
+        canonical_ref: ref.value || null, valid_from: vf.value || null, valid_until: vu.value || null,
+        fact_slugs: Array.prototype.filter.call(factBox.querySelectorAll("input[name=fact]"), function (x) { return x.checked; })
+          .map(function (x) { return x.value; }) };
       var req = e.mode === "create" ? post("/articles", Object.assign({ category: cat.value, slug: slug.value }, payload))
         : e.mode === "edit" ? post("/versions/" + encodeURIComponent(base.id), payload, "PUT")
         : post("/articles/" + encodeURIComponent(state.detail.id) + "/versions", payload);
@@ -344,6 +383,13 @@
     if (r.triage.priority === "urgent") chips.appendChild(el("span", { class: "si-pill si-pill-danger", text: "urgente" }));
     card.appendChild(chips);
     (r.notes || []).forEach(function (n) { card.appendChild(el("p", { class: "si-note", text: n })); });
+    if ((r.facts || []).length) {
+      card.appendChild(el("h4", { text: "Fatos verificados usados" }));
+      card.appendChild(el("ul", { class: "si-facts-used" }, r.facts.map(function (f) {
+        return el("li", { "data-fact": f.slug }, el("strong", { text: f.line }),
+          el("small", { text: " · " + KIND[f.kind] + " v" + f.version + " · " + f.source + (f.valid_until ? " · até " + f.valid_until : "") }));
+      })));
+    }
     if (r.sources.length) {
       card.appendChild(el("h4", { text: "Fontes" }));
       r.sources.forEach(function (s) {
@@ -368,6 +414,144 @@
       card.appendChild(el("details", null, el("summary", { text: "Busca (BM25 local)" }), table));
     }
     return card;
+  }
+
+  // ------------------------------------------------------------------ Fatos verificados (CONNECT-05-B)
+  function drawFacts(body) {
+    var list = el("div", { class: "si-card" }, el("h4", { text: "Fatos verificados" }),
+      el("p", { class: "si-hint", text: "Preço, horário, unidade/endereço e pagamento ESTRUTURADOS, com fonte, validade e " +
+        "aprovação de outra pessoa. Unidade e endereço vêm do cadastro de unidades (lidos ao vivo)." }));
+    var ul = el("ul", { class: "si-facts" });
+    (state.facts || []).forEach(function (f) {
+      var acts = el("span", { class: "si-actions" });
+      if (can("edit") && f.state === "draft") acts.appendChild(el("button", { type: "button", class: "si-primary",
+        "data-act": "fact-approve", disabled: f.author_id === me(), title: f.author_id === me() ? "Outra pessoa precisa aprovar" : "",
+        text: "Aprovar", onclick: function () { factAct(f.id, "approve", "Fato aprovado."); } }));
+      if (can("edit") && f.state === "approved") acts.appendChild(el("button", { type: "button", class: "si-primary",
+        "data-act": "fact-publish", text: "Publicar", onclick: function () { factAct(f.id, "publish", "Fato publicado."); } }));
+      if (can("edit") && f.state !== "archived") acts.appendChild(el("button", { type: "button", class: "si-ghost",
+        "data-act": "fact-archive", text: "Arquivar", onclick: function () { factAct(f.id, "archive", "Fato arquivado."); } }));
+      ul.appendChild(el("li", { "data-fact": f.slug, "data-state": f.state },
+        el("div", { class: "si-version-head" }, el("span", { class: "si-item-cat", text: KIND[f.kind] }),
+          el("strong", { text: f.slug + " · v" + f.version }), badge(f.state), acts),
+        el("p", { class: "si-text", text: f.preview || "Referência indisponível (unidade inativa)." }),
+        el("small", { text: "Fonte: " + f.source + (f.valid_until ? " · válido até " + f.valid_until : "") })));
+    });
+    if (!(state.facts || []).length) ul.appendChild(el("li", { class: "si-muted", text: "Nenhum fato cadastrado." }));
+    list.appendChild(ul);
+    var wrap = el("div", { class: "si-fb" }, can("edit") ? factForm() : el("div", { class: "si-card si-muted",
+      text: "Só gestor cadastra fatos." }), list);
+    body.appendChild(wrap);
+  }
+
+  function factForm() {
+    var meta = state.factsMeta || { services: {}, payment_methods: {} };
+    var kind = el("select", { name: "kind", "aria-label": "Tipo" });
+    Object.keys(KIND).forEach(function (k) { kind.appendChild(el("option", { value: k, text: KIND[k] })); });
+    var slug = el("input", { name: "slug", maxlength: "60", placeholder: "ex.: preco-espirometria" });
+    var label = el("input", { name: "label", maxlength: "80", placeholder: "ex.: Espirometria em domicílio" });
+    var source = el("input", { name: "source", maxlength: "200", placeholder: "de onde vem este valor (obrigatório)" });
+    var note = el("input", { name: "note", maxlength: "200", placeholder: "observação curta, sem número" });
+    var vu = el("input", { type: "date", name: "valid_until" });
+    var service = el("select", { name: "service_ref" });
+    Object.keys(meta.services).forEach(function (k) { service.appendChild(el("option", { value: k, text: meta.services[k] })); });
+    var amount = el("input", { name: "amount", inputmode: "decimal", placeholder: "ex.: 150,00" });
+    var unit = el("select", { name: "partner_unit_id" }, el("option", { value: "", text: "Sem unidade" }));
+    (state.units || []).forEach(function (u) { unit.appendChild(el("option", { value: u.id, text: u.linha })); });
+    var days = el("div", { class: "si-days" });
+    DAYS.forEach(function (d) { days.appendChild(el("label", null, el("input", { type: "checkbox", name: "day", value: d[0] }), " " + d[1])); });
+    var opens = el("input", { type: "time", name: "abre", value: "08:00" });
+    var closes = el("input", { type: "time", name: "fecha", value: "17:00" });
+    var pays = el("div", { class: "si-days" });
+    Object.keys(meta.payment_methods).forEach(function (m) {
+      pays.appendChild(el("label", null, el("input", { type: "checkbox", name: "pay", value: m }), " " + meta.payment_methods[m]));
+    });
+    var blocks = { preco: el("div", { class: "si-grid2" }, lab("Serviço do catálogo", service), lab("Valor (R$)", amount)),
+                   horario: el("div", { class: "si-grid2" }, lab("Unidade (opcional)", unit), el("div", null, days,
+                     el("div", { class: "si-grid2" }, lab("Abre", opens), lab("Fecha", closes)))),
+                   unidade: lab("Unidade do cadastro", unit.cloneNode(true)),
+                   pagamento: lab("Formas aceitas (vocabulário do financeiro)", pays) };
+    var holder = el("div", { class: "si-kind-fields" });
+    function show() { holder.textContent = ""; holder.appendChild(blocks[kind.value]); }
+    kind.addEventListener("change", show);
+    show();
+    return el("form", { class: "si-card si-form", "aria-label": "Novo fato", onsubmit: function (e) {
+      e.preventDefault();
+      var k = kind.value, data = { kind: k, slug: slug.value, label: label.value, source: source.value,
+        note: note.value || null, valid_until: vu.value || null };
+      if (k === "preco") { data.service_ref = service.value; data.amount = amount.value.replace(/\./g, "").replace(",", "."); }
+      if (k === "horario") {
+        data.partner_unit_id = unit.value || null;
+        data.schedule = [{ dias: Array.prototype.filter.call(days.querySelectorAll("input"), function (x) { return x.checked; })
+          .map(function (x) { return x.value; }), abre: opens.value, fecha: closes.value }];
+      }
+      if (k === "unidade") data.partner_unit_id = holder.querySelector("select").value || null;
+      if (k === "pagamento") data.payment_methods = Array.prototype.filter.call(pays.querySelectorAll("input"),
+        function (x) { return x.checked; }).map(function (x) { return x.value; });
+      busy(post("/facts", data).then(function () { announce("Fato salvo como rascunho. Outra pessoa aprova.", "ok"); return loadFacts(); }));
+    } }, el("h4", { text: "Novo fato verificado (rascunho)" }),
+      el("div", { class: "si-grid2" }, lab("Tipo", kind), lab("Identificador", slug)), lab("Rótulo", label), holder,
+      el("div", { class: "si-grid2" }, lab("Fonte", source), lab("Válido até", vu)), lab("Observação", note),
+      el("div", { class: "si-actions" }, el("button", { type: "submit", class: "si-primary", "data-act": "fact-save",
+        text: "Salvar rascunho" })));
+  }
+
+  function factAct(id, action, ok) {
+    busy(post("/facts/" + encodeURIComponent(id) + "/" + action).then(function () { announce(ok, "ok"); return loadFacts(); }));
+  }
+
+  // ------------------------------------------------------------------ Aprendizado (CONNECT-05-B)
+  function drawLearning(body) {
+    var props = el("section", { class: "si-card" }, el("h4", { text: "Propostas de aprendizado" }),
+      el("p", { class: "si-hint", text: "Correção humana → proposta → aprovação por outra pessoa (médico se for orientação " +
+        "clínica) → NOVA versão aprovada, que ainda precisa ser publicada. Nada muda sozinho." }));
+    var ul = el("ul", { class: "si-feedback" });
+    (state.proposals || []).forEach(function (p) {
+      var acts = el("span", { class: "si-actions" });
+      if (can("approve") && p.status === "pending" && p.created_by !== me()) {
+        acts.appendChild(el("button", { type: "button", class: "si-primary", "data-act": "proposal-approve", text: "Aprovar como nova versão",
+          onclick: function () { reviewProposal(p.id, "approved"); } }));
+        acts.appendChild(el("button", { type: "button", class: "si-ghost", "data-act": "proposal-reject", text: "Recusar",
+          onclick: function () { reviewProposal(p.id, "rejected"); } }));
+      }
+      ul.appendChild(el("li", { "data-proposal": p.status },
+        el("div", null, el("strong", { text: p.title }), el("span", { class: "si-pill", text: ORIGIN[p.origin] }),
+          el("span", { class: "si-pill", text: P_STATE[p.status] }),
+          p.origin_ref ? el("span", { class: "si-pill", text: p.origin_ref.replace("kb:", "") }) : null, acts),
+        el("p", { class: "si-text", text: p.body }), el("small", { text: fmt(p.created_at) })));
+    });
+    if (!(state.proposals || []).length) ul.appendChild(el("li", { class: "si-muted", text: "Nenhuma proposta ainda." }));
+    props.appendChild(ul);
+    var m = state.metrics || { articles: [], gaps: {}, lab: {}, total_gaps: 0, total_suggested: 0, days: 30 };
+    var table = el("table", { class: "si-cands si-metrics" }, el("thead", null, el("tr", null,
+      [["Fonte", "Artigo@versão da base"], ["Sug.", "Sugeridas"], ["Aprov.", "Aprovadas sem mudança"],
+       ["Corr.", "Corrigidas pelo atendente"], ["Desc.", "Descartadas"], ["Relev.", "Relevância média da busca"]]
+        .map(function (h) { return el("th", { text: h[0], title: h[1], scope: "col" }); }))));
+    var tb = el("tbody");
+    m.articles.forEach(function (a) {
+      tb.appendChild(el("tr", { "data-ref": a.ref }, el("td", { text: a.ref.replace("kb:", "") + (a.base === "fixture" ? " (base fixa)" : "") }),
+        el("td", { text: String(a.suggested) }), el("td", { text: String(a.approved) }), el("td", { text: String(a.corrected) }),
+        el("td", { text: String(a.discarded) }), el("td", { text: a.avg_score === null ? "—" : String(a.avg_score) })));
+    });
+    if (!m.articles.length) tb.appendChild(el("tr", null, el("td", { colspan: "6", class: "si-muted", text: "Sem uso registrado no período." })));
+    table.appendChild(tb);
+    var gaps = el("ul", { class: "si-limits" });
+    Object.keys(m.gaps).forEach(function (k) { gaps.appendChild(el("li", { "data-gap": k }, el("strong", { text: k + ": " }), String(m.gaps[k]) + " mensagem(ns) sem resposta publicada")); });
+    if (!Object.keys(m.gaps).length) gaps.appendChild(el("li", { class: "si-muted", text: "Nenhuma lacuna registrada." }));
+    var metrics = el("section", { class: "si-card" }, el("h4", { text: "Uso no atendimento (últimos " + m.days + " dias)" }),
+      el("div", { class: "si-kpis si-kpis-inline" },
+        el("div", { class: "si-kpi" }, el("strong", { text: String(m.total_suggested) }), el("span", { text: "sugestões" })),
+        el("div", { class: "si-kpi", "data-kpi": "gaps" }, el("strong", { text: String(m.total_gaps) }), el("span", { text: "lacunas" }))),
+      el("div", { class: "si-table-wrap" }, table), el("h4", { text: "Ausência de conhecimento (por intenção)" }), gaps,
+      el("p", { class: "si-hint", text: "Métricas da trilha de auditoria: só referências e contagens, nunca texto de conversa." }));
+    body.appendChild(el("div", { class: "si-fb si-learning" }, props, metrics));
+  }
+
+  function reviewProposal(id, decision) {
+    busy(post("/proposals/" + encodeURIComponent(id) + "/review", { decision: decision }).then(function () {
+      announce(decision === "approved" ? "Proposta aprovada: nova versão criada (publique na aba Conhecimento)." : "Proposta recusada.", "ok");
+      return Promise.all([loadLearning(), refresh()]);
+    }));
   }
 
   // ------------------------------------------------------------------ Persona
@@ -404,7 +588,6 @@
     body.appendChild(wrap);
   }
 
-  function lab(label, input) { return el("label", { class: "si-field" }, el("span", { text: label }), input); }
   function personaForm(c) {
     var name = el("input", { maxlength: "40", value: c.display_name, "aria-label": "Nome" });
     var tone = el("input", { maxlength: "200", value: c.tone, "aria-label": "Tom" });
@@ -508,14 +691,31 @@
     return Promise.all([api("/overview").then(function (o) { state.overview = o; kpis(); }), loadList(true)])
       .then(function () { draw(); });
   }
+  // Só a carga MAIS RECENTE da lista vale: clicar "Todas" e digitar na busca disparam duas
+  // cargas, e a resposta antiga não pode sobrescrever a nova (mesma regra do Connect).
+  var listSeq = 0;
   function loadList(silent) {
+    var seq = ++listSeq;
     var body = { q: state.query || null, category: state.category || null };
-    return post("/articles/search", body).then(function (r) { state.items = r.itens; if (!silent) draw(); });
+    return post("/articles/search", body).then(function (r) {
+      if (seq !== listSeq) return;
+      state.items = r.itens;
+      if (!silent) draw();
+    });
   }
   function loadDetail() {
     if (!state.selected) return Promise.resolve();
     return api("/articles/" + encodeURIComponent(state.selected)).then(function (d) { state.detail = d; draw(); })
       .catch(function (err) { announce(errorText(err), "error"); });
+  }
+  function loadFacts() {
+    return api("/facts").then(function (r) {
+      state.facts = r.itens; state.factsMeta = { services: r.services, payment_methods: r.payment_methods }; draw();
+    });
+  }
+  function loadLearning() {
+    return Promise.all([api("/proposals").then(function (r) { state.proposals = r.itens; }),
+                        api("/metrics").then(function (m) { state.metrics = m; })]).then(draw);
   }
   function loadFeedback() {
     return api("/feedback").then(function (r) { state.feedback = r.itens; draw(); return refresh(); });
@@ -543,7 +743,12 @@
     shell();
     return Promise.all([api("/overview").then(function (o) { state.overview = o; kpis(); }), loadList(true),
                         api("/persona").then(function (p) { state.persona = p; }),
-                        api("/feedback").then(function (r) { state.feedback = r.itens; })])
+                        api("/feedback").then(function (r) { state.feedback = r.itens; }),
+                        api("/facts").then(function (r) { state.facts = r.itens;
+                          state.factsMeta = { services: r.services, payment_methods: r.payment_methods }; }),
+                        api("/units").then(function (r) { state.units = r.itens; }),
+                        api("/proposals").then(function (r) { state.proposals = r.itens; }),
+                        api("/metrics").then(function (m) { state.metrics = m; })])
       .then(function () { draw(); requestAnimationFrame(reveal); })
       .catch(function (err) { announce(errorText(err), "error"); });
   }
@@ -551,7 +756,7 @@
   function render() {
     var r = root();
     if (!r) return Promise.resolve();
-    if (!m15() || !m15().can("operacional")) {
+    if (!m15() || !(m15().can("operacional") || m15().can("medico"))) {
       r.textContent = "";
       r.appendChild(el("div", { class: "si-empty", text: "A Soprana Intelligence exige papel operacional." }));
       return Promise.resolve();

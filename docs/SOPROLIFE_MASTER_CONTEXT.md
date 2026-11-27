@@ -9,7 +9,19 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-27 (CONNECT-05-A Soprana Intelligence, processamento local; base `77c8a5f`).
+Última atualização: 2026-11-27 (CONNECT-05-B inteligência no atendimento, atrás de flag; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-05-B) — 27/11/2026
+
+`M15_CONNECT_SOPRANA_KB_SOURCE=published` (padrão `fixture`) liga a base
+PUBLICADA da Soprana Intelligence aos rascunhos do Connect, sempre DEPOIS das
+guardas fixas (urgência/clínica/opt-out/instrução/humano). Fatos verificados
+estruturados (`soprana_facts`, migration aditiva `c271127skb`, head nova):
+preço por serviço do catálogo existente, horário, unidade/endereço lidos ao
+vivo de `partner_units`, pagamento de `schemas.FormaPagamento`. Texto livre
+sem dígito (só 192). Clínico/preparo só com papel `medico`. Correção humana
+→ proposta (`soprana_proposals`) → aprovação por outra pessoa → nova versão.
+Métricas e lacunas pela trilha, sem conteúdo. Contrato §3G.
 
 ## SoproLife Connect (CONNECT-05-A) — 27/11/2026
 

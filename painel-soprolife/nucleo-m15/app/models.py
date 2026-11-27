@@ -4329,6 +4329,8 @@ class SopranaArticleVersion(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     archived_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # CONNECT-05-B — fatos verificados ligados (por slug); renderizados por código, nunca copiados.
+    fact_slugs: Mapped[list | None] = mapped_column(JSON)
 
 
 class SopranaPersona(Base):
@@ -4384,6 +4386,92 @@ class SopranaFeedback(Base):
     article_version: Mapped[int | None] = mapped_column(Integer)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     note: Mapped[str] = mapped_column(String(600), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reviewed_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resulting_version_id: Mapped[str | None] = mapped_column(String(UUID_LEN))
+
+
+# CONNECT-05-B — fatos VERIFICADOS e aprovados (preço, horário, unidade/endereço,
+# pagamento). Valor sempre estruturado (nunca texto livre); unidade e endereço
+# vêm AO VIVO do cadastro existente `partner_units`; formas de pagamento usam o
+# vocabulário do atendimento. Mesmo fluxo de quatro olhos da base.
+SOPRANA_FACT_KINDS = "('preco','horario','unidade','pagamento')"
+
+
+class SopranaFact(Base):
+    __tablename__ = "soprana_facts"
+    __table_args__ = (
+        UniqueConstraint("tenant", "slug", "version", name="uq_soprana_facts_tenant"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(f"kind IN {SOPRANA_FACT_KINDS}", name="kind"),
+        CheckConstraint(f"state IN {SOPRANA_STATES}", name="state"),
+        CheckConstraint("version >= 1", name="version"),
+        CheckConstraint("valid_until IS NULL OR valid_from IS NULL OR valid_until >= valid_from", name="validity"),
+        CheckConstraint("state NOT IN ('approved','published') OR (approved_by IS NOT NULL AND approved_by <> author_id)",
+                        name="four_eyes"),
+        CheckConstraint("kind <> 'preco' OR (amount IS NOT NULL AND amount > 0 AND service_ref IS NOT NULL)",
+                        name="price_shape"),
+        CheckConstraint("kind <> 'unidade' OR partner_unit_id IS NOT NULL", name="unit_shape"),
+        CheckConstraint("kind <> 'horario' OR schedule IS NOT NULL", name="hours_shape"),
+        CheckConstraint("kind <> 'pagamento' OR payment_methods IS NOT NULL", name="payment_shape"),
+        Index("ix_soprana_facts_one_published", "tenant", "slug", unique=True,
+              postgresql_where=text("state = 'published'"), sqlite_where=text("state = 'published'")),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    slug: Mapped[str] = mapped_column(String(60), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    service_ref: Mapped[str | None] = mapped_column(String(60))
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    partner_unit_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("partner_units.id"))
+    schedule: Mapped[list | None] = mapped_column(JSON)
+    payment_methods: Mapped[list | None] = mapped_column(JSON)
+    note: Mapped[str | None] = mapped_column(String(200))
+    source: Mapped[str] = mapped_column(String(200), nullable=False)
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_until: Mapped[date | None] = mapped_column(Date)
+    change_note: Mapped[str | None] = mapped_column(String(200))
+    author_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SopranaProposal(Base):
+    """Proposta de aprendizado: correção humana → proposta → aprovação (outra pessoa) → nova versão."""
+
+    __tablename__ = "soprana_proposals"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("origin IN ('draft_correction','knowledge_gap','manual')", name="origin"),
+        CheckConstraint("status IN ('pending','approved','rejected')", name="status"),
+        CheckConstraint("status = 'pending' OR (reviewed_by IS NOT NULL AND reviewed_by <> created_by)",
+                        name="reviewed_by_other"),
+        CheckConstraint("article_id IS NOT NULL OR (category IS NOT NULL AND slug IS NOT NULL)", name="target"),
+        Index("ix_soprana_proposals_tenant_status", "tenant", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    article_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("soprana_articles.id",
+                                                                                 ondelete="SET NULL"))
+    base_version: Mapped[int | None] = mapped_column(Integer)
+    category: Mapped[str | None] = mapped_column(String(20))
+    slug: Mapped[str | None] = mapped_column(String(60))
+    origin: Mapped[str] = mapped_column(String(20), nullable=False)
+    origin_ref: Mapped[str | None] = mapped_column(String(80))      # ex.: "kb:valores@2" — nunca conversa/paciente
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(300))
     status: Mapped[str] = mapped_column(String(10), nullable=False)
     created_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

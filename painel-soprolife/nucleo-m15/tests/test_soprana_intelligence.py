@@ -138,16 +138,24 @@ def test_emergency_number_and_validity_and_canonical_checks():
         validate_article({**art(), "source": ""}, category="faq")
 
 
-def test_preparation_needs_medical_or_admin_approval(enabled, client, auth, db):
+def test_preparation_needs_medical_approval_not_admin(enabled, client, auth, db):
+    """CONNECT-05-B: preparo e orientação clínica exigem o papel `medico` (admin não implica médico)."""
     r = post(client, auth, "/articles", {"category": "preparo", "slug": "preparo", **art(
         title="Preparo", body="Evite exercício intenso antes do exame e siga a orientação do seu médico.")})
     vid = r.json()["versions"][0]["id"]
-    other = _make_user(db, "gestor2@teste.local", "gestor")
     from app.security import issue_token
-    token = {"Authorization": "Bearer " + issue_token(other.id, other.password_hash)}
-    r = client.post(f"{API}/versions/{vid}/approve?tenant=soprolife", headers=token)
-    assert r.status_code == 403 and r.json()["erro"]["mensagem"] == "soprana_clinical_approval_required"
-    assert post(client, auth, f"/versions/{vid}/approve", role="admin").status_code == 200
+    other = _make_user(db, "gestor2@teste.local", "gestor")
+    medico = _make_user(db, "medico@teste.local", "medico")
+
+    def as_(u):
+        return {"Authorization": "Bearer " + issue_token(u.id, u.password_hash)}
+    for headers in (as_(other), auth("admin")):
+        r = client.post(f"{API}/versions/{vid}/approve?tenant=soprolife", headers=headers)
+        assert r.status_code == 403 and r.json()["erro"]["mensagem"] == "soprana_clinical_approval_required"
+    assert client.post(f"{API}/versions/{vid}/approve?tenant=soprolife", headers=as_(medico)).status_code == 200
+    # Médico aprova, mas publicar continua com o gestor.
+    assert client.post(f"{API}/versions/{vid}/publish?tenant=soprolife", headers=as_(medico)).status_code == 403
+    assert post(client, auth, f"/versions/{vid}/publish", role="admin").status_code == 200
 
 
 # ------------------------------------------------------------------ marcas isoladas
@@ -199,7 +207,7 @@ def test_expired_and_archived_versions_are_never_used(db, users):
         title="Estacionamento", body="Há estacionamento conveniado perto da unidade; a equipe confirma os detalhes.",
         keywords=["estacionamento"], valid_until=(date.today() + timedelta(days=1)).isoformat()), g)
     vid = old["versions"][0]["id"]
-    b.approve("soprolife", vid, a, {"admin"})
+    b.approve("soprolife", vid, a, {"admin", "gestor"})
     b.publish("soprolife", vid, a)
     assert [d.slug for d in b.published_docs("soprolife")] == ["estacionamento"]
     b.clock = lambda: __import__("datetime").datetime.now(__import__("datetime").timezone.utc) + timedelta(days=3)
@@ -220,7 +228,7 @@ def test_canonical_answer_for_eeglife(db, users):
         title="Modalidades de EEG", body="Registramos exames de eletroencefalograma em diferentes modalidades; "
         "uma pessoa da equipe confirma a disponibilidade.", keywords=["eeg", "eletroencefalograma"],
         canonical_ref="eeg_modalidades"), g)
-    b.approve("eeglife", x["versions"][0]["id"], a, {"admin"})
+    b.approve("eeglife", x["versions"][0]["id"], a, {"admin", "gestor"})
     b.publish("eeglife", x["versions"][0]["id"], a)
     r = b.lab("eeglife", "quais tipos de eeg vocês fazem?", a)
     assert r["decision"] == "answer" and r["sources"][0]["canonical"]["facts"] == CANONICAL["eeg_modalidades"].facts()
@@ -299,7 +307,8 @@ def test_migration_additive_reversible_and_guarded(tmp_path, monkeypatch, reques
     command.upgrade(cfg, "head")
     command.check(cfg)
     assert set(inspect(eng).get_table_names()) - before == {"soprana_articles", "soprana_article_versions",
-                                                             "soprana_personas", "soprana_feedback"}
+                                                             "soprana_personas", "soprana_feedback",
+                                                             "soprana_facts", "soprana_proposals"}   # 05-A + 05-B
     command.downgrade(cfg, "c271127pst")
     assert set(inspect(eng).get_table_names()) == before
     command.upgrade(cfg, "head")

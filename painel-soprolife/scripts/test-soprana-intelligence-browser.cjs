@@ -31,7 +31,7 @@ const python = process.env.M15_TEST_PYTHON;
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "soprolife-soprana-browser-"));
 const shots = process.env.CONNECT_SCREENSHOT_DIR || temp;
 const SENHA = "soprana-browser-sintetica-123";
-const XSS = '<img src=x onerror="window.__siXss=1">Texto <b>negrito</b> sintético';
+const XSS = '<img src=x onerror="window.__siXss=true">Texto <b>negrito</b> sintético';
 const children = [];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const port = () => new Promise(r => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -49,13 +49,20 @@ async function environment(name) {
     M15_CONNECT_SIM_SECRET: crypto.randomBytes(24).toString("base64url"),
     M15_CONNECT_IDENTITY_KEY: crypto.randomBytes(48).toString("base64url"),
     M15_CONNECT_CONTENT_KEYS: "v1:" + crypto.randomBytes(32).toString("base64"), M15_CONNECT_CONTENT_KEY_ACTIVE: "v1",
+    // CONNECT-05-B — rascunhos do atendimento a partir da base PUBLICADA.
+    M15_CONNECT_SOPRANA_KB_SOURCE: "published",
   };
   run(path.join(path.dirname(python), "alembic"), ["upgrade", "head"], env);
   for (const [email, papel] of [["gestor", "gestor"], ["admin", "admin"], ["oper", "operacional"], ["leitura", "leitura"]]) {
     run(python, ["-m", "app.cli", "criar-usuario", "--email", `${email}@soprana.local`, "--nome", `Sintético ${email}`, "--papel", papel], env);
   }
-  assert.match(run(python, ["scripts/soprana_seed_sintetico.py", "--autor", "gestor@soprana.local", "--aprovador", "admin@soprana.local"], env),
-               /"artigos_publicados": 12/);
+  // Médico sintético com acesso operacional (a central exige o shell administrativo).
+  run(python, ["-m", "app.cli", "criar-usuario", "--email", "medico@soprana.local", "--nome", "Médico Sintético", "--papel", "medico"], env);
+  run(python, ["-c", "from app.db import get_sessionmaker\nfrom app.models import User\nfrom app.security import get_role\n" +
+    "s=get_sessionmaker()()\nu=s.query(User).filter_by(email='medico@soprana.local').one()\nu.roles.append(get_role(s,'operacional'))\ns.commit()"], env);
+  assert.match(run(python, ["scripts/soprana_seed_sintetico.py", "--autor", "gestor@soprana.local", "--aprovador", "admin@soprana.local",
+                            "--medico", "medico@soprana.local"], env), /"artigos_publicados": 12.*"fatos": 5/);
+  assert.match(run(python, ["scripts/connect_seed_sintetico.py"], env), /"conversas_processadas": 42/);
   const apiBase = `http://127.0.0.1:${apiPort}/api/v1`;
   children.push(cp.spawn(python, ["-m", "app.serve"], { cwd: core, env, stdio: "ignore" }));
   await wait(async () => (await fetch(apiBase + "/health")).ok);
@@ -85,6 +92,7 @@ async function openSoprana(page) {
   await page.evaluate(() => window.SoproBootGate.navegar("soprana"));
   await page.locator("#soprana .si-kpis .si-kpi").first().waitFor({ timeout: 15000 });
 }
+async function shot2(page, file) { await page.screenshot({ path: path.join(shots, file) }); }
 // Captura da JANELA com a seção rolada como o painel rola (scroll-margin sob a barra fixa).
 async function shot(page, file) {
   await page.evaluate(() => { window.scrollTo(0, 0); window.SoproSoprana.reveal(); });
@@ -122,6 +130,7 @@ async function ask(page, q) {
       await gestor.click('#soprana .si-chip[data-cat=precos]');
       await gestor.waitForFunction(() => document.querySelectorAll("#soprana .si-item").length === 1);
       await gestor.click('#soprana .si-chip[data-cat=all]');
+      await gestor.waitForFunction(() => document.querySelectorAll("#soprana .si-item").length > 1);   // "Todas" carregou
       await gestor.fill("#soprana .si-search", "teleconsulta");
       await gestor.waitForFunction(() => document.querySelectorAll("#soprana .si-item").length === 1);
       await gestor.click("#soprana .si-item[data-article=teleconsulta]");
@@ -191,8 +200,8 @@ async function ask(page, q) {
       await openSoprana(oper);
       assert.equal(await oper.locator("#soprana [data-act=new-article]").count(), 0, "operacional não edita");
       assert.equal(await ask(oper, "Quanto custa a espirometria? Vocês aceitam PIX?"), "answer");
-      assert.match(await oper.locator("#soprana .si-answer .si-text").textContent(), /Uma pessoa da equipe informa o valor/);
-      await oper.locator("#soprana .si-pill-warn", { hasText: "valor confirmado por pessoa" }).waitFor();
+      assert.match(await oper.locator("#soprana .si-answer .si-text").textContent(), /Espirometria em clínica parceira: R\$ 150,00/);
+      await oper.locator("#soprana .si-facts-used li[data-fact=preco-espirometria-clinica]").waitFor();   // fato verificado
       await oper.locator("#soprana .si-source[data-source=valores]").waitFor();
       await shot(oper, `soprana-${name}-1440-laboratorio.png`);
       assert.equal(await ask(oper, "Quanto custa? Meu pai está com dor no peito"), "urgent_handoff");
@@ -218,6 +227,102 @@ async function ask(page, q) {
       await shot(oper, `soprana-${name}-390-conhecimento.png`);
       await oper.context().close();
 
+      // CONNECT-05-B — fatos verificados, aprovação médica, inteligência no atendimento e aprendizado.
+      const g2 = await login(browser, base, "gestor", errors);
+      await openSoprana(g2);
+      await tab(g2, "facts");
+      await g2.locator("#soprana .si-facts li[data-fact=preco-espirometria-clinica][data-state=published]").waitFor();
+      assert.match(await g2.locator("#soprana .si-facts li[data-fact=unidade-centro] .si-text").textContent(),
+                   /Unidade Exemplo Centro — Rua Exemplo Sintética, 100, Centro, Rio de Janeiro\/RJ/, "endereço vivo do cadastro");
+      await g2.selectOption("#soprana .si-form select[name=kind]", "pagamento");
+      await g2.fill("#soprana .si-form input[name=slug]", "pagamento-teleconsulta");
+      await g2.fill("#soprana .si-form input[name=label]", "Teleconsulta aceita");
+      await g2.fill("#soprana .si-form input[name=source]", "Valores fictícios do teste");
+      await g2.check("#soprana .si-form input[name=pay][value=Pix]");
+      await g2.click("#soprana [data-act=fact-save]");
+      await status(g2, "Fato salvo como rascunho");
+      await g2.locator("#soprana .si-facts li[data-fact=pagamento-teleconsulta][data-state=draft]").waitFor();
+      assert(await g2.locator("#soprana .si-facts li[data-fact=pagamento-teleconsulta] [data-act=fact-approve]").isDisabled());
+      // Preparo (clínico): gestor escreve; admin NÃO aprova; médico aprova.
+      await tab(g2, "kb");
+      await g2.click("#soprana [data-act=new-article]");
+      await g2.selectOption("#soprana .si-form select[name=category]", "preparo");
+      await g2.fill("#soprana .si-form input[name=slug]", "preparo-teleconsulta");
+      await g2.fill("#soprana .si-form input[name=title]", "Preparo para a teleconsulta");
+      await g2.fill("#soprana .si-form textarea[name=body]", "Tenha à mão seus exames anteriores e a lista dos remédios que você usa.");
+      await g2.fill("#soprana .si-form input[name=source]", "Texto sintético de teste");
+      await g2.click("#soprana [data-act=save-article]");
+      await status(g2, "Outra pessoa precisa aprovar");
+      await g2.context().close();
+      const a2 = await login(browser, base, "admin", errors);
+      await openSoprana(a2);
+      await tab(a2, "facts");
+      await a2.click("#soprana .si-facts li[data-fact=pagamento-teleconsulta] [data-act=fact-approve]");
+      await status(a2, "Fato aprovado");
+      await a2.click("#soprana .si-facts li[data-fact=pagamento-teleconsulta] [data-act=fact-publish]");
+      await status(a2, "Fato publicado");
+      await shot(a2, `soprana-${name}-1440-fatos.png`);
+      await tab(a2, "kb");
+      await a2.fill("#soprana .si-search", "teleconsulta");
+      await a2.click("#soprana .si-item[data-article=preparo-teleconsulta]");
+      await a2.click("#soprana [data-act=approve]");
+      await status(a2, "aprovados por médico");
+      await a2.context().close();
+      const med = await login(browser, base, "medico", errors);
+      await openSoprana(med);
+      await med.fill("#soprana .si-search", "teleconsulta");
+      await med.click("#soprana .si-item[data-article=preparo-teleconsulta]");
+      assert.equal(await med.locator("#soprana [data-act=publish]").count(), 0, "médico aprova, não publica");
+      await med.click("#soprana [data-act=approve]");
+      await status(med, "Versão aprovada");
+      await med.locator("#soprana .si-version .si-badge[data-state=approved]").waitFor();
+      await med.context().close();
+
+      // Atendimento: sugestão da base publicada com fonte e fatos; correção vira proposta.
+      const op2 = await login(browser, base, "oper", errors);
+      await op2.locator('.nav-item[data-section=connect]').waitFor({ state: "visible", timeout: 15000 });
+      await op2.evaluate(() => window.SoproBootGate.navegar("connect"));
+      await op2.locator("#connect .cx-item").first().waitFor();
+      await op2.fill("#connect .cx-search", "9404");                     // "Qual o valor da espirometria?"
+      await op2.locator("#connect .cx-item", { hasText: "9404" }).first().click();
+      await op2.locator("#connect .cx-draft-kb[data-kb='kb:valores@1']").waitFor();
+      assert.match(await op2.locator("#connect .cx-draft .cx-text").textContent(), /R\$ 150,00/);
+      await op2.click('#connect [data-act=assign]');
+      await op2.locator("#connect [data-act=edit]").waitFor();
+      await op2.click("#connect [data-act=edit]");
+      const fixed = "Os valores dependem do exame e do local; confirmo agora o valor certo para você.";
+      await op2.fill("#connect .cx-compose textarea", fixed);
+      await op2.click("#connect [data-act=send]");
+      await op2.locator("#connect .cx-proposal").waitFor();
+      await shot2(op2, `soprana-${name}-1440-atendimento-correcao.png`);
+      await op2.click("#connect [data-act=propose]");
+      await op2.waitForFunction(() => (document.querySelector("#connect .cx-status")?.textContent || "").includes("Proposta enviada"));
+      // Lacuna: "Bom dia, tudo bem?" não tem texto publicado relevante ⇒ sem sugestão.
+      await op2.fill("#connect .cx-search", "9400");
+      await op2.locator("#connect .cx-item", { hasText: "9400" }).first().click();
+      await op2.waitForTimeout(400);
+      assert.equal(await op2.locator("#connect .cx-draft").count(), 0, "lacuna: sem sugestão inventada");
+      await op2.context().close();
+
+      // Gestor aprova a proposta (nova versão) e vê as métricas.
+      const g3 = await login(browser, base, "gestor", errors);
+      await openSoprana(g3);
+      await tab(g3, "learning");
+      await g3.locator("#soprana li[data-proposal=pending]").waitFor();
+      await g3.click("#soprana [data-act=proposal-approve]");
+      await status(g3, "nova versão criada");
+      await g3.locator("#soprana li[data-proposal=approved]").waitFor();
+      const row = g3.locator("#soprana .si-metrics tr[data-ref='kb:valores@1']");
+      await row.waitFor();
+      assert.equal(await row.locator("td").nth(3).textContent(), "1", "correção contada");
+      assert(Number(await g3.locator('#soprana [data-kpi=gaps] strong').textContent()) >= 1, "lacunas registradas");
+      await shot(g3, `soprana-${name}-1440-aprendizado.png`);
+      await tab(g3, "kb");
+      await g3.fill("#soprana .si-search", "valores");
+      await g3.click("#soprana .si-item[data-article=valores]");
+      await g3.locator("#soprana .si-version[data-version='2'] .si-badge[data-state=approved]").waitFor();
+      await g3.context().close();
+
       // Leitura: sem menu.
       const reader = await login(browser, base, "leitura", errors);
       await reader.waitForTimeout(600);
@@ -225,7 +330,9 @@ async function ask(page, q) {
       await reader.context().close();
 
       assert.deepEqual(errors, [], "erros de JavaScript");
-      console.log(`${name}: menu/portão, KPIs, categorias, busca, versões/histórico, guarda de preço, quatro olhos, ` +
+      console.log(`${name}: [05-B] fatos verificados (endereço vivo), preparo só médico, sugestão da base publicada com ` +
+                  "fonte/fatos, correção → proposta → nova versão, lacunas e métricas; " +
+                  `[05-A] menu/portão, KPIs, categorias, busca, versões/histórico, guarda de preço, quatro olhos, ` +
                   "publicação, laboratório (resposta+fontes, urgência 192, rascunho nunca responde, canônico EEG), persona, " +
                   "retornos, provedores, leitura, XSS, armazenamento, 1440/800/390 PASS");
       await browser.close(); browser = null;

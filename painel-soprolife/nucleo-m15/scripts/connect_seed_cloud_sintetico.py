@@ -34,6 +34,9 @@ def main() -> int:
     key = s.connect_identity_key.get_secret_value().encode()
     session = get_sessionmaker()()
     engine = build_simulation(sim, key).with_store(SqlStore(session, keyring_from_settings(s, other_secrets=(sim, key))))
+    if s.connect_soprana_kb_source == "published":       # CONNECT-05-B: rascunhos da base publicada
+        from app.connect.learning import PublishedKnowledge
+        engine = engine.with_knowledge(PublishedKnowledge(session))
     cloud = engine.adapters["whatsapp_cloud"]
     now = datetime.now(timezone.utc)
     num = CLOUD_NUMBERS[0]

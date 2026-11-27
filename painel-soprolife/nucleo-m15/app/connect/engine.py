@@ -36,6 +36,7 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
+import dataclasses
 from datetime import datetime, timedelta, timezone
 import json
 import re
@@ -189,6 +190,14 @@ class ConnectEngine:
         """Mesmas contas, adaptadores e base; outro repositório (ex.: sessão da requisição)."""
         bound = copy.copy(self)
         bound.store = store
+        return bound
+
+    # CONNECT-05-B — base PUBLICADA da Soprana Intelligence nos rascunhos (atrás de flag).
+    knowledge = None
+
+    def with_knowledge(self, knowledge) -> "ConnectEngine":
+        bound = copy.copy(self)
+        bound.knowledge = knowledge
         return bound
 
     # ------------------------------------------------------------ apoio
@@ -403,6 +412,20 @@ class ConnectEngine:
         observed, identity = c.observed_identity, c.identity
         expires_at = ev.occurred_at + self.retention
         t = triage(ev.text, ev.tenant, self.kb)
+        # CONNECT-05-B — com a base publicada ligada, só mensagem SEM transferência
+        # (urgência, clínica, opt-out, instrução, pedido de humano já decidiram
+        # acima com os textos fixos de segurança) consulta a base. Sem resposta
+        # relevante: nada de rascunho e a lacuna fica registrada (sem conteúdo).
+        knowledge_score, knowledge_gap = None, False
+        if (self.knowledge is not None and ev.text is not None and t.handoff is None and not t.opt_out
+                and not stale):
+            found = self.knowledge.suggest(ev.tenant, ev.text.value, t.topics)
+            if found is not None:
+                t = dataclasses.replace(t, draft_text=found.text, draft_ref=found.ref)
+                knowledge_score = found.score
+            else:
+                t = dataclasses.replace(t, draft_text=None, draft_ref=None)
+                knowledge_gap = True
 
         if item.identity is not None and not stale:
             observed = directory.lookup(ev.tenant, item.identity)
@@ -440,7 +463,9 @@ class ConnectEngine:
         if suppressed and c.state is not S.BLOCKED:
             self._block_opt_out(tx, c, key, now)
             return c
-        self._apply_triage(tx, c, t, allow_draft, stale, expires_at, now)
+        if knowledge_gap:
+            self._trail(tx, c, "knowledge.gap", detail=t.intent)
+        self._apply_triage(tx, c, t, allow_draft, stale, expires_at, now, score=knowledge_score)
         return c
 
     def _remember_address(self, tx, key, item: ParsedInbound, erased_at, stale: bool) -> None:
@@ -559,7 +584,7 @@ class ConnectEngine:
             self._trail(tx, c, "optout.suppressed", detail=HandoffReason.OPT_OUT.value)
 
     def _apply_triage(self, tx, c: Conversation, t: Triage, allow_draft: bool, stale: bool,
-                      expires_at: datetime, now: datetime):
+                      expires_at: datetime, now: datetime, score: float | None = None):
         c.flags.update(t.flags)
         if t.priority == "urgent":
             c.priority = "urgent"
@@ -577,7 +602,8 @@ class ConnectEngine:
             return
         if allow_draft:
             c.drafts.append(Draft(_id(), t.draft_text, t.draft_ref, expires_at, created_at=now))
-            self._trail(tx, c, "draft.suggested", detail=t.draft_ref)
+            # Fonte e relevância na trilha (métricas sem conteúdo): "kb:valores@2:3.41".
+            self._trail(tx, c, "draft.suggested", detail=t.draft_ref + (f":{score:.2f}" if score is not None else ""))
         reason = t.handoff
         if reason is None and c.identity.status is IdentityStatus.AMBIGUOUS:
             reason = HandoffReason.IDENTITY
@@ -697,7 +723,7 @@ class ConnectEngine:
 
     def reply(self, tenant: str, conversation_id: str, text: str | None, user_id: str,
               directory: ContactDirectory, draft_id: str | None = None,
-              reply_key: uuid.UUID | None = None) -> Message:
+              reply_key: uuid.UUID | None = None, corrects_draft_id: str | None = None) -> Message:
         """Resposta por ato humano (texto próprio ou rascunho aprovado).
 
         Grava mensagem + entrega na mesma transação e então tenta entregar
@@ -712,7 +738,7 @@ class ConnectEngine:
         def op(tx):
             c = self._get(tx, tenant, conversation_id)
             try:
-                msg = self._reply(tx, c, text, user_id, directory, draft_id, reply_key)
+                msg = self._reply(tx, c, text, user_id, directory, draft_id, reply_key, corrects_draft_id)
             except ConnectError as exc:
                 if exc.code in BLOCK_CODES:
                     raise _Refused(exc, c, user_id) from None
@@ -735,7 +761,8 @@ class ConnectEngine:
             return next((d for d in c.deliveries if d.message_id == message_id), None)
         return self._run(op, readonly=True)
 
-    def _reply(self, tx, c: Conversation, text, user_id, directory, draft_id, reply_key) -> Message:
+    def _reply(self, tx, c: Conversation, text, user_id, directory, draft_id, reply_key,
+               corrects_draft_id: str | None = None) -> Message:
         if c.state is S.BLOCKED:
             raise ConnectError("conversation_blocked")
         if c.state is not S.HUMAN_ACTIVE or c.assigned_to != user_id:
@@ -751,6 +778,27 @@ class ConnectEngine:
         block = self._outbound_block(tx, c, directory)
         if block:
             raise ConnectError(block)
+        if corrects_draft_id:
+            # CONNECT-05-B — correção humana de uma sugestão: o texto do atendente
+            # sai; a sugestão fica registrada como CORRIGIDA (sinal de aprendizado,
+            # sem conteúdo na trilha). Texto igual ao da sugestão = aprovação normal.
+            if draft_id:
+                raise ConnectError("draft_correction_conflict", 422)
+            target = next((d for d in c.drafts if d.id == corrects_draft_id and d.status is DraftStatus.PENDING), None)
+            if target is None:
+                raise ConnectError("draft_not_pending", 404)
+            if (text or "").strip() == (target.text or ""):
+                draft_id = target.id
+            else:
+                block = self._outbound_block(tx, c, directory)
+                if block:
+                    raise ConnectError(block)
+                clean = (text or "").strip()
+                if not clean or len(clean) > 1000 or any(0xD800 <= ord(char) <= 0xDFFF for char in clean):
+                    raise ConnectError("reply_text_invalid", 422)
+                target.status, target.decided_by, target.decided_at = DraftStatus.DISCARDED, user_id, self.clock()
+                self._trail(tx, c, "draft.corrected", user_id, target.source)
+                return self._queue_out(tx, c, clean, user_id, reply_key)
         draft = None
         if draft_id:
             draft = next((d for d in c.drafts if d.id == draft_id and d.status is DraftStatus.PENDING), None)
@@ -1157,7 +1205,7 @@ def _text_of(m: Message, d: Delivery | None, tenant: str, templates) -> str | No
 
 def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool = True,
               extras: dict | None = None, person: dict | None = None, kb: KnowledgeBase | None = None,
-              templates: TemplateRegistry | None = None) -> dict:
+              templates: TemplateRegistry | None = None, knowledge: dict | None = None) -> dict:
     """Formato da API/demonstração. Nunca expõe sender_ref completo nem identificador bruto."""
     pending = [d for d in c.drafts if d.status is DraftStatus.PENDING]
     identity = c.identity if identity_visible else IdentityLookup(IdentityStatus.UNKNOWN)
@@ -1190,7 +1238,11 @@ def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool =
                             "content": _content_state(m),
                             "delivery": _delivery(by_msg.get(m.id)) if m.direction == "out" else None}
                            for m in c.messages]
+        knowledge = knowledge or {}
         out["drafts"] = [{"id": d.id, "text": d.text, "source": d.source, "status": d.status.value,
-                          "intent": kb.intent_of(d.source) if kb else None,
+                          "intent": (kb.intent_of(d.source) if kb else None)
+                          or (knowledge.get(d.source) or {}).get("category"),
+                          # CONNECT-05-B — de onde veio a sugestão (base publicada): título, versão, fonte, fatos.
+                          "knowledge": knowledge.get(d.source),
                           "content": _content_state(d)} for d in c.drafts]
     return out

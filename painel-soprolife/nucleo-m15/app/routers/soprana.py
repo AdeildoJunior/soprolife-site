@@ -8,6 +8,11 @@ prod, 503 sem chaves) antes de autenticar. RBAC existente:
   (aprovar exige pessoa diferente do autor; preparo exige `medico` ou `admin`);
 - persona: rascunho só `admin`; aprovação/publicação por outra pessoa (`gestor`).
 
+CONNECT-05-B: aprovar artigo/proposta aceita `gestor` OU `medico` — o serviço
+exige `medico` para orientação clínica/preparo e `gestor` para o resto; o
+médico também lê a central. Fatos verificados (`/facts`): escrita `gestor`.
+Propostas de aprendizado: qualquer `operacional` propõe; outra pessoa revisa.
+
 `tenant=eeglife` exige `can_access_eeg`. Outra marca = 404. Escritas auditadas
 sem corpo de texto. O laboratório não grava a pergunta.
 """
@@ -20,15 +25,28 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..config import get_settings
 from ..connect.intelligence import CATEGORIES, Brain, IntelError
 from ..db import get_db
 from ..models import User
-from ..security import (ROLE_ADMIN, ROLE_GESTOR, ROLE_OPERACIONAL, can_access_eeg, require_role,
-                        user_effective_roles)
+from ..security import (ROLE_ADMIN, ROLE_GESTOR, ROLE_MEDICO, ROLE_OPERACIONAL, can_access_eeg, get_current_user,
+                        require_role, user_effective_roles)
 from .connect import ConnectRoute
 
 router = APIRouter(prefix="/connect/soprana", tags=["connect"], route_class=ConnectRoute)
 Tenant = Literal["soprolife", "eeglife"]
+
+
+def _any(*roles: str):
+    def dependency(user: User = Depends(get_current_user)) -> User:
+        if not set(roles) & user_effective_roles(user):
+            raise HTTPException(403, "Permissão insuficiente.")
+        return user
+    return dependency
+
+
+READ = _any(ROLE_OPERACIONAL, ROLE_MEDICO)
+REVIEW = _any(ROLE_GESTOR, ROLE_MEDICO)
 
 
 def _tenant(tenant: str, user: User) -> str:
@@ -94,12 +112,14 @@ class Review(BaseModel):
 
 @router.get("/overview")
 def overview(tenant: Tenant = "soprolife", db: Session = Depends(get_db),
-             user: User = Depends(require_role(ROLE_OPERACIONAL))):
+             user: User = Depends(READ)):
     t = _tenant(tenant, user)
     out = _run(db, lambda b: b.overview(t))
     roles = user_effective_roles(user)
     out["can"] = {"edit": ROLE_GESTOR in roles, "persona_draft": ROLE_ADMIN in roles,
-                  "clinical_approve": bool(roles & {"medico", ROLE_ADMIN})}
+                  "approve": bool(roles & {ROLE_GESTOR, ROLE_MEDICO}), "clinical_approve": ROLE_MEDICO in roles,
+                  "propose": ROLE_OPERACIONAL in roles}
+    out["kb_source"] = get_settings().connect_soprana_kb_source
     out["category_labels"] = CATEGORIES
     return out
 
@@ -107,7 +127,7 @@ def overview(tenant: Tenant = "soprolife", db: Session = Depends(get_db),
 @router.get("/articles")
 def articles(tenant: Tenant = "soprolife", category: str | None = Query(default=None, max_length=20),
              state: str | None = Query(default=None, max_length=10), db: Session = Depends(get_db),
-             user: User = Depends(require_role(ROLE_OPERACIONAL))):
+             user: User = Depends(READ)):
     t = _tenant(tenant, user)
     return {"itens": _run(db, lambda b: b.list(t, category=category, state=state))}
 
@@ -120,7 +140,7 @@ class ArticleSearch(BaseModel):
 
 @router.post("/articles/search")
 def articles_search(payload: ArticleSearch, tenant: Tenant = "soprolife", db: Session = Depends(get_db),
-                    user: User = Depends(require_role(ROLE_OPERACIONAL))):
+                    user: User = Depends(READ)):
     t = _tenant(tenant, user)
     return {"itens": _run(db, lambda b: b.list(t, category=payload.category, state=payload.state,
                                                 query=payload.q))}
@@ -137,7 +157,7 @@ def create(payload: ArticleCreate, tenant: Tenant = "soprolife", db: Session = D
 
 @router.get("/articles/{article_id}")
 def detail(article_id: str, tenant: Tenant = "soprolife", db: Session = Depends(get_db),
-           user: User = Depends(require_role(ROLE_OPERACIONAL))):
+           user: User = Depends(READ)):
     t = _tenant(tenant, user)
     return _run(db, lambda b: {**b.detail(t, article_id[:36]), "history": b.history(t, article_id[:36])})
 
@@ -158,9 +178,11 @@ def update_draft(version_id: str, payload: ArticleFields, tenant: Tenant = "sopr
 
 @router.post("/versions/{version_id}/{action}")
 def transition(version_id: str, action: Literal["approve", "publish", "archive"], tenant: Tenant = "soprolife",
-               db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_GESTOR))):
+               db: Session = Depends(get_db), user: User = Depends(REVIEW)):
     t = _tenant(tenant, user)
     vid = version_id[:36]
+    if action != "approve" and ROLE_GESTOR not in user_effective_roles(user):
+        raise HTTPException(403, "Permissão insuficiente.")       # publicar/arquivar: só gestor
     if action == "approve":
         return _run(db, lambda b: b.approve(t, vid, user.id, user_effective_roles(user)), write=True)
     if action == "publish":
@@ -170,7 +192,7 @@ def transition(version_id: str, action: Literal["approve", "publish", "archive"]
 
 @router.get("/persona")
 def persona(tenant: Tenant = "soprolife", db: Session = Depends(get_db),
-            user: User = Depends(require_role(ROLE_OPERACIONAL))):
+            user: User = Depends(READ)):
     t = _tenant(tenant, user)
     return _run(db, lambda b: b.persona(t))
 
@@ -217,3 +239,112 @@ def lab(payload: LabQuestion, tenant: Tenant = "soprolife", db: Session = Depend
     """Pergunta no CORPO (nunca em URL/log); não é gravada. Só auditada a decisão."""
     t = _tenant(tenant, user)
     return _run(db, lambda b: b.lab(t, payload.question, user.id, provider_id=payload.provider), write=True)
+
+
+# ------------------------------------------------------------------ CONNECT-05-B: fatos verificados
+
+class FactFields(BaseModel):
+    label: str = Field(max_length=120)
+    source: str = Field(max_length=300)
+    note: str | None = Field(default=None, max_length=300)
+    change_note: str | None = Field(default=None, max_length=300)
+    service_ref: str | None = Field(default=None, max_length=60)
+    amount: str | None = Field(default=None, max_length=12)
+    partner_unit_id: str | None = Field(default=None, max_length=36)
+    schedule: list[dict] | None = Field(default=None, max_length=7)
+    payment_methods: list[str] | None = Field(default=None, max_length=10)
+    valid_from: str | None = Field(default=None, max_length=10)
+    valid_until: str | None = Field(default=None, max_length=10)
+
+
+class FactCreate(FactFields):
+    kind: Literal["preco", "horario", "unidade", "pagamento"]
+    slug: str = Field(max_length=60)
+
+
+def _facts(db):
+    from ..connect.facts import FactBook
+    return FactBook(db)
+
+
+@router.get("/facts")
+def facts(tenant: Tenant = "soprolife", db: Session = Depends(get_db), user: User = Depends(READ)):
+    from ..connect.facts import KINDS, PAYMENT_LABEL, payment_vocabulary, services
+    t = _tenant(tenant, user)
+    return {"itens": _run(db, lambda b: _facts(db).list(t)), "kinds": KINDS, "services": services(t),
+            "payment_methods": {m: PAYMENT_LABEL.get(m, m) for m in payment_vocabulary()}}
+
+
+@router.get("/units")
+def units(tenant: Tenant = "soprolife", db: Session = Depends(get_db), user: User = Depends(READ)):
+    """Unidades ATIVAS do cadastro existente — leitura, para ligar a um fato (nunca copiadas)."""
+    _tenant(tenant, user)
+    return {"itens": _run(db, lambda b: _facts(db).units())}
+
+
+@router.post("/facts")
+def fact_create(payload: FactCreate, tenant: Tenant = "soprolife", db: Session = Depends(get_db),
+                user: User = Depends(require_role(ROLE_GESTOR))):
+    t = _tenant(tenant, user)
+    data = payload.model_dump()
+    kind, slug = data.pop("kind"), data.pop("slug")
+    return _run(db, lambda b: _facts(db).create(t, kind, slug, data, user.id), write=True)
+
+
+@router.post("/facts/{fact_id}/{action}")
+def fact_transition(fact_id: str, action: Literal["approve", "publish", "archive"], tenant: Tenant = "soprolife",
+                    db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_GESTOR))):
+    t = _tenant(tenant, user)
+    return _run(db, lambda b: _facts(db).transition(t, fact_id[:36], action, user.id), write=True)
+
+
+# ------------------------------------------------------------------ CONNECT-05-B: aprendizado e métricas
+
+class ProposalFields(BaseModel):
+    origin: Literal["draft_correction", "knowledge_gap", "manual"] = "manual"
+    origin_ref: str | None = Field(default=None, max_length=80)
+    article_id: str | None = Field(default=None, max_length=36)
+    category: str | None = Field(default=None, max_length=20)
+    slug: str | None = Field(default=None, max_length=60)
+    title: str = Field(max_length=200)
+    body: str = Field(max_length=4000)
+    note: str | None = Field(default=None, max_length=400)
+
+
+class ProposalReview(BaseModel):
+    decision: Literal["approved", "rejected"]
+
+
+@router.get("/proposals")
+def proposals(tenant: Tenant = "soprolife", status: str | None = Query(default=None, max_length=10),
+              db: Session = Depends(get_db), user: User = Depends(READ)):
+    from ..connect.learning import Learning
+    t = _tenant(tenant, user)
+    return {"itens": _run(db, lambda b: Learning(db).list(t, status))}
+
+
+@router.post("/proposals")
+def proposal_create(payload: ProposalFields, tenant: Tenant = "soprolife", db: Session = Depends(get_db),
+                    user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    """Proposta de aprendizado (ex.: a partir de uma correção). O texto é revisado pelo atendente:
+    nada de dado de paciente — a guarda recusa número, contato e link."""
+    from ..connect.learning import Learning
+    t = _tenant(tenant, user)
+    return _run(db, lambda b: Learning(db).propose(t, payload.model_dump(), user.id), write=True)
+
+
+@router.post("/proposals/{proposal_id}/review")
+def proposal_review(proposal_id: str, payload: ProposalReview, tenant: Tenant = "soprolife",
+                    db: Session = Depends(get_db), user: User = Depends(REVIEW)):
+    from ..connect.learning import Learning
+    t = _tenant(tenant, user)
+    return _run(db, lambda b: Learning(db).review(t, proposal_id[:36], payload.decision, user.id,
+                                                  user_effective_roles(user)), write=True)
+
+
+@router.get("/metrics")
+def metrics(tenant: Tenant = "soprolife", days: int = Query(default=30, ge=1, le=180),
+            db: Session = Depends(get_db), user: User = Depends(READ)):
+    from ..connect.learning import metrics as compute
+    t = _tenant(tenant, user)
+    return _run(db, lambda b: compute(db, t, days=days))

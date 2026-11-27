@@ -107,7 +107,7 @@
 
   function fresh() {
     return { tenant: null, channel: "", kpi: "all", query: "", items: [], cursor: null, counts: null,
-             selected: null, detail: null, composerDraft: null, typed: {}, tpl: {}, busy: false, epoch: 0,
+             selected: null, detail: null, composerDraft: null, typed: {}, tpl: {}, proposal: null, lastResponse: null, busy: false, epoch: 0,
              side: { wide: true, narrow: false }, refreshing: false };
   }
   var state = fresh();
@@ -390,7 +390,8 @@
     state.busy = true;
     return api(tq("/conversations/" + encodeURIComponent(state.selected) + path), {
       method: "POST", body: JSON.stringify(body || {}), headers: headers || {},
-    }).then(function () {
+    }).then(function (res) {
+      state.lastResponse = res;
       announce(okText, "ok");
       return Promise.all([loadDetail(), refreshQueue()]).then(function () { return true; });
     }).catch(function (err) {
@@ -450,6 +451,36 @@
         } }));
     }
     return box;
+  }
+
+  // CONNECT-05-B — correção humana → PROPOSTA de aprendizado (outra pessoa aprova; nada muda sozinho).
+  function proposalForm(p) {
+    var ta = el("textarea", { rows: "3", maxlength: "2000", "aria-label": "Texto proposto para a base" });
+    ta.value = p.text;
+    var form = el("form", { class: "cx-proposal", "aria-label": "Propor melhoria à base",
+      onsubmit: function (e) {
+        e.preventDefault();
+        m15().api(tq("/connect/soprana/proposals"), { method: "POST", body: JSON.stringify({
+          origin: "draft_correction", origin_ref: p.ref, title: p.title, body: ta.value }) })
+          .then(function () { state.proposal = null; announce("Proposta enviada para revisão. Nada muda na base até outra pessoa aprovar.", "ok"); renderDetail(true); })
+          .catch(function (err) { announce(PROPOSAL_ERR(err), "error"); });
+      } },
+      el("strong", { text: "Você corrigiu a sugestão “" + p.title + "”. Propor esta correção à base da Soprana?" }),
+      el("p", { class: "cx-proposal-warn", text: "Antes de propor, REMOVA nome, telefone, data e qualquer dado do paciente: " +
+        "a base é institucional. Números, contatos e links são recusados." }),
+      ta,
+      el("div", { class: "cx-draft-actions" },
+        el("button", { type: "submit", class: "cx-primary", "data-act": "propose", text: "Propor à base" }),
+        el("button", { type: "button", class: "cx-ghost", "data-act": "skip-proposal", text: "Agora não",
+          onclick: function () { state.proposal = null; renderDetail(true); } })));
+    return form;
+  }
+  function PROPOSAL_ERR(err) {
+    var raw = (err && err.message) || "";
+    if (raw.indexOf("states_unapproved_fact") !== -1 || raw.indexOf("contains_contact") !== -1)
+      return "A proposta tem número, contato ou link: remova (dados do paciente nunca vão para a base).";
+    if (raw.indexOf("soprana_body_invalid") !== -1) return "Texto da proposta de 20 a 2.000 caracteres.";
+    return errorText(err);
   }
 
   // CONNECT-03-A — fora da janela de 24 h: só modelo aprovado, escolhido e enviado por humano.
@@ -562,7 +593,12 @@
       thread.appendChild(el("div", { class: "cx-draft", "data-draft": draft.id },
         el("div", { class: "cx-draft-head" },
           el("strong", { text: "Sugestão da Soprana" + (draft.intent && LABEL.intent[draft.intent] ? " · " + LABEL.intent[draft.intent] : "") }),
-          el("span", { title: "Entrada aprovada da base de conhecimento", text: draft.source })),
+          draft.knowledge
+            // CONNECT-05-B — de onde veio: artigo PUBLICADO da Soprana Intelligence (fonte e versão).
+            ? el("span", { class: "cx-draft-kb", "data-kb": draft.source, title: "Fonte: " + draft.knowledge.source,
+                           text: "Base: " + draft.knowledge.title + " · v" + draft.knowledge.version +
+                                 (draft.knowledge.facts.length ? " · " + draft.knowledge.facts.length + " fato(s) verificado(s)" : "") })
+            : el("span", { title: "Entrada aprovada da base de conhecimento", text: draft.source })),
         el("p", { class: "cx-text", text: draft.text || "Conteúdo indisponível." }),
         el("div", { class: "cx-draft-actions" },
           el("button", { type: "button", class: "cx-primary", "data-act": "approve", disabled: !(mine && ctx.reply_allowed && draft.text),
@@ -589,12 +625,23 @@
       var text = textarea.value.trim();
       if (!text || reason) return;
       var draft = state.composerDraft;
-      var payload = draft && draft.text === text ? { draft_id: draft.id } : { text: text };
-      act("/reply", payload, draft && draft.text !== text ? "Resposta editada enviada (simulada)." : "Resposta enviada (simulada).",
+      // CONNECT-05-B — sugestão editada = CORREÇÃO humana (sinal de aprendizado, sem conteúdo na trilha).
+      var payload = draft && draft.text === text ? { draft_id: draft.id }
+        : draft ? { text: text, corrects_draft_id: draft.id } : { text: text };
+      act("/reply", payload, draft && draft.text !== text ? "Resposta corrigida enviada (simulada)." : "Resposta enviada (simulada).",
           { "Idempotency-Key": newKey() })
-        .then(function (ok) { if (ok) { state.composerDraft = null; delete state.typed[d.id]; var t = $(".cx-compose textarea"); if (t) t.value = ""; } });
+        .then(function (ok) {
+          if (!ok) return;
+          state.composerDraft = null; delete state.typed[d.id]; var t = $(".cx-compose textarea"); if (t) t.value = "";
+          var corr = state.lastResponse && state.lastResponse.corrected;
+          if (corr && corr.knowledge) {
+            state.proposal = { cid: d.id, ref: corr.source, title: corr.knowledge.title, text: text };
+            renderDetail(true);
+          }
+        });
     }
     function syncComposer() { sendBtn.disabled = !!reason || !textarea.value.trim(); }
+    if (state.proposal && state.proposal.cid === d.id) body.appendChild(proposalForm(state.proposal));
     var tplForm = canWrite && mine && ctx.reply_block === "service_window_closed_template_required" &&
                   (ctx.templates || []).length ? templateForm(d, ctx.templates) : null;
     if (tplForm) body.appendChild(tplForm);

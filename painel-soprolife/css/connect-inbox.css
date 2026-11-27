@@ -204,3 +204,10 @@
   #connect .cx-compose { padding: 8px 10px; }
 }
 @media (prefers-reduced-motion: reduce) { #connect * { transition: none !important; } }
+
+/* CONNECT-05-B — fonte da sugestão e proposta de aprendizado. */
+#connect .cx-draft-kb { color: #127a78; font-weight: 600; }
+#connect .cx-proposal { flex: none; display: grid; gap: 6px; padding: 10px 14px; background: #f3f7ff; border-top: 1px solid var(--line, #dbe5ef); }
+#connect .cx-proposal strong { font-size: 13px; color: var(--navy, #0b2545); }
+#connect .cx-proposal textarea { min-height: 64px; padding: 6px 10px; border: 1px solid var(--line, #dbe5ef); border-radius: 8px; font: inherit; resize: vertical; }
+#connect .cx-proposal-warn { margin: 0; font-size: 12.5px; color: #8a5a0f; }

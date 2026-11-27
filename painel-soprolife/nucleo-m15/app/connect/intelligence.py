@@ -34,7 +34,7 @@ import re
 import uuid
 
 from .contracts import HandoffReason, UntrustedText
-from .soprana import _INVENTED_FACT, INJECTION, KnowledgeBase, _fold, triage
+from .soprana import _INVENTED_FACT, CLINICAL, INJECTION, KnowledgeBase, _fold, triage
 
 CATEGORIES = {
     "servicos": "Serviços", "exames": "Exames", "preparo": "Preparo", "unidades": "Unidades",
@@ -45,8 +45,13 @@ STATES = ("draft", "approved", "published", "archived")
 # Categorias cujo VALOR (preço, horário, endereço, forma de pagamento) só pode
 # vir de fonte canônica. O texto aprovado descreve a política; o valor, nunca.
 VALUE_CATEGORIES = frozenset({"precos", "horarios", "unidades", "pagamentos"})
-# Preparo de exame é orientação de saúde: aprovação só por médico ou admin.
+# CONNECT-05-B — orientação clínica e preparo de exame: aprovação SÓ por quem
+# tem o papel `medico` (admin não implica médico — ver security.ROLE_IMPLIES).
 CLINICAL_CATEGORIES = frozenset({"preparo"})
+
+
+def is_clinical(category: str, body: str) -> bool:
+    return category in CLINICAL_CATEGORIES or bool(CLINICAL.search(_fold(body or "")))
 MANDATORY_LIMITS = (
     "Não diagnostica, não prescreve e não interpreta exame.",
     "Urgência: orienta ligar 192 (SAMU) e transfere para uma pessoa da equipe.",
@@ -142,7 +147,9 @@ def _clean(text, *, lo: int, hi: int, code: str) -> str:
 def guard_text(text: str, code: str) -> None:
     """Fato operacional inventado, dado pessoal, link ou instrução embutida: recusa."""
     folded = _fold(text)
-    if _INVENTED_FACT.search(folded):
+    # CONNECT-05-B — texto LIVRE nunca carrega número (só o 192): "10 reais",
+    # "às 8", "sala 3"… Número operacional só entra por fato verificado.
+    if _INVENTED_FACT.search(folded) or re.search(r"[0-9]", re.sub(r"\b192\b", "", folded)):
         raise IntelError(code + "_states_unapproved_fact")
     if _EMAIL.search(text) or _URL.search(folded):
         raise IntelError(code + "_contains_contact_or_link")
@@ -176,8 +183,11 @@ def validate_article(fields: dict, *, category: str) -> dict:
     vf, vu = _date(fields.get("valid_from")), _date(fields.get("valid_until"))
     if vf and vu and vu < vf:
         raise IntelError("soprana_validity_invalid")
+    facts = fields.get("fact_slugs") or []
+    if not isinstance(facts, list) or any(not isinstance(x, str) or not _SLUG.fullmatch(x) for x in facts):
+        raise IntelError("soprana_fact_links_invalid")
     return {"title": title, "body": body, "source": source, "keywords": keywords or None, "canonical_ref": ref,
-            "valid_from": vf, "valid_until": vu, "change_note": note}
+            "valid_from": vf, "valid_until": vu, "change_note": note, "fact_slugs": facts or None}
 
 
 def _date(value) -> date | None:
@@ -234,7 +244,8 @@ _STOP = frozenset(("a o os as um uma uns umas de do da dos das em no na nos nas 
                    "qual quais como quando onde se eu voce voces vc meu minha meus minhas seu sua nosso nossa "
                    "ao aos esse essa isso este esta isto aqui la tem ter ha e sao foi ser vai vou ja nao sim "
                    "me te lhe mais menos muito pouco tambem so ola oi bom boa dia tarde noite obrigado obrigada "
-                   "por favor gostaria queria quero saber poderia pode posso").split())
+                   "por favor gostaria queria quero saber poderia pode posso "
+                   "tudo todo toda todos todas bem coisa coisas entao ok certo beleza tchau valeu").split())
 _SYN = {
     "teleconsulta": "telemedicina", "online": "telemedicina", "video": "telemedicina", "videochamada": "telemedicina",
     "distancia": "telemedicina", "virtual": "telemedicina",
@@ -292,6 +303,7 @@ class Doc:
     canonical_ref: str | None
     valid_until: date | None
     keywords: tuple[str, ...]
+    fact_slugs: tuple[str, ...] = ()
 
     def terms(self) -> list[str]:
         # Título e palavras-chave pesam mais que o corpo.
@@ -325,6 +337,33 @@ def rank(docs: list[Doc], query: str, *, hints: tuple[str, ...] = (), limit: int
     return sorted(scored, key=lambda x: (-x[1], x[0].slug))[:limit]
 
 
+def hints_for(topics) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(categorias do tópico PRINCIPAL, categorias de todos os tópicos) — a ordem da triagem decide."""
+    topics = tuple(topics or ())
+    primary = TOPIC_HINTS.get(topics[0], ()) if topics else ()
+    return primary, tuple(c for t in topics for c in TOPIC_HINTS.get(t, ()))
+
+
+def best(docs: list[Doc], query: str, *, hints: tuple[str, ...] = (),
+         primary: tuple[str, ...] = ()) -> tuple[Doc, float, list] | None:
+    """Escolha da resposta (CONNECT-05-B).
+
+    - só vale correspondência FORTE: algum termo da pergunta no título ou nas
+      palavras-chave (uma palavra solta no corpo não basta);
+    - se a triagem reconheceu o tópico (ex.: preço), a escolha fica entre os
+      artigos daquela categoria quando algum deles é relevante — "qual o valor da
+      espirometria?" é sobre VALOR, não sobre o que é espirometria.
+    Devolve (documento, relevância, candidatos) ou None (lacuna).
+    """
+    hits = rank(docs, query, hints=hints, limit=10)
+    q = set(tokens(query))
+    strong = [(d, sc) for d, sc in hits
+              if sc >= MIN_SCORE and q & set(tokens(d.title) + tokens(" ".join(d.keywords)))]
+    pick = (next(((d, sc) for d, sc in strong if d.category in primary), None)
+            or next(((d, sc) for d, sc in strong if d.category in hints), None) or (strong[0] if strong else None))
+    return (pick[0], pick[1], hits[:3]) if pick else None
+
+
 # ------------------------------------------------------------------ repositório (SQL)
 
 def _now() -> datetime:
@@ -339,6 +378,11 @@ def _audit(db, action: str, entity: str, entity_id: str, user_id: str | None, **
     from ..audit import audit
     audit(db, "soprana." + action, entidade=entity, entidade_id=entity_id, user_id=user_id,
           detalhes={k: v for k, v in details.items() if v is not None})
+
+
+def compose(body: str, lines: list[str]) -> str:
+    """Texto aprovado (literal) + fatos verificados renderizados, um por linha."""
+    return body if not lines else body + "\n" + "\n".join("• " + x for x in lines)
 
 
 class Brain:
@@ -375,7 +419,7 @@ class Brain:
     @staticmethod
     def _vdict(v, *, body: bool = True) -> dict:
         out = {"id": v.id, "version": v.version, "state": v.state, "title": v.title, "source": v.source,
-               "keywords": v.keywords or [], "canonical_ref": v.canonical_ref,
+               "keywords": v.keywords or [], "canonical_ref": v.canonical_ref, "fact_slugs": v.fact_slugs or [],
                "valid_from": v.valid_from.isoformat() if v.valid_from else None,
                "valid_until": v.valid_until.isoformat() if v.valid_until else None,
                "change_note": v.change_note, "author_id": v.author_id, "created_at": v.created_at.isoformat(),
@@ -432,6 +476,12 @@ class Brain:
         return [{"action": r.acao, "user_id": r.user_id, "details": r.detalhes,
                  "at": r.ts_utc.isoformat() if r.ts_utc else None} for r in rows]
 
+    def _with_facts(self, tenant: str, category: str, clean: dict) -> dict:
+        if clean.get("fact_slugs"):
+            from .facts import FactBook
+            clean["fact_slugs"] = FactBook(self.db, self.clock).check_links(tenant, category, clean["fact_slugs"])
+        return clean
+
     # -- escrita
     def create(self, tenant: str, category: str, slug: str, fields: dict, user_id: str) -> dict:
         from sqlalchemy import select
@@ -440,7 +490,7 @@ class Brain:
             raise IntelError("soprana_category_invalid")
         if not isinstance(slug, str) or not _SLUG.fullmatch(slug):
             raise IntelError("soprana_slug_invalid")
-        clean = validate_article(fields, category=category)
+        clean = self._with_facts(tenant, category, validate_article(fields, category=category))
         if self.db.execute(select(A.id).where(A.tenant == tenant, A.slug == slug)).first():
             raise IntelError("soprana_slug_taken", 409)
         now = self.clock()
@@ -461,7 +511,7 @@ class Brain:
         versions = self._versions(art.id)
         if any(v.state in ("draft", "approved") for v in versions):
             raise IntelError("soprana_review_already_open", 409)    # uma revisão por vez
-        clean = validate_article(fields, category=art.category)
+        clean = self._with_facts(tenant, art.category, validate_article(fields, category=art.category))
         v = V(id=_id(), article_id=art.id, tenant=tenant, version=versions[-1].version + 1, state="draft",
               author_id=user_id, created_at=self.clock(), **clean)
         self.db.add(v)
@@ -477,7 +527,7 @@ class Brain:
         if v.author_id != user_id:
             raise IntelError("soprana_only_author_edits_draft", 403)
         art = self._article(tenant, v.article_id)
-        for k, val in validate_article(fields, category=art.category).items():
+        for k, val in self._with_facts(tenant, art.category, validate_article(fields, category=art.category)).items():
             setattr(v, k, val)
         _audit(self.db, "version.edited", "soprana_article_version", v.id, user_id, marca=tenant, version=v.version)
         return self.detail(tenant, art.id)
@@ -489,8 +539,11 @@ class Brain:
             raise IntelError("soprana_not_draft", 409)
         if v.author_id == user_id:
             raise IntelError("soprana_four_eyes_required", 403)
-        if art.category in CLINICAL_CATEGORIES and not roles & {"medico", "admin"}:
-            raise IntelError("soprana_clinical_approval_required", 403)
+        if is_clinical(art.category, v.body):
+            if "medico" not in roles:
+                raise IntelError("soprana_clinical_approval_required", 403)
+        elif "gestor" not in roles:
+            raise IntelError("soprana_content_approval_requires_gestor", 403)
         if v.valid_until and v.valid_until < self.clock().date():
             raise IntelError("soprana_version_expired", 409)
         v.state, v.approved_by, v.approved_at = "approved", user_id, self.clock()
@@ -641,9 +694,22 @@ class Brain:
         rows = self.db.execute(select(A, V).join(V, (V.article_id == A.id) & (V.tenant == A.tenant)).where(
             A.tenant == tenant, V.state == "published")).all()
         return [Doc(a.id, v.id, a.slug, a.category, v.version, v.title, v.body, v.source, v.canonical_ref,
-                    v.valid_until, tuple(v.keywords or ()))
+                    v.valid_until, tuple(v.keywords or ()), tuple(v.fact_slugs or ()))
                 for a, v in rows if (v.valid_from is None or v.valid_from <= today)
                 and (v.valid_until is None or v.valid_until >= today)]
+
+    def render_facts(self, tenant: str, doc: "Doc") -> dict:
+        from .facts import FactBook, render
+        book = FactBook(self.db, self.clock)
+        found = book.published(tenant, doc.fact_slugs)
+        lines, facts = [], []
+        for f in found:
+            line = render(f, self.db, tenant)
+            if line:
+                lines.append(line)
+                facts.append({"slug": f.slug, "kind": f.kind, "version": f.version, "source": f.source,
+                              "valid_until": f.valid_until.isoformat() if f.valid_until else None, "line": line})
+        return {"lines": lines, "facts": facts, "missing": len(doc.fact_slugs) - len(facts)}
 
     def overview(self, tenant: str) -> dict:
         arts = self.list(tenant)
@@ -687,19 +753,25 @@ class Brain:
             out["notes"].append("Guarda da Soprana decidiu antes da busca (regra fixa, não editável).")
             _audit(self.db, "lab.run", "soprana", tenant, user_id, marca=tenant, decisao=out["decision"])
             return out
-        hints = tuple(c for topic in t.topics for c in TOPIC_HINTS.get(topic, ()))
-        hits = rank(self.published_docs(tenant), q, hints=hints)
+        primary, hints = hints_for(t.topics)
+        chosen = best(self.published_docs(tenant), q, hints=hints, primary=primary)
+        hits = chosen[2] if chosen else rank(self.published_docs(tenant), q, hints=hints)
         out["candidates"] = [{"slug": d.slug, "category": d.category, "version": d.version, "title": d.title,
                               "score": s} for d, s in hits]
-        best = hits[0] if hits and hits[0][1] >= MIN_SCORE else None
-        if best is None:
+        if chosen is None:
             out["decision"] = "no_answer"
             out["notes"].append("Sem texto publicado suficientemente relevante: transferir para uma pessoa.")
         else:
-            d = best[0]
-            parts = [persona.get("greeting"), d.body, persona.get("closing")]
+            d = chosen[0]
+            out["score"] = chosen[1]
+            facts = self.render_facts(tenant, d)
+            parts = [persona.get("greeting"), compose(d.body, facts["lines"]), persona.get("closing")]
             out["decision"] = "answer"
             out["answer"] = "\n\n".join(p for p in parts if p)
+            out["facts"] = facts["facts"]
+            if facts["missing"]:
+                out["notes"].append("Fato ligado indisponível (não publicado, vencido ou unidade inativa): "
+                                    "uma pessoa confirma.")
             src = {"slug": d.slug, "title": d.title, "category": d.category, "version": d.version,
                    "source": d.source, "valid_until": d.valid_until.isoformat() if d.valid_until else None,
                    "canonical": None}
@@ -707,10 +779,12 @@ class Brain:
                 c = CANONICAL[d.canonical_ref]
                 src["canonical"] = {"key": c.key, "label": c.label, "note": c.note, "facts": c.facts()}
             out["sources"].append(src)
-            if d.category in VALUE_CATEGORIES:
+            if d.category in VALUE_CATEGORIES and not facts["lines"]:
                 out["notes"].append(CANONICAL_GAPS[d.category] + " A resposta descreve a política; "
                                     "o valor é confirmado por uma pessoa.")
                 out["requires_human_confirmation"] = True
+            elif facts["lines"]:
+                out["notes"].append("Valores vindos de fatos verificados e aprovados (renderizados pelo sistema).")
             if len(out["answer"]) > persona["max_answer_chars"]:
                 out["notes"].append("Resposta maior que o limite da persona: revisar o texto aprovado.")
         _audit(self.db, "lab.run", "soprana", tenant, user_id, marca=tenant, decisao=out["decision"])

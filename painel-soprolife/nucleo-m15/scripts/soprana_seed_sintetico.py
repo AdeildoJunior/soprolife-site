@@ -5,7 +5,13 @@ Só fora de prod, banco local/descartável. Passa pelo MESMO fluxo da central
 preço, horário, endereço ou número: os textos descrevem a política e mandam
 o valor para uma pessoa da equipe. Fonte declarada como sintética.
 
-    python scripts/soprana_seed_sintetico.py --autor gestor@connect.local --aprovador admin@connect.local
+    python scripts/soprana_seed_sintetico.py --autor gestor@connect.local --aprovador admin@connect.local \
+        --medico medico@connect.local
+
+CONNECT-05-B: conteúdo clínico (preparo; texto com termo clínico) é aprovado
+pelo MÉDICO; fatos verificados SINTÉTICOS (preço, horário, unidade/endereço,
+pagamento) são criados e ligados aos artigos — a unidade é um cadastro
+FICTÍCIO em `partners`/`partner_units` (o mesmo cadastro da operação).
 """
 from __future__ import annotations
 
@@ -19,9 +25,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from sqlalchemy import select  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
-from app.connect.intelligence import Brain  # noqa: E402
+from app.connect.facts import FactBook  # noqa: E402
+from app.connect.intelligence import Brain, is_clinical  # noqa: E402
 from app.db import get_sessionmaker  # noqa: E402
-from app.models import User  # noqa: E402
+from app.ids import allocate_public_code  # noqa: E402
+from app.models import Partner, PartnerUnit, User  # noqa: E402
 
 FONTE = "Texto institucional SINTÉTICO para demonstração (não aprovado para uso real)"
 ARTICLES = [
@@ -45,8 +53,8 @@ ARTICLES = [
      "Os horários variam conforme a unidade e o dia. Uma pessoa da equipe confirma o horário disponível para você.",
      ["horário", "funcionamento", "abre", "fecha"], None),
     ("soprolife", "precos", "valores", "Valores dos exames",
-     "Os valores dependem do exame, do local e da forma de atendimento. Uma pessoa da equipe informa o valor "
-     "atualizado antes do agendamento.", ["valor", "preço", "quanto custa"], None),
+     "Os valores dependem do exame, do local e da forma de atendimento. Veja abaixo os valores vigentes; a equipe "
+     "confirma tudo antes do agendamento.", ["valor", "preço", "quanto custa"], None),
     ("soprolife", "pagamentos", "formas-de-pagamento", "Formas de pagamento e convênio",
      "As formas de pagamento e a aceitação de convênio são confirmadas por uma pessoa da equipe no momento do "
      "agendamento.", ["pagamento", "pix", "cartão", "convênio"], None),
@@ -80,21 +88,54 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--autor", required=True)
     p.add_argument("--aprovador", required=True)
+    p.add_argument("--medico", required=True)
     args = p.parse_args()
     if get_settings().env == "prod":
         print("Recusado: M15_ENV=prod.", file=sys.stderr)
         return 2
     session = get_sessionmaker()()
-    autor, aprovador = _user(session, args.autor), _user(session, args.aprovador)
+    autor, aprovador, medico = _user(session, args.autor), _user(session, args.aprovador), _user(session, args.medico)
     brain = Brain(session)
     from app.security import user_effective_roles
-    roles = user_effective_roles(aprovador)
+    roles, medical = user_effective_roles(aprovador), user_effective_roles(medico)
+
+    # Fatos verificados SINTÉTICOS, pelo mesmo fluxo de quatro olhos.
+    partner = Partner(public_code=allocate_public_code(session, "partners"), nome="Clínica Exemplo (sintética)",
+                      tipo="clinica", status="ativo")
+    session.add(partner)
+    session.flush()
+    unit = PartnerUnit(public_code=allocate_public_code(session, "partner_units"), partner_id=partner.id,
+                       nome="Unidade Exemplo Centro", logradouro="Rua Exemplo Sintética, 100", bairro="Centro",
+                       cidade="Rio de Janeiro", uf="RJ", ativo=True)
+    session.add(unit)
+    session.flush()
+    book = FactBook(session)
+    fonte_fato = "Valores FICTÍCIOS de demonstração (não usar em atendimento real)"
+    facts = [("preco", "preco-espirometria-clinica", {"label": "Espirometria em clínica parceira",
+              "service_ref": "espirometria:clinica_parceira", "amount": "150.00"}),
+             ("preco", "preco-espirometria-domicilio", {"label": "Espirometria em domicílio",
+              "service_ref": "espirometria:residencial", "amount": "220.00",
+              "note": "inclui o deslocamento da equipe"}),
+             ("horario", "horario-unidade-centro", {"label": "Atendimento", "partner_unit_id": unit.id,
+              "schedule": [{"dias": ["seg", "ter", "qua", "qui", "sex"], "abre": "08:00", "fecha": "17:00"},
+                           {"dias": ["sab"], "abre": "08:00", "fecha": "12:00"}]}),
+             ("unidade", "unidade-centro", {"label": "Unidade", "partner_unit_id": unit.id}),
+             ("pagamento", "formas-pagamento", {"label": "Formas aceitas", "payment_methods": ["Pix", "Cartão", "Dinheiro"]})]
+    for kind, slug, fields in facts:
+        f = book.create("soprolife", kind, slug, {**fields, "source": fonte_fato}, autor.id)
+        book.transition("soprolife", f["id"], "approve", aprovador.id)
+        book.transition("soprolife", f["id"], "publish", aprovador.id)
+    links = {"valores": ["preco-espirometria-clinica", "preco-espirometria-domicilio"],
+             "horario-de-atendimento": ["horario-unidade-centro"], "onde-atendemos": ["unidade-centro"],
+             "formas-de-pagamento": ["formas-pagamento"]}
+
     published = 0
     for tenant, cat, slug, title, body, kws, ref in ARTICLES:
         art = brain.create(tenant, cat, slug, {"title": title, "body": body, "keywords": kws, "source": FONTE,
-                                               "canonical_ref": ref}, autor.id)
+                                               "canonical_ref": ref, "fact_slugs": links.get(slug, [])}, autor.id)
         vid = art["versions"][0]["id"]
-        brain.approve(tenant, vid, aprovador.id, roles)
+        clinical = is_clinical(cat, body)
+        brain.approve(tenant, vid, (medico if clinical else aprovador).id, medical if clinical else roles)
         brain.publish(tenant, vid, aprovador.id)
         published += 1
     tenant, cat, slug, title, body, kws, ref = PENDING
@@ -110,7 +151,7 @@ def main() -> int:
         brain.persona_transition(tenant, pid, "approve", autor.id)
         brain.persona_transition(tenant, pid, "publish", autor.id)
     session.commit()
-    print(json.dumps({"artigos_publicados": published, "rascunhos": 1, "personas": 2}))
+    print(json.dumps({"artigos_publicados": published, "rascunhos": 1, "personas": 2, "fatos": len(facts)}))
     session.close()
     return 0
 

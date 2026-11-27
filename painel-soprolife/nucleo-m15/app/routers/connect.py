@@ -130,9 +130,14 @@ def _engine(request: Request, db: Session | None):
     if cipher is None:
         return engine
     s = get_settings()
-    return engine.with_store(SqlStore(db, cipher,
-                                      receipt_retention=timedelta(days=s.connect_receipt_retention_days),
-                                      metadata_retention=timedelta(days=s.connect_metadata_retention_days)))
+    bound = engine.with_store(SqlStore(db, cipher,
+                                       receipt_retention=timedelta(days=s.connect_receipt_retention_days),
+                                       metadata_retention=timedelta(days=s.connect_metadata_retention_days)))
+    if s.connect_soprana_kb_source == "published":
+        # CONNECT-05-B — rascunhos a partir da base PUBLICADA (mesma sessão da requisição).
+        from ..connect.learning import PublishedKnowledge
+        bound = bound.with_knowledge(PublishedKnowledge(db))
+    return bound
 
 
 def _tenant(tenant: Tenant, user: User) -> str:
@@ -403,7 +408,10 @@ def conversation(conversation_id: str, request: Request, tenant: Tenant = "sopro
         c, memory = engine.open(_tenant(tenant, user), conversation_id, user.id)
         directory = CoreDirectory(db)
         visible = _identity_visible(c, directory)
-        return {**serialize(c, detail=True, identity_visible=visible, kb=engine.kb, templates=engine.templates),
+        from ..connect.learning import describe_refs
+        knowledge = describe_refs(db, tenant, [d.source for d in c.drafts if d.source.startswith("kb:")])
+        return {**serialize(c, detail=True, identity_visible=visible, kb=engine.kb, templates=engine.templates,
+                            knowledge=knowledge),
                 "memory": memory,
                 "contact_context": engine.contact_context(tenant, c, directory, identity_visible=visible),
                 "allowed_memory": {k: sorted(v) for k, v in MEMORY_VALUES.items()}}
@@ -416,6 +424,8 @@ class Handoff(BaseModel):
 class Reply(BaseModel):
     text: str | None = Field(default=None, min_length=1, max_length=1000)
     draft_id: str | None = Field(default=None, min_length=1, max_length=36)
+    # CONNECT-05-B — o atendente CORRIGIU esta sugestão antes de enviar (sinal de aprendizado).
+    corrects_draft_id: str | None = Field(default=None, min_length=1, max_length=36)
 
 
 class Identity(BaseModel):
@@ -450,10 +460,20 @@ def reply(conversation_id: str, payload: Reply, request: Request, tenant: Tenant
     with _locked(request, db) as engine:
         directory = CoreDirectory(db)
         msg = engine.reply(_tenant(tenant, user), conversation_id, payload.text, user.id,
-                           directory, draft_id=payload.draft_id, reply_key=idempotency_key)
+                           directory, draft_id=payload.draft_id, reply_key=idempotency_key,
+                           corrects_draft_id=payload.corrects_draft_id)
         d = engine.delivery(tenant, conversation_id, msg.id)
-        return {"message_id": msg.id, "provider_ref": d.provider_ref if d else msg.provider_ref,
-                "delivery": d.state if d else None, "simulated": True}
+        out = {"message_id": msg.id, "provider_ref": d.provider_ref if d else msg.provider_ref,
+               "delivery": d.state if d else None, "simulated": True}
+        if payload.corrects_draft_id:
+            # Devolve só a REFERÊNCIA da sugestão corrigida: a tela oferece "propor melhoria à base".
+            c = engine.get(tenant, conversation_id)
+            corrected = next((x for x in c.drafts if x.id == payload.corrects_draft_id), None)
+            if corrected is not None and corrected.status.value == "discarded" and corrected.source.startswith("kb:"):
+                from ..connect.learning import describe_refs
+                out["corrected"] = {"source": corrected.source,
+                                    "knowledge": describe_refs(db, tenant, [corrected.source]).get(corrected.source)}
+        return out
 
 
 class TemplateReply(BaseModel):

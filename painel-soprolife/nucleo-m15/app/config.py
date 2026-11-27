@@ -122,6 +122,10 @@ class Settings(BaseSettings):
     connect_cloud_verify_token: SecretStr | None = None
     connect_cloud_access_token: SecretStr | None = None
     connect_cloud_test_recipients: SecretStr | None = None
+    # CONNECT-05-B — de onde saem os rascunhos da Soprana no atendimento:
+    # `fixture` (base fixa da 02-C, padrão) ou `published` (base PUBLICADA da
+    # Soprana Intelligence + fatos verificados; só com persistência database).
+    connect_soprana_kb_source: Literal["fixture", "published"] = "fixture"
 
     # Fiscal foundation: only the in-process mock has an implementation.
     nfse_enabled: bool = False

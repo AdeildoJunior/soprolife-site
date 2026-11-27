@@ -181,6 +181,26 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - UI: `SoproSoprana.render()/reveal()`; `reveal` desconta a barra fixa do topo
   (celular). Teste: `scripts/test-soprana-intelligence-browser.cjs`.
 
+## Inteligência no atendimento (CONNECT-05-B)
+- Flag `M15_CONNECT_SOPRANA_KB_SOURCE` (`fixture` padrão | `published`);
+  `engine.with_knowledge(PublishedKnowledge(db))` no `_engine` do router.
+  A consulta à base vem DEPOIS da triagem: nunca mexer nessa ordem.
+- Escolha = `intelligence.best`: correspondência forte (título/palavras-chave)
+  e categoria do tópico PRINCIPAL primeiro (`hints_for`). Mudou sinônimo,
+  stopword ou seed? Rodar `test_routing_by_primary_topic_and_strong_match`.
+- Valor operacional SÓ por fato verificado (`facts.py`): preço com
+  `service_ref` de catálogo existente, unidade = FK `partner_units` (lida ao
+  vivo), pagamento = `schemas.FormaPagamento`. Texto livre: nenhum dígito (só 192).
+- Clínico (`is_clinical`: preparo ou termo de `soprana.CLINICAL`) ⇒ papel
+  `medico` explícito; não clínico ⇒ `gestor`. Publicar: gestor.
+- Médico sem papel administrativo não vê a central (shell clínico do
+  `boot-gate`) — não abrir isso sem etapa de segurança própria.
+- Correção: `reply(corrects_draft_id=…)` → `draft.corrected` (só ref) →
+  `POST /soprana/proposals` (texto revisado pelo atendente, guardado) →
+  `review` por outra pessoa cria versão `approved`; publicar é separado.
+- Métricas: `learning.metrics` lê `audit_logs` (detalhes `marca`/`contexto`);
+  formato do `draft.suggested` = `kb:slug@vN:relevância`.
+
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por
   `SqlStore.seal`; nunca coluna de texto claro, índice, busca ou cache.

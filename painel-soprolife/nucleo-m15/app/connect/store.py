@@ -258,6 +258,8 @@ TRAIL_ACTIONS = frozenset({
     "message.echo", "message.echo_revoked", "message.template",
     # CONNECT-03-B — status antecipado aplicado depois.
     "outbox.status_replayed",
+    # CONNECT-05-B — base publicada no atendimento: lacuna e correção humana.
+    "knowledge.gap", "draft.corrected",
     *(f"state.{s.value}" for s in S),
 })
 _DETAIL = re.compile(r"^[a-z0-9_.@:\-]{1,80}$")

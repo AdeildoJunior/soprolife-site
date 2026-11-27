@@ -57,6 +57,9 @@ def main() -> int:
     key = s.connect_identity_key.get_secret_value().encode()
     session = get_sessionmaker()()
     engine = build_simulation(sim, key).with_store(SqlStore(session, keyring_from_settings(s, other_secrets=(sim, key))))
+    if s.connect_soprana_kb_source == "published":       # CONNECT-05-B: rascunhos da base publicada
+        from app.connect.learning import PublishedKnowledge
+        engine = engine.with_knowledge(PublishedKnowledge(session))
     adapter = engine.adapters["simulated"]
 
     # Cadastros sintéticos que exercitam identidade e política de contato.

@@ -38,18 +38,20 @@ set -a; . "$ENVFILE"; set +a
 export M15_ENV=dev M15_CONNECT_ENABLED=true M15_CONNECT_CONTENT_KEY_ACTIVE=v1 \
        M15_DATABASE_URL="sqlite:///$WORK/connect-demo.db" M15_API_HOST=127.0.0.1 M15_API_PORT=$API_PORT \
        M15_SESSION_COOKIE_PATH=/painel-soprolife PYTHONDONTWRITEBYTECODE=1 \
-       M15_CONNECT_OUTBOX_WORKER=true
+       M15_CONNECT_OUTBOX_WORKER=true M15_CONNECT_SOPRANA_KB_SOURCE=published
 
 cd "$CORE"
 if [ ! -f "$WORK/connect-demo.db" ]; then
   "$(dirname "$PY")/alembic" upgrade head >/dev/null
-  for papel in admin gestor operacional; do
+  for papel in admin gestor operacional medico; do
     M15_NOVA_SENHA=$SENHA "$PY" -m app.cli criar-usuario --email "$papel@connect.local" \
       --nome "Atendente Sintético ($papel)" --papel "$papel" >/dev/null
   done
+  # CONNECT-05-B: a base publicada vem ANTES das conversas, para os rascunhos já saírem dela.
+  "$PY" scripts/soprana_seed_sintetico.py --autor gestor@connect.local --aprovador admin@connect.local \
+    --medico medico@connect.local
   "$PY" scripts/connect_seed_sintetico.py
   "$PY" scripts/connect_seed_cloud_sintetico.py
-  "$PY" scripts/soprana_seed_sintetico.py --autor gestor@connect.local --aprovador admin@connect.local
 fi
 
 pids=()
