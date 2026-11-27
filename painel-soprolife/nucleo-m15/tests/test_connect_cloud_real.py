@@ -409,3 +409,8 @@ def test_bsuid_crm_reference_is_opaque_and_needs_a_human():
     with pytest.raises(ValueError, match="requires_human"):
         propose_link(key, "300000000000001", "SIM.000000009700", "", "u-1")
     assert propose_link(key, "300000000000001", "SIM.000000009700", "p-1", "u-1").bsuid_ref == ref
+
+
+def test_direct_network_transport_requires_authorized_stage():
+    with pytest.raises(ActivationRefused):
+        HttpGraphTransport()

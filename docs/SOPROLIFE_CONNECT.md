@@ -474,3 +474,7 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 - **CONNECT-07** integração com agenda/financeiro (leitura) e MCP próprio
   (somente ferramentas de leitura, sem conteúdo clínico).
 - **CONNECT-08** extração do pacote para a Medicaralia.
+
+### CONNECT-03-AUD
+
+O construtor de transporte Graph verifica a etapa autorizada antes de criar um cliente com rede. Testes locais usam MockTransport. O cabeçalho Bearer aceita somente caracteres ASCII imprimíveis sem espaços.
