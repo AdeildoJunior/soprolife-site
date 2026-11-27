@@ -480,6 +480,43 @@ decisões do laboratório. Isoladas por marca.
 | `POST /proposals/{id}/review`, `POST /versions/{id}/approve` | gestor ou médico (o serviço decide pelo conteúdo) |
 | `POST /conversations/{id}/reply` com `corrects_draft_id` (Connect) | operacional responsável |
 
+## 3H. Integração 05-B × histórico (CONNECT-INTEGRATION-01)
+
+Branch `claude/connect-integration-01` = CONNECT-05-B (`810e623`, Claude) +
+CONNECT-03-AUD/H/H2 (`694c9a9`, Codex), merge sem conflito. O lado do Codex
+não traz migration: a head Alembic única continua `c271127skb`; as tabelas
+`connect_lab_*` existem só no banco descartável que o ensaio cria
+(`history_lab.setup`), nunca no Alembic, e nenhum módulo do app (rotas, motor,
+Soprana) importa o laboratório. A cifra do histórico usa o domínio próprio
+`kind="history"` (AAD separado de mensagem/rascunho/endereço). Histórico e
+transporte real seguem desligados (`AUTHORIZED_UP_TO = "simulated"`,
+`HttpGraphTransport()` sem `MockTransport` recusa; `history_lab` recusa em `prod`).
+
+**Revalidação antes do envio.** Rascunho com fonte `kb:slug@vN` só sai se, no
+ato da aprovação humana, a MESMA versão continuar publicada e válida e a
+renderização dos fatos for idêntica ao texto sugerido
+(`PublishedKnowledge.revalidate`). Preço/horário/pagamento mudado ou vencido,
+unidade desativada, artigo com versão nova ou arquivado ⇒ `409
+draft_knowledge_stale`; base desligada depois da sugestão ⇒ `409
+draft_knowledge_unverifiable`. Nada entra na fila, a sugestão continua
+pendente para decisão humana e a trilha registra `reply.blocked` só com o
+código. O atendente pode escrever o próprio texto. Correção com texto igual ao
+da sugestão é aprovação e também é conferida.
+
+**Dados pessoais nas propostas.** Além da guarda comum (número, contato, link,
+instrução), propostas e artigos recusam marcadores de dado pessoal
+(`learning.guard_personal`: pronome de tratamento ou parentesco seguido de
+nome, CPF/RG/CNS/carteirinha/prontuário, data de nascimento, `@perfil`).
+Proposta de correção exige `conversation_id`: o servidor lê as mensagens
+RECEBIDAS daquela conversa (mesma marca; outra marca = 404) e recusa trecho de
+5+ palavras copiado ou nome próprio que só aparece no que o contato escreveu
+(`guard_conversation`). A conferência é em memória: a proposta não grava a
+conversa e a trilha não leva texto.
+
+**Retenção.** `purge_expired` apaga propostas RECUSADAS depois do prazo de
+metadado (`connect_metadata_retention_days`); aprovadas viram versão (histórico
+da base) e pendentes esperam humano.
+
 ## 3A. Persistência (CONNECT-02-A)
 
 | Tabela | Conteúdo | Garantias |

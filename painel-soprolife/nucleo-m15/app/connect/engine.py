@@ -71,7 +71,8 @@ MEMORY_KEYS = frozenset(MEMORY_VALUES)
 # Recusas de saída que entram na trilha (em transação própria, pois a da
 # operação é desfeita).
 BLOCK_CODES = frozenset({"conversation_blocked", "person_archived", "identity_required", "do_not_contact",
-                         "consent_revoked", "service_window_closed_template_required", "sender_suppressed"})
+                         "consent_revoked", "service_window_closed_template_required", "sender_suppressed",
+                         "draft_knowledge_stale", "draft_knowledge_unverifiable", "draft_knowledge_ref_invalid"})
 _RETRIES = 3
 PAGE_MAX = 50
 QUEUE_FILTERS = {
@@ -808,6 +809,15 @@ class ConnectEngine:
                 raise ConnectError("draft_content_unavailable", 409)
             if text is not None and text.strip() != draft.text:
                 raise ConnectError("draft_text_mismatch", 422)
+            if (draft.source or "").startswith("kb:"):
+                # CONNECT-INTEGRATION-01 — rascunho da base publicada: confere artigo
+                # e fatos NO ATO do envio. Base desligada depois da sugestão também
+                # recusa (não há como verificar). O atendente pode escrever o próprio texto.
+                if self.knowledge is None:
+                    raise ConnectError("draft_knowledge_unverifiable", 409)
+                reason = self.knowledge.revalidate(c.tenant, draft.source, draft.text)
+                if reason:
+                    raise ConnectError(reason, 409)
             text = draft.text
         text = (text or "").strip()
         if not text or len(text) > 1000 or any(0xD800 <= ord(char) <= 0xDFFF for char in text):

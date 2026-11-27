@@ -63,6 +63,9 @@
     draft_not_pending: "Este rascunho não está mais pendente.",
     draft_text_mismatch: "O texto não corresponde ao rascunho aprovado.",
     draft_content_unavailable: "O conteúdo do rascunho está indisponível.",
+    draft_knowledge_stale: "A base mudou desde a sugestão (artigo ou fato vencido/alterado). Nada foi enviado: escreva a resposta ou aguarde nova sugestão.",
+    draft_knowledge_unverifiable: "Não foi possível conferir a base agora. Nada foi enviado: escreva a resposta.",
+    draft_knowledge_ref_invalid: "Referência da base inválida. Nada foi enviado.",
     reply_text_invalid: "Escreva uma resposta de até 1.000 caracteres.",
     reply_key_conflict: "Reenvio divergente recusado.",
     idempotency_key_required: "Envio recusado: falta a chave de idempotência.",
@@ -461,7 +464,7 @@
       onsubmit: function (e) {
         e.preventDefault();
         m15().api(tq("/connect/soprana/proposals"), { method: "POST", body: JSON.stringify({
-          origin: "draft_correction", origin_ref: p.ref, title: p.title, body: ta.value }) })
+          origin: "draft_correction", origin_ref: p.ref, conversation_id: p.cid, title: p.title, body: ta.value }) })
           .then(function () { state.proposal = null; announce("Proposta enviada para revisão. Nada muda na base até outra pessoa aprovar.", "ok"); renderDetail(true); })
           .catch(function (err) { announce(PROPOSAL_ERR(err), "error"); });
       } },
@@ -479,6 +482,10 @@
     var raw = (err && err.message) || "";
     if (raw.indexOf("states_unapproved_fact") !== -1 || raw.indexOf("contains_contact") !== -1)
       return "A proposta tem número, contato ou link: remova (dados do paciente nunca vão para a base).";
+    if (raw.indexOf("copies_conversation") !== -1)
+      return "A proposta repete o que o contato escreveu: reescreva em termos gerais, sem dados da conversa.";
+    if (raw.indexOf("contains_personal_data") !== -1)
+      return "A proposta parece ter nome ou documento de alguém: remova (a base é institucional).";
     if (raw.indexOf("soprana_body_invalid") !== -1) return "Texto da proposta de 20 a 2.000 caracteres.";
     return errorText(err);
   }

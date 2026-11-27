@@ -9,7 +9,19 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-27 (CONNECT-05-B inteligência no atendimento, atrás de flag; base `77c8a5f`).
+Última atualização: 2026-11-27 (CONNECT-INTEGRATION-01: 05-B + laboratório de histórico do Codex; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-INTEGRATION-01) — 27/11/2026
+
+Branch `claude/connect-integration-01` integra CONNECT-05-B (Claude) e
+CONNECT-03-AUD/H/H2 (Codex: bloqueio no próprio transporte Graph e
+laboratório OFFLINE de histórico/coexistência). Head Alembic única
+`c271127skb`; `connect_lab_*` só em banco descartável, nunca importado pelo
+app nem pela Soprana. Rascunho da base é revalidado no envio (409
+`draft_knowledge_stale`); propostas e artigos recusam dado pessoal e, na
+correção, trechos copiados da conversa; propostas recusadas expiram com o
+metadado. Histórico e transporte real seguem desligados. Contrato §3H em
+[SoproLife Connect](SOPROLIFE_CONNECT.md).
 
 ## SoproLife Connect (CONNECT-05-B) — 27/11/2026
 

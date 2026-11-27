@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -309,6 +309,8 @@ class ProposalFields(BaseModel):
     title: str = Field(max_length=200)
     body: str = Field(max_length=4000)
     note: str | None = Field(default=None, max_length=400)
+    # Só para conferência (nada da conversa é gravado na proposta).
+    conversation_id: str | None = Field(default=None, max_length=36)
 
 
 class ProposalReview(BaseModel):
@@ -324,13 +326,22 @@ def proposals(tenant: Tenant = "soprolife", status: str | None = Query(default=N
 
 
 @router.post("/proposals")
-def proposal_create(payload: ProposalFields, tenant: Tenant = "soprolife", db: Session = Depends(get_db),
-                    user: User = Depends(require_role(ROLE_OPERACIONAL))):
+def proposal_create(payload: ProposalFields, request: Request, tenant: Tenant = "soprolife",
+                    db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
     """Proposta de aprendizado (ex.: a partir de uma correção). O texto é revisado pelo atendente:
-    nada de dado de paciente — a guarda recusa número, contato e link."""
+    nada de dado de paciente — a guarda recusa número, contato, link, marcadores de dado pessoal e,
+    na correção, qualquer trecho copiado das mensagens recebidas naquela conversa."""
     from ..connect.learning import Learning
+    from .connect import _locked
     t = _tenant(tenant, user)
-    return _run(db, lambda b: Learning(db).propose(t, payload.model_dump(), user.id), write=True)
+    received = None
+    if payload.conversation_id:
+        with _locked(request, db) as engine:     # mesma marca; outra marca == 404
+            c = engine.get(t, payload.conversation_id)
+        received = [getattr(m.text, "value", m.text) for m in c.messages
+                    if m.direction == "in" and m.text is not None]
+    fields = payload.model_dump(exclude={"conversation_id"})
+    return _run(db, lambda b: Learning(db).propose(t, fields, user.id, received=received), write=True)
 
 
 @router.post("/proposals/{proposal_id}/review")

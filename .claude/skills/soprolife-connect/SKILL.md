@@ -201,6 +201,21 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - Métricas: `learning.metrics` lê `audit_logs` (detalhes `marca`/`contexto`);
   formato do `draft.suggested` = `kb:slug@vN:relevância`.
 
+## Integração 05-B × histórico (CONNECT-INTEGRATION-01)
+- Rascunho `kb:` é conferido NO ENVIO (`PublishedKnowledge.revalidate`):
+  mesma versão publicada + fatos renderizados idênticos, senão 409
+  `draft_knowledge_stale` (base desligada: `draft_knowledge_unverifiable`).
+  Mudou `compose`/`render`? O texto sugerido precisa continuar reproduzível.
+- Proposta `draft_correction` exige `conversation_id`; o servidor confere em
+  memória contra as mensagens RECEBIDAS (`guard_conversation`, 5 palavras ou
+  nome próprio do contato) e `guard_personal` vale para proposta e artigo.
+  Nunca gravar a conversa na proposta.
+- `history_lab.py`/`.sql` (Codex) é ensaio OFFLINE: não importar do app, não
+  criar migration para `connect_lab_*`, não ligar ao webhook nem à Soprana.
+  Aprendizado com histórico real continua bloqueado (ver §3H/03-H2 do contrato).
+- Testes de dump/restauração exigem `M15_TEST_PG_CONTAINER=<contêiner>`
+  além de `M15_TEST_POSTGRES_URL`; sem isso são pulados.
+
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por
   `SqlStore.seal`; nunca coluna de texto claro, índice, busca ou cache.

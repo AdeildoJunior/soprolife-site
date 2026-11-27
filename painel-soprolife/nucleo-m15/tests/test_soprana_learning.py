@@ -278,13 +278,14 @@ def test_correction_proposal_approval_new_version_and_metrics(backend):
     assert ("connect.draft.corrected", "kb:valores@1") in acts and ("connect.message.out", "human_text") in acts
 
     learn = Learning(s, clock=clock)
+    received = ["Qual o valor da espirometria em casa?"]     # o que o contato escreveu (conferência, nunca gravado)
     for bad in ("Paciente pediu ligar no 21 99999 0000 amanhã cedo.", "Mande para fulano@exemplo.com o valor.",
                 "Veja https://exemplo.com para o valor completo."):
         with pytest.raises(IntelError):
             learn.propose("soprolife", {"origin": "draft_correction", "origin_ref": "kb:valores@1",
-                                        "title": "Valores", "body": bad}, oper.id)
+                                        "title": "Valores", "body": bad}, oper.id, received=received)
     p = learn.propose("soprolife", {"origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores",
-                                    "body": fixed}, oper.id)
+                                    "body": fixed}, oper.id, received=received)
     s.commit()
     assert p["status"] == "pending" and p["base_version"] == 1 and p["article_id"] == aid
     with pytest.raises(IntelError, match="soprana_four_eyes_required"):
@@ -368,7 +369,7 @@ def test_api_flag_drafts_correction_and_learning_routes(enabled, client, auth, d
     assert rr.status_code == 200 and rr.json()["corrected"]["source"] == "kb:valores@1"
     pr = client.post(f"{API}/soprana/proposals?tenant=soprolife", headers=oper, json={
         "origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores dos exames",
-        "body": "Texto corrigido pelo atendente, sem números."})
+        "conversation_id": cid, "body": "Texto corrigido pelo atendente, sem números."})
     assert pr.status_code == 200
     assert client.post(f"{API}/soprana/proposals/{pr.json()['id']}/review?tenant=soprolife",
                        json={"decision": "approved"}, headers=oper).status_code == 403   # operacional não revisa

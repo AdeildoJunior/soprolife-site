@@ -4,7 +4,7 @@ Rotinas idempotentes, em lotes transacionais, com contagens por classe:
 
 - `purge_expired` — retenção: remove ciphertext vencido (mensagens,
   rascunhos), apaga preferências e recibos vencidos e conversas encerradas
-  cujo metadado passou do prazo. Supressões (opt-out) e lápides de eliminação
+  cujo metadado passou do prazo; propostas de aprendizado recusadas também. Supressões (opt-out) e lápides de eliminação
   NÃO expiram aqui: são a memória do bloqueio e da eliminação.
 - `rotate_content_keys` — recifra com a chave ativa tudo o que ainda está
   sob versão antiga; depois disso a versão antiga pode sair do keyring.
@@ -26,7 +26,7 @@ from ..audit import audit
 from ..models import (ConnectConversation as CC, ConnectDraft as CD, ConnectErasure as CE,
                       ConnectEventReceipt as CR, ConnectMessage as CM, ConnectOutbox as CO,
                       ConnectPreference as CP, ConnectReadMark as CRM, ConnectChannelAddress as CA,
-                      ConnectPendingStatus as CPS)
+                      ConnectPendingStatus as CPS, SopranaProposal as SP)
 from .crypto import ContentUnavailable
 from .store import SqlStore, _aware, upsert_erasure
 
@@ -87,6 +87,12 @@ def purge_expired(store: SqlStore, now: datetime, *, batch_size: int = 500) -> d
         conversations += s.execute(delete(CC).where(CC.id.in_(ids), CC.state == "resolved")).rowcount
         s.commit()
     counts["conversations"] = conversations
+    # CONNECT-INTEGRATION-01 — proposta de aprendizado RECUSADA não virou base:
+    # o texto (escrito a partir de uma conversa) não fica além do prazo de
+    # metadado. Aprovadas viram versão (histórico da base); pendentes esperam humano.
+    counts["proposals_rejected"] = s.execute(delete(SP).where(SP.status == "rejected", SP.reviewed_at <= old)
+                                             .execution_options(synchronize_session=False)).rowcount
+    s.commit()
     _summary(s, "retention.purged", None, **counts)
     s.commit()
     return counts

@@ -170,11 +170,14 @@ def validate_article(fields: dict, *, category: str) -> dict:
     for k in kws:
         k = _clean(k, lo=2, hi=40, code="soprana_keywords_invalid")
         keywords.append(k)
+    from .learning import guard_personal     # CONNECT-INTEGRATION-01 — base institucional: sem dado pessoal
     for text, code in ((title, "soprana_title"), (body, "soprana_body"), (" ".join(keywords), "soprana_keywords"),
                        (source, "soprana_source")):
         guard_text(text, code)
+        guard_personal(text, code)
     if note:
         guard_text(note, "soprana_note")
+        guard_personal(note, "soprana_note")
     ref = fields.get("canonical_ref") or None
     if ref is not None:
         src = CANONICAL.get(ref)

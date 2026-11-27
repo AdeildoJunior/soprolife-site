@@ -22,8 +22,8 @@ from datetime import datetime, timedelta, timezone
 import re
 import uuid
 
-from .intelligence import (Brain, IntelError, _audit, _clean, best, compose, guard_text, hints_for, is_clinical,
-                           validate_article)
+from .intelligence import (_STOP, Brain, IntelError, _audit, _clean, _fold, best, compose, guard_text, hints_for,
+                           is_clinical, validate_article)
 
 KB_REF = re.compile(r"^kb:([a-z0-9][a-z0-9\-]{1,58}[a-z0-9])@([0-9]{1,4})$")
 
@@ -51,6 +51,26 @@ class PublishedKnowledge:
         facts = self.brain.render_facts(tenant, doc)
         return Suggestion(compose(doc.body, facts["lines"]), f"kb:{doc.slug}@{doc.version}", score, doc.category)
 
+    def revalidate(self, tenant: str, ref: str, text: str) -> str | None:
+        """CONNECT-INTEGRATION-01 — conferência no ato do envio de um rascunho da base.
+
+        Entre a sugestão e a aprovação humana o artigo pode ter ganho versão nova,
+        vencido ou sido arquivado; um fato (preço, horário, unidade, pagamento)
+        pode ter vencido, mudado ou a unidade ter sido desativada. O texto só sai
+        se a MESMA versão continuar publicada e válida e a renderização de hoje
+        for idêntica ao rascunho. Caso contrário devolve o motivo (sem conteúdo).
+        """
+        m = KB_REF.fullmatch(ref or "")
+        if not m:
+            return "draft_knowledge_ref_invalid"
+        doc = next((d for d in self.brain.published_docs(tenant) if d.slug == m.group(1)), None)
+        if doc is None or doc.version != int(m.group(2)):
+            return "draft_knowledge_stale"
+        facts = self.brain.render_facts(tenant, doc)
+        if facts["missing"] or compose(doc.body, facts["lines"]) != (text or ""):
+            return "draft_knowledge_stale"
+        return None
+
 
 def describe_refs(db, tenant: str, refs) -> dict:
     """`kb:slug@vN` → título, categoria, fonte e fatos daquela versão (para a tela do atendimento)."""
@@ -74,6 +94,45 @@ def describe_refs(db, tenant: str, refs) -> dict:
 
 ORIGINS = ("draft_correction", "knowledge_gap", "manual")
 
+# CONNECT-INTEGRATION-01 — a base é INSTITUCIONAL. Além da guarda comum (número,
+# contato, link, instrução), a proposta recusa marcadores de dado pessoal e,
+# quando nasce de uma correção, qualquer trecho copiado das mensagens recebidas
+# naquela conversa. A conferência é feita na memória; nada da conversa é gravado
+# na proposta nem na trilha.
+_PERSONAL = re.compile(r"\b(?:cpf|rg|cns|cartao do sus|carteirinha|prontuario|matricula|data de nascimento|"
+                       r"nascid[oa] em|meu nome|minha mae|meu pai|meu filho|minha filha|meu marido|minha esposa)\b")
+_NAMED = re.compile(r"(?i:\b(?:sr|sra|srta|senhor|senhora|dona|seu|paciente|cliente|filh[oa]|m[aã]e|pai|marido|"
+                    r"espos[oa])\.?)\s+[A-ZÀ-Ý][a-zà-ÿ]{2,}")
+_HANDLE = re.compile(r"(?<![\w.])@\w{3,}")
+SHINGLE = 5
+
+
+def guard_personal(text: str, code: str) -> None:
+    if _PERSONAL.search(_fold(text)) or _NAMED.search(text) or _HANDLE.search(text):
+        raise IntelError(code + "_contains_personal_data")
+
+
+def _shingles(words: list[str]) -> set[tuple[str, ...]]:
+    return {tuple(words[i:i + SHINGLE]) for i in range(len(words) - SHINGLE + 1)}
+
+
+def guard_conversation(text: str, received: list[str], code: str) -> None:
+    """Trecho de 5+ palavras igual a uma mensagem recebida, ou nome próprio que só
+    aparece no que o contato escreveu: recusa (é dado do paciente, não da base)."""
+    words = re.findall(r"\w+", _fold(text))
+    mine, vocab = _shingles(words), set(words)
+    for msg in received:
+        if not msg:
+            continue
+        if mine & _shingles(re.findall(r"\w+", _fold(msg))):
+            raise IntelError(code + "_copies_conversation")
+        for sentence in re.split(r"[.!?\n]+", msg):
+            tokens = re.findall(r"\w+", sentence)
+            for tok in tokens[1:]:     # maiúscula no meio da frase ≈ nome próprio
+                low = _fold(tok)
+                if tok[:1].isupper() and len(tok) >= 3 and low not in _STOP and low in vocab:
+                    raise IntelError(code + "_contains_personal_data")
+
 
 def _pdict(p) -> dict:
     return {"id": p.id, "article_id": p.article_id, "base_version": p.base_version, "category": p.category,
@@ -88,12 +147,16 @@ class Learning:
         self.brain = Brain(db, clock=clock) if clock else Brain(db)
         self.clock = self.brain.clock
 
-    def propose(self, tenant: str, fields: dict, user_id: str) -> dict:
+    def propose(self, tenant: str, fields: dict, user_id: str, *, received: list[str] | None = None) -> dict:
         from sqlalchemy import select
         from ..models import SopranaArticle as A, SopranaProposal as P
         origin = fields.get("origin") or "manual"
         if origin not in ORIGINS:
             raise IntelError("soprana_proposal_origin_invalid")
+        if origin == "draft_correction" and received is None:
+            # Correção sempre vem de uma conversa: sem conferir o que o contato
+            # escreveu, não dá para garantir que nada dele foi copiado.
+            raise IntelError("soprana_proposal_conversation_required")
         ref = fields.get("origin_ref") or None
         art = None
         if ref:
@@ -123,6 +186,11 @@ class Learning:
         note = _clean(note, lo=2, hi=300, code="soprana_note_invalid") if note else None
         if note:
             guard_text(note, "soprana_note")
+        for text, code in ((title, "soprana_title"), (body, "soprana_body"), (note, "soprana_note")):
+            if text:
+                guard_personal(text, code)
+                if received:
+                    guard_conversation(text, received, code)
         base = None
         if art is not None:
             versions = self.brain._versions(art.id)
