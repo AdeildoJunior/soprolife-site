@@ -603,3 +603,31 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 - **CONNECT-07** integração com agenda/financeiro (leitura) e MCP próprio
   (somente ferramentas de leitura, sem conteúdo clínico).
 - **CONNECT-08** extração do pacote para a Medicaralia.
+
+### CONNECT-03-AUD
+
+O construtor de transporte Graph verifica a etapa autorizada antes de criar um cliente com rede. Testes locais usam MockTransport. O cabeçalho Bearer aceita somente caracteres ASCII imprimíveis sem espaços.
+
+### CONNECT-03-H — laboratório PostgreSQL
+
+O ensaio executável em `tests/test_connect_history_lab.py` cria banco descartável. O módulo `app/connect/history_lab.py` recebe changes já separados e um escopo confiável (marca e número). O chamador confirma a captura antes de reconhecer a entrada. Um consumidor abre o bloco com AES-GCM e grava seu conteúdo e a baixa da fila na mesma transação. O relatório de progresso distingue blocos pendentes, blocos gravados, percentual informado pela Meta e mensagens únicas. Uma entrega tardia pode chegar após 100%.
+
+A chave de mensagem é derivada do WAMID com HMAC por marca e número. O contato usa BSUID quando disponível. O telefone tem domínio HMAC separado e sua reconciliação com BSUID exige evidência adicional. Remoções têm precedência sobre adições com o mesmo timestamp. A tabela existe somente no banco de laboratório criado explicitamente para o ensaio. O receptor normal segue descartando essas notificações.
+
+Para conhecimento futuro, apenas candidatos anonimizados e revisados por uma pessoa poderão sair do arquivo. HMAC de contato é pseudonimização e continua restrito ao arquivo. O laboratório não exporta conteúdo. A conexão futura a dados reais depende de política aprovada, tratamento das recusas de compartilhamento e mídia separada, expurgo, rotação e correlação com lápides e WAMIDs do fluxo ao vivo.
+
+Referências oficiais da Meta consultadas em 27/11/2026: [history](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/history/) e [smb_app_state_sync](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/smb_app_state_sync/).
+
+### CONNECT-03-H2 — operação do laboratório e condições de uso futuro
+
+Em um PostgreSQL descartável migrado até head, `history_lab.setup` instala a tabela de sessão e os gatilhos exclusivamente no banco escolhido. Recrie o banco de fixtures ao passar de um arquivo H1 preenchido para H2. Use a mesma chave de identidade do adaptador da marca, independente do chaveiro AES. Execute com o isolamento padrão READ COMMITTED. O fluxo normal de webhooks continua descartando histórico.
+
+O tráfego ao vivo prevalece. O arquivo confere recibos de entrada e eco, mensagens e entregas com WAMID. A chegada posterior de um recibo ou WAMID remove a cópia do laboratório na própria transação. As operações disputam um lock por marca e conta. Mídia complementar e placeholder ocupam uma única linha cifrada. O laboratório guarda metadados, sem buscar o arquivo. A recusa 2593109 encerra a sessão e elimina seus blocos e conteúdo. Uma supressão ou lápide remove conteúdo do contato e descarta conservadoramente blocos pendentes da conta que poderiam contê-lo. Blocos sintéticos de outros contatos podem ser reapresentados. A filtragem compara BSUID e telefone quando fornecidos.
+
+Para acompanhamento local, consulte `admin_status` por marca e número. O percentual anunciado pode chegar a 100 antes da conclusão local. Examine pendências e falhas separadamente. `drain_one` isola um bloco inválido e permite avançar a fila. Após corrigir a causa, `resume` libera os blocos falhos para nova tentativa. A contagem administrativa não expõe corpos. A transação que recebeu a fixture deve ser confirmada antes do processamento em outra conexão.
+
+O primeiro bloco fixa o prazo da sessão em `connect_content_retention_hours` (24 h por padrão). Reentregas não renovam o prazo. Execute `maintain` por conta para apagar linhas vencidas; uma sessão expirada impede novo processamento. Até o expurgo físico, o banco pode conter ciphertext vencido. Para rotação, apresente chaveiro com a chave antiga e a nova ativa, execute a manutenção e confirme a transação antes de retirar a antiga. Proteja backups sob política própria e reaplique eliminações antes de qualquer acesso após restauração. O laboratório não agenda tarefas nem expõe rota administrativa.
+
+**Antes de qualquer dado real.** O controlador deve registrar finalidade específica, necessidade, hipótese do art. 7º e, para dados de saúde, hipótese aplicável do art. 11. Documentar responsabilidades dos operadores, transparência, acesso mínimo, registro do tratamento, prazo de eliminação e exceções legais, alcance em cópias de segurança e atendimento aos direitos dos titulares. Avaliar riscos e necessidade de relatório de impacto. A autorização do estabelecimento para compartilhar histórico cobre uma decisão de plataforma. Qualquer finalidade secundária exige avaliação própria. HMAC continua permitindo vinculação. Para aprendizado, manter o uso bloqueado até avaliação jurídica e contratual, comprovação da anonimização considerando meios razoáveis de reidentificação e aprovação humana registrada. [LGPD, arts. 5º, 6º, 7º, 11, 12, 15–18, 37–38 e 46](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm)
+
+**Condições da Meta.** A coexistência exige parceiro elegível, Embedded Signup e permissão do estabelecimento. A sincronização inicial segue a janela oficial após onboarding. O histórico cobre até 180 dias e exclui grupos. Mídias recentes podem ter identificação complementar em evento separado. Nenhuma dessas permissões concede por si só licença para aprendizado. Antes de avançar, verificar os termos vigentes aplicáveis ao papel contratual, às categorias de dados e ao uso proposto. O texto integral dos termos da plataforma exigiu login nesta consulta. [Onboarding oficial](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users) · [Contrato history](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/history/) · [Termos da plataforma](https://www.whatsapp.com/legal/business-solution-terms)

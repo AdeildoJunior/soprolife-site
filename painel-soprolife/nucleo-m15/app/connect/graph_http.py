@@ -41,6 +41,10 @@ class HttpGraphTransport:
     def __init__(self, *, transport=None, connect: float = 3.0, write: float = 5.0, read: float = 10.0,
                  pool: float = 2.0):
         import httpx
+        if not isinstance(transport, httpx.MockTransport):
+            from app.config import get_settings
+            from .activation import assert_stage
+            assert_stage("meta_test_number", env=get_settings().env)
         self._httpx = httpx
         self.timeout = httpx.Timeout(connect=connect, write=write, read=read, pool=pool)
         self._client = httpx.Client(
@@ -59,7 +63,7 @@ class HttpGraphTransport:
         httpx = self._httpx
         if not isinstance(path, str) or not _PATH.fullmatch(path):
             raise ValueError("graph_path_invalid")
-        if not isinstance(token, str) or not token or any(ch in token for ch in "\r\n "):
+        if not isinstance(token, str) or not token or not token.isascii() or not token.isprintable() or " " in token:
             raise TransportNotSent("graph_token_invalid")
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
         try:
