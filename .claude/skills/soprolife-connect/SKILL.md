@@ -160,6 +160,27 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   (`tests/_pg_isolation.isolated_database`). Nova migration ⇒ mover os pinos
   de head em test_migrations, fase2a, m26_34, m61, m26_integration e m63.
 
+## Soprana Intelligence (CONNECT-05-A)
+- `app/connect/intelligence.py` (Brain) + `routers/soprana.py` +
+  `js/soprana-intelligence.js`. Contrato §3F. Tabelas `soprana_*`.
+- Texto da base é LITERAL e passa por `guard_text` (mesma `_INVENTED_FACT` da
+  Soprana): nunca preço, horário, endereço, número (só 192), e-mail, link ou
+  instrução. Valor operacional = referência viva em `CANONICAL`, nunca cópia;
+  sem fonte canônica, a resposta descreve a política e transfere.
+- Quatro olhos em DOIS lugares (Brain e CHECK no banco); preparo exige
+  `medico`/`admin`; publicar arquiva a publicada anterior (índice único parcial).
+- Laboratório: `triage` da Soprana ANTES da busca — urgência/clínica/opt-out/
+  injeção/pedido de humano nunca chegam ao BM25. Pergunta não é gravada.
+- Auditoria só com chaves permitidas (`marca`, `contexto`, `version`,
+  `decisao`, `tipo`) — nada de corpo de texto em `audit()`.
+- Provedor externo: só mudar `PROVIDERS` em etapa própria (DPA, base legal,
+  guarda antes/depois). Sem isso, `provider()` recusa (409).
+- Ranking: BM25 com piso de IDF 1.0 (bases pequenas) e peso pela repetição
+  na pergunta; ajuste de sinônimos em `_SYN` exige teste em
+  `test_soprana_intelligence.py`.
+- UI: `SoproSoprana.render()/reveal()`; `reveal` desconta a barra fixa do topo
+  (celular). Teste: `scripts/test-soprana-intelligence-browser.cjs`.
+
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por
   `SqlStore.seal`; nunca coluna de texto claro, índice, busca ou cache.

@@ -214,7 +214,7 @@
     "financeiro": ["legacy","financeiro"], "fiscal": ["fiscal"],
     "parcerias": ["partnerships"],
     "parcerias-pastore": ["legacy","pastore"],
-    "connect": ["connect"],
+    "connect": ["connect"], "soprana": ["connect"],
   };
   gate.carregar = function (group) {
     if (gate.estado !== "ready" || (!gate.administrativo &&

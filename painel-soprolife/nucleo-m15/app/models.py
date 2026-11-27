@@ -4261,3 +4261,132 @@ class ConnectReadMark(Base):
                                          primary_key=True)
     tenant: Mapped[str] = mapped_column(String(20), nullable=False)
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# ----------------------------------------------------------------------------
+# CONNECT-05-A — Soprana Intelligence: base de conhecimento versionada,
+# persona por marca e retornos humanos. Conteúdo INSTITUCIONAL (nunca dado de
+# paciente); preço, horário e endereço nunca são texto livre aqui.
+# ----------------------------------------------------------------------------
+SOPRANA_CATEGORIES = ("('servicos','exames','preparo','unidades','horarios','precos','pagamentos',"
+                      "'telemedicina','faq')")
+SOPRANA_STATES = "('draft','approved','published','archived')"
+
+
+class SopranaArticle(Base):
+    __tablename__ = "soprana_articles"
+    __table_args__ = (
+        UniqueConstraint("tenant", "slug", name="uq_soprana_articles_tenant_slug"),
+        UniqueConstraint("id", "tenant", name="uq_soprana_articles_id_tenant"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(f"category IN {SOPRANA_CATEGORIES}", name="category"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    category: Mapped[str] = mapped_column(String(20), nullable=False)
+    slug: Mapped[str] = mapped_column(String(60), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SopranaArticleVersion(Base):
+    """Uma versão de artigo. Publicada = a única que a Soprana usa (e só dentro da validade)."""
+
+    __tablename__ = "soprana_article_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(["article_id", "tenant"], ["soprana_articles.id", "soprana_articles.tenant"],
+                             name="fk_soprana_versions_article_tenant", ondelete="CASCADE"),
+        UniqueConstraint("article_id", "version", name="uq_soprana_article_versions_article_id"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(f"state IN {SOPRANA_STATES}", name="state"),
+        CheckConstraint("version >= 1", name="version"),
+        CheckConstraint("valid_until IS NULL OR valid_from IS NULL OR valid_until >= valid_from", name="validity"),
+        CheckConstraint("state NOT IN ('approved','published') OR (approved_by IS NOT NULL AND approved_by <> author_id)",
+                        name="four_eyes"),
+        CheckConstraint("state <> 'published' OR published_by IS NOT NULL", name="published_has_actor"),
+        Index("ix_soprana_versions_one_published", "article_id", unique=True,
+              postgresql_where=text("state = 'published'"), sqlite_where=text("state = 'published'")),
+        Index("ix_soprana_article_versions_tenant_state", "tenant", "state"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    article_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    keywords: Mapped[list | None] = mapped_column(JSON)
+    source: Mapped[str] = mapped_column(String(200), nullable=False)
+    canonical_ref: Mapped[str | None] = mapped_column(String(40))
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_until: Mapped[date | None] = mapped_column(Date)
+    change_note: Mapped[str | None] = mapped_column(String(200))
+    author_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SopranaPersona(Base):
+    """Personalidade e limites da Soprana por marca, versionada com o mesmo fluxo."""
+
+    __tablename__ = "soprana_personas"
+    __table_args__ = (
+        UniqueConstraint("tenant", "version", name="uq_soprana_personas_tenant"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(f"state IN {SOPRANA_STATES}", name="state"),
+        CheckConstraint("state NOT IN ('approved','published') OR (approved_by IS NOT NULL AND approved_by <> author_id)",
+                        name="four_eyes"),
+        Index("ix_soprana_personas_one_published", "tenant", unique=True,
+              postgresql_where=text("state = 'published'"), sqlite_where=text("state = 'published'")),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(40), nullable=False)
+    tone: Mapped[str] = mapped_column(String(200), nullable=False)
+    greeting: Mapped[str | None] = mapped_column(String(300))
+    closing: Mapped[str | None] = mapped_column(String(300))
+    extra_limits: Mapped[list | None] = mapped_column(JSON)
+    max_answer_chars: Mapped[int] = mapped_column(Integer, nullable=False)
+    change_note: Mapped[str | None] = mapped_column(String(200))
+    author_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SopranaFeedback(Base):
+    """Retorno humano para aprendizado FUTURO. Nunca aplicado sozinho; nunca conteúdo de paciente."""
+
+    __tablename__ = "soprana_feedback"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("kind IN ('correction','missing_answer','outdated','wrong_category')", name="kind"),
+        CheckConstraint("status IN ('new','accepted','rejected')", name="status"),
+        CheckConstraint("status = 'new' OR (reviewed_by IS NOT NULL AND reviewed_by <> created_by)",
+                        name="reviewed_by_other"),
+        Index("ix_soprana_feedback_tenant_status", "tenant", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    article_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("soprana_articles.id",
+                                                                                 ondelete="SET NULL"))
+    article_version: Mapped[int | None] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    note: Mapped[str] = mapped_column(String(600), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reviewed_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resulting_version_id: Mapped[str | None] = mapped_column(String(UUID_LEN))

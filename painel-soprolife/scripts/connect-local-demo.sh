@@ -49,6 +49,7 @@ if [ ! -f "$WORK/connect-demo.db" ]; then
   done
   "$PY" scripts/connect_seed_sintetico.py
   "$PY" scripts/connect_seed_cloud_sintetico.py
+  "$PY" scripts/soprana_seed_sintetico.py --autor gestor@connect.local --aprovador admin@connect.local
 fi
 
 pids=()

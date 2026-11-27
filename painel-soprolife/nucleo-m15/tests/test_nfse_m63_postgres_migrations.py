@@ -54,10 +54,10 @@ PRE_M62_OPERATIONAL = 'd6a9f20c3e41'
 # Custos analíticos (0b90ea2), já aplicados em produção; nenhuma migration nova.
 # Funil prospectivo: uma head aditiva sem backfill de exames/leads.
 # SoproLife Connect (02-A persistência, 02-C outbox, 03-A Cloud API, 03-B
-# status antecipados): quatro heads aditivas, só tabelas connect_* e colunas
+# status antecipados, 05-A Soprana Intelligence): cinco heads aditivas, só tabelas connect_* e colunas
 # novas/alargadas delas — nada fiscal reescrito. O pino acompanha a cadeia
 # deste código (o primeiro deploy as aplica); a cadeia fiscal abaixo é a mesma.
-OPERATIONAL_HEAD = 'c271127pst'
+OPERATIONAL_HEAD = 'c271127spi'
 
 FISCAL_MIGRATIONS = ('f6a1d9e28b40', '9c310c422ce2', 'ba3afa480112', 'a58f6c31d9e7',
                      '3a97d7535a49', 'a7d2c95e4f13', 'c4e8b1f37a92', 'e8b3d6a4f190',
@@ -65,7 +65,7 @@ FISCAL_MIGRATIONS = ('f6a1d9e28b40', '9c310c422ce2', 'ba3afa480112', 'a58f6c31d9
                      'a1c7e5d9b204', 'b5e2f7a91c38', 'c3f8a1d7e529',
                      'd7b2c4e86a91', 'e9c4a1b72029', 'f1e4a2b72029', 'a291029eeg01',
                      'd7b2f3a9c1e0', 'a04f1c202611', 'f131126funil', 'w141126wa', 'p151126share', 'u181126ux', 'a191126direct', 'c191126cc2', 'e231126msol',
-                     'c271126cnx', 'c271127obx', 'c271127cld', 'c271127pst')
+                     'c271126cnx', 'c271127obx', 'c271127cld', 'c271127pst', 'c271127spi')
 
 
 def _current(url):

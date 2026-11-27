@@ -1,0 +1,238 @@
+/* CONNECT-05-A — Soprana Intelligence em Chromium e Firefox reais.
+ *
+ * Arnês igual ao do Connect: SQLite descartável + API + proxy em portas
+ * loopback efêmeras, chaves aleatórias, SOMENTE textos sintéticos (seed
+ * `soprana_seed_sintetico.py`). Processamento local; nenhuma rede externa.
+ *
+ * Cobre: menu e portão, KPIs, categorias, busca, detalhe com versões e
+ * histórico, criação de rascunho (gestor), guarda de preço/horário na tela,
+ * quatro olhos (autor não aprova), aprovação e publicação (admin),
+ * laboratório (resposta literal + fontes; urgência 192 vence; fonte canônica
+ * viva na EEGLife), persona (limites fixos), retornos (outra pessoa revisa),
+ * fontes/provedores (LLM externo desligado), papel leitura sem menu, XSS
+ * exibido literalmente, nada no armazenamento do navegador e 1440/800/390.
+ *
+ *   M15_TEST_PYTHON=/venv/bin/python PLAYWRIGHT_MODULE=/…/playwright \
+ *   [CONNECT_SCREENSHOT_DIR=/pasta] [CONNECT_BROWSERS=chromium,firefox] node painel-soprolife/scripts/test-soprana-intelligence-browser.cjs
+ */
+"use strict";
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const cp = require("node:child_process");
+const net = require("node:net");
+const { chromium, firefox } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+
+const root = path.resolve(__dirname, "../..");
+const core = path.join(root, "painel-soprolife/nucleo-m15");
+const python = process.env.M15_TEST_PYTHON;
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "soprolife-soprana-browser-"));
+const shots = process.env.CONNECT_SCREENSHOT_DIR || temp;
+const SENHA = "soprana-browser-sintetica-123";
+const XSS = '<img src=x onerror="window.__siXss=1">Texto <b>negrito</b> sintético';
+const children = [];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const port = () => new Promise(r => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+async function wait(f, tries = 150) { for (let i = 0; i < tries; i++) { try { if (await f()) return; } catch {} await sleep(100); } throw Error("Timeout synthetic service"); }
+function run(bin, args, env) { const p = cp.spawnSync(bin, args, { cwd: core, env, encoding: "utf8" }); assert.equal(p.status, 0, (p.stderr || "").slice(-1800)); return p.stdout; }
+
+async function environment(name) {
+  const dir = fs.mkdtempSync(path.join(temp, name + "-"));
+  const apiPort = await port(), panelPort = await port();
+  const env = {
+    ...process.env, PYTHONDONTWRITEBYTECODE: "1", M15_ENV: "dev",
+    M15_DATABASE_URL: "sqlite:///" + path.join(dir, "test.db"), M15_API_HOST: "127.0.0.1", M15_API_PORT: String(apiPort),
+    M15_AUTH_SECRET: crypto.randomBytes(32).toString("base64url"), M15_SESSION_COOKIE_PATH: "/painel-soprolife",
+    M15_NOVA_SENHA: SENHA, M15_CONNECT_ENABLED: "true",
+    M15_CONNECT_SIM_SECRET: crypto.randomBytes(24).toString("base64url"),
+    M15_CONNECT_IDENTITY_KEY: crypto.randomBytes(48).toString("base64url"),
+    M15_CONNECT_CONTENT_KEYS: "v1:" + crypto.randomBytes(32).toString("base64"), M15_CONNECT_CONTENT_KEY_ACTIVE: "v1",
+  };
+  run(path.join(path.dirname(python), "alembic"), ["upgrade", "head"], env);
+  for (const [email, papel] of [["gestor", "gestor"], ["admin", "admin"], ["oper", "operacional"], ["leitura", "leitura"]]) {
+    run(python, ["-m", "app.cli", "criar-usuario", "--email", `${email}@soprana.local`, "--nome", `Sintético ${email}`, "--papel", papel], env);
+  }
+  assert.match(run(python, ["scripts/soprana_seed_sintetico.py", "--autor", "gestor@soprana.local", "--aprovador", "admin@soprana.local"], env),
+               /"artigos_publicados": 12/);
+  const apiBase = `http://127.0.0.1:${apiPort}/api/v1`;
+  children.push(cp.spawn(python, ["-m", "app.serve"], { cwd: core, env, stdio: "ignore" }));
+  await wait(async () => (await fetch(apiBase + "/health")).ok);
+  children.push(cp.spawn("python3", [path.join(root, "painel-soprolife/scripts/command-center-local-server.py")],
+    { cwd: root, stdio: "ignore", env: { ...env, SOPROLIFE_PANEL_HOST: "127.0.0.1", SOPROLIFE_PANEL_PORT: String(panelPort),
+      SOPROLIFE_M15_UPSTREAM: apiBase } }));
+  const base = `http://127.0.0.1:${panelPort}/painel-soprolife/`;
+  await wait(async () => (await fetch(base + "api/m15/health")).ok);
+  return { base };
+}
+
+async function login(browser, base, who, errors, viewport = { width: 1440, height: 950 }) {
+  const ctx = await browser.newContext({ locale: "pt-BR", viewport });
+  const page = await ctx.newPage();
+  page.on("pageerror", e => errors.push(who + ": " + e.message));
+  await page.goto(base);
+  await page.locator("#loginForm").waitFor();
+  await page.fill("#loginForm [name=email]", `${who}@soprana.local`);
+  await page.fill("#loginForm [name=password]", SENHA);
+  await page.click("#loginForm button[type=submit]");
+  await page.waitForFunction(() => document.body.dataset.authPublished === "true", null, { timeout: 30000 });
+  return page;
+}
+async function openSoprana(page) {
+  await page.waitForFunction(() => {
+    const b = document.querySelector('.nav-item[data-section=soprana]'); return b && !b.hidden; }, null, { timeout: 15000 });
+  await page.evaluate(() => window.SoproBootGate.navegar("soprana"));
+  await page.locator("#soprana .si-kpis .si-kpi").first().waitFor({ timeout: 15000 });
+}
+// Captura da JANELA com a seção rolada como o painel rola (scroll-margin sob a barra fixa).
+async function shot(page, file) {
+  await page.evaluate(() => { window.scrollTo(0, 0); window.SoproSoprana.reveal(); });
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: path.join(shots, file) });
+}
+const tab = (page, t) => page.click(`#soprana .si-tab[data-tab=${t}]`);
+async function status(page, text) {
+  await page.waitForFunction(t => (document.querySelector("#soprana .si-status")?.textContent || "").includes(t), text, { timeout: 10000 });
+}
+async function ask(page, q) {
+  await tab(page, "lab");
+  await page.fill("#soprana .si-lab-q", q);
+  const done = page.waitForResponse(r => r.url().includes("/connect/soprana/lab"));
+  await page.click("#soprana [data-act=lab-run]");
+  await done;
+  await page.locator("#soprana .si-result").waitFor();
+  return page.locator("#soprana .si-result").getAttribute("data-decision");
+}
+
+(async () => {
+  let browser;
+  try {
+    const names = (process.env.CONNECT_BROWSERS || "chromium,firefox").split(",");
+    for (const name of names) {
+      const { base } = await environment(name);
+      browser = await (name === "firefox" ? firefox : chromium).launch({ headless: true });
+      const errors = [];
+
+      // Gestor: visão geral, categorias, busca, detalhe.
+      const gestor = await login(browser, base, "gestor", errors);
+      await openSoprana(gestor);
+      assert.equal(await gestor.locator('#soprana [data-kpi=published] strong').textContent(), "10");   // só SoproLife (EEGLife isolada)
+      assert.equal(await gestor.locator('#soprana [data-kpi=pending] strong').textContent(), "1");
+      await gestor.click('#soprana .si-chip[data-cat=precos]');
+      await gestor.waitForFunction(() => document.querySelectorAll("#soprana .si-item").length === 1);
+      await gestor.click('#soprana .si-chip[data-cat=all]');
+      await gestor.fill("#soprana .si-search", "teleconsulta");
+      await gestor.waitForFunction(() => document.querySelectorAll("#soprana .si-item").length === 1);
+      await gestor.click("#soprana .si-item[data-article=teleconsulta]");
+      await gestor.locator("#soprana .si-version[data-version='1'] .si-badge[data-state=published]").waitFor();
+      await gestor.locator("#soprana .si-history").waitFor();
+      await gestor.fill("#soprana .si-search", "");
+      await shot(gestor, `soprana-${name}-1440-conhecimento.png`);
+
+      // Novo artigo: guarda de preço na tela, depois rascunho válido; autor não aprova.
+      await gestor.click("#soprana [data-act=new-article]");
+      await gestor.selectOption("#soprana .si-form select[name=category]", "faq");
+      await gestor.fill("#soprana .si-form input[name=slug]", "estacionamento");
+      await gestor.fill("#soprana .si-form input[name=title]", "Estacionamento");
+      await gestor.fill("#soprana .si-form textarea[name=body]", "O estacionamento custa R$ 15,00 por hora na unidade.");
+      await gestor.fill("#soprana .si-form input[name=source]", "Texto sintético de teste");
+      await gestor.fill("#soprana .si-form input[name=keywords]", "estacionamento, carro");
+      await gestor.click("#soprana [data-act=save-article]");
+      await status(gestor, "não pode afirmar preço");
+      await gestor.fill("#soprana .si-form textarea[name=body]", XSS + " Há opções de estacionamento perto da unidade; a equipe confirma.");
+      await gestor.click("#soprana [data-act=save-article]");
+      await status(gestor, "Outra pessoa precisa aprovar");
+      await gestor.locator("#soprana .si-version .si-badge[data-state=draft]").waitFor();
+      assert(await gestor.locator("#soprana [data-act=approve]").isDisabled(), "autor não aprova o próprio rascunho");
+      assert.equal(await gestor.locator("#soprana .si-version .si-text").first().textContent(),
+        XSS + " Há opções de estacionamento perto da unidade; a equipe confirma.", "texto hostil exibido literalmente");
+      assert.equal(await gestor.evaluate(() => window.__siXss), undefined);
+      await shot(gestor, `soprana-${name}-1440-rascunho.png`);
+      // Retorno registrado pelo gestor (o admin revisa depois).
+      await tab(gestor, "feedback");
+      await gestor.selectOption("#soprana .si-fb select >> nth=0", "missing_answer");
+      await gestor.fill("#soprana .si-fb textarea", "Falta um texto sobre acessibilidade para cadeirantes.");
+      await gestor.click("#soprana [data-act=feedback-save]");
+      await status(gestor, "Retorno registrado");
+      assert.equal(await gestor.locator("#soprana [data-act=feedback-accept]").count(), 0, "quem criou não revisa");
+      await gestor.context().close();
+
+      // Admin: aprova e publica; revisa o retorno; vê persona e provedores; EEGLife com fonte canônica.
+      const admin = await login(browser, base, "admin", errors);
+      await openSoprana(admin);
+      await admin.fill("#soprana .si-search", "estacionamento");
+      await admin.waitForFunction(() => document.querySelectorAll("#soprana .si-item").length === 1);
+      await admin.click("#soprana .si-item[data-article=estacionamento]");
+      await admin.click("#soprana [data-act=approve]");
+      await status(admin, "Versão aprovada");
+      await admin.click("#soprana [data-act=publish]");
+      await status(admin, "Versão publicada");
+      await admin.locator("#soprana .si-version .si-badge[data-state=published]").waitFor();
+      await tab(admin, "feedback");
+      await admin.click("#soprana [data-act=feedback-accept]");
+      await status(admin, "Retorno aceito");
+      await tab(admin, "persona");
+      assert.equal(await admin.locator("#soprana .si-limits li.is-locked").count(), 6, "limites obrigatórios fixos");
+      await shot(admin, `soprana-${name}-1440-persona.png`);
+      await tab(admin, "sources");
+      await admin.locator('#soprana .si-providers li[data-provider=llm_externo].is-off').waitFor();
+      await admin.selectOption("#soprana .si-brand", "eeglife");
+      await admin.locator("#soprana .si-kpis .si-kpi").first().waitFor();
+      await tab(admin, "sources");
+      assert((await admin.locator("#soprana .si-source li").count()) >= 3, "fatos do catálogo canônico de EEG");
+      assert.equal(await ask(admin, "quais tipos de eeg vocês fazem?"), "answer");
+      await admin.locator("#soprana .si-canon").waitFor();
+      await shot(admin, `soprana-${name}-1440-eeglife-canonico.png`);
+      await admin.context().close();
+
+      // Operacional: laboratório (leitura), sem botões de edição.
+      const oper = await login(browser, base, "oper", errors);
+      await openSoprana(oper);
+      assert.equal(await oper.locator("#soprana [data-act=new-article]").count(), 0, "operacional não edita");
+      assert.equal(await ask(oper, "Quanto custa a espirometria? Vocês aceitam PIX?"), "answer");
+      assert.match(await oper.locator("#soprana .si-answer .si-text").textContent(), /Uma pessoa da equipe informa o valor/);
+      await oper.locator("#soprana .si-pill-warn", { hasText: "valor confirmado por pessoa" }).waitFor();
+      await oper.locator("#soprana .si-source[data-source=valores]").waitFor();
+      await shot(oper, `soprana-${name}-1440-laboratorio.png`);
+      assert.equal(await ask(oper, "Quanto custa? Meu pai está com dor no peito"), "urgent_handoff");
+      assert.match(await oper.locator("#soprana .si-answer .si-text").textContent(), /192/);
+      assert.equal(await ask(oper, "tem estacionamento perto?"), "answer");
+      assert.equal(await ask(oper, "posso levar acompanhante?"), "no_answer", "rascunho nunca responde");
+      const stored = await oper.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]));
+      assert(!/espirometria|estacionamento|dor no peito/.test(stored), "nada no armazenamento do navegador");
+
+      // Responsivo.
+      for (const width of [1440, 800, 390]) {
+        await oper.setViewportSize({ width, height: width === 390 ? 844 : 950 });
+        await oper.waitForTimeout(200);
+        assert(await oper.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), `sem estouro ${name} ${width}`);
+        await oper.evaluate(() => { window.scrollTo(0, 0); window.SoproSoprana.reveal(); });
+        await oper.waitForTimeout(120);
+        assert(await oper.locator("#soprana .si-brand").evaluate(b => {
+          const q = b.getBoundingClientRect(); const hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+          return !!hit && b.contains(hit); }), `cabeçalho da central visível e clicável ${name} ${width}`);
+        if (width !== 1440) await shot(oper, `soprana-${name}-${width}-laboratorio.png`);
+      }
+      await tab(oper, "kb");
+      await shot(oper, `soprana-${name}-390-conhecimento.png`);
+      await oper.context().close();
+
+      // Leitura: sem menu.
+      const reader = await login(browser, base, "leitura", errors);
+      await reader.waitForTimeout(600);
+      assert(await reader.locator('.nav-item[data-section=soprana]').isHidden(), "leitura não vê a Soprana Intelligence");
+      await reader.context().close();
+
+      assert.deepEqual(errors, [], "erros de JavaScript");
+      console.log(`${name}: menu/portão, KPIs, categorias, busca, versões/histórico, guarda de preço, quatro olhos, ` +
+                  "publicação, laboratório (resposta+fontes, urgência 192, rascunho nunca responde, canônico EEG), persona, " +
+                  "retornos, provedores, leitura, XSS, armazenamento, 1440/800/390 PASS");
+      await browser.close(); browser = null;
+    }
+    console.log("Capturas: " + shots);
+  } finally {
+    if (browser) await browser.close();
+    for (const p of children) p.kill("SIGTERM");
+  }
+})().catch(e => { console.error(e); process.exitCode = 1; });

@@ -1,4 +1,4 @@
-# SoproLife Connect — arquitetura e contrato (CONNECT-01, 02-A/B/C e 03-A/B)
+# SoproLife Connect — arquitetura e contrato (CONNECT-01, 02-A/B/C, 03-A/B e 05-A)
 
 Plataforma própria de comunicação omnichannel do Centro de Comando Life,
 integrada ao Núcleo M15, sobre APIs oficiais da Meta. Este documento é o
@@ -359,6 +359,70 @@ contato, lead ou intake; a ponte do funil os conta (`bridge.bsuid_only`); o
 vínculo futuro ao CRM guardará só `crm_bsuid_ref` (HMAC por conta) após
 confirmação humana de pessoa existente.
 
+## 3F. Soprana Intelligence — o cérebro da Soprana (CONNECT-05-A)
+
+Central administrativa no menu (“Soprana Intelligence”, seção `#soprana`,
+`js/soprana-intelligence.js`), com os MESMOS portões do Connect (404 com a
+flag desligada ou em prod). Só processamento LOCAL e textos sintéticos;
+nenhum LLM, nenhuma rede, nenhum paciente.
+
+**Base de conhecimento** (`app/connect/intelligence.py`, migration aditiva
+`c271127spi`: `soprana_articles`, `soprana_article_versions`,
+`soprana_personas`, `soprana_feedback`). Por marca, em 9 categorias
+(serviços, exames, preparo, unidades, horários, preços, pagamentos,
+telemedicina, FAQ). Cada versão: rascunho → aprovado → publicado → arquivado.
+
+- quatro olhos no banco e na API: quem aprova ≠ autor; preparo só por
+  `medico` ou `admin`; uma revisão aberta por artigo; só o autor edita o
+  rascunho; publicar arquiva a versão publicada anterior (no máximo uma
+  publicada — índice único parcial);
+- fonte obrigatória, validade (`valid_from`/`valid_until`), nota de
+  alteração; histórico = versões + trilha `soprana.*` (sem corpo de texto);
+- guardas: texto nunca afirma preço, horário, endereço, CEP ou número (só
+  192), nem e-mail, link ou instrução embutida. Preço/horário/unidade/
+  pagamento: o texto descreve a política e uma pessoa confirma o valor;
+- **dado canônico é referência viva, nunca cópia** (`canonical_ref`): hoje só
+  o catálogo de modalidades de EEG (`services/eeg_modalidades.py`), com o
+  aviso de que classifica e não anuncia. Lacunas declaradas: não há tabela
+  pública canônica de preços, horários, endereços ou pagamentos.
+
+**Busca local (fundação RAG)**: BM25 sobre versões PUBLICADAS e válidas da
+marca (título ×3, palavras-chave ×2, corpo), normalização sem acento,
+sinônimos de atendimento, peso pela repetição na pergunta, reforço pela
+categoria sugerida pela triagem; limiar mínimo. Rascunho, aprovado não
+publicado, arquivado ou vencido nunca responde.
+
+**Laboratório** (`POST /connect/soprana/lab`, pergunta no CORPO, não gravada;
+trilha só com a decisão): guardas da Soprana PRIMEIRO (urgência → 192 + pessoa,
+pergunta clínica, instrução suspeita, pedido de humano, opt-out), depois a
+busca. A resposta é o texto publicado LITERAL (com saudação/despedida da
+persona), mais as fontes, a fonte canônica viva e os candidatos com
+relevância. `affects_live_service=false`: o atendimento do Connect continua
+usando a base fixa da 02-C até uma etapa ligar a base nova.
+
+**Persona por marca**: nome, tom, saudação, despedida, tamanho máximo e
+limites extras, com o mesmo fluxo de aprovação; os limites obrigatórios
+(não diagnostica/prescreve/interpreta, urgência 192, sem preço/horário/
+endereço sem fonte canônica, sem identidade, só texto aprovado, conteúdo
+recebido é dado) ficam fixos no código.
+
+**Aprendizado futuro**: retornos humanos (correção, falta de resposta,
+desatualizado, categoria errada), sem dado de paciente, revisados por OUTRA
+pessoa; aceitar não muda a base — quem edita cria nova versão aprovada.
+
+**Provedores**: `local` ativo; “modelo de linguagem externo” listado e
+DESLIGADO (exige DPA, base legal, guarda antes/depois e revisão humana).
+
+| Rota (`/connect/soprana`) | Papel |
+|---|---|
+| `GET /overview`, `GET /articles`, `POST /articles/search`, `GET /articles/{id}`, `GET /persona`, `GET /feedback`, `POST /lab`, `POST /feedback` | operacional |
+| `POST /articles`, `POST /articles/{id}/versions`, `PUT /versions/{id}`, `POST /versions/{id}/approve\|publish\|archive`, `POST /persona/{id}/approve\|publish\|archive`, `POST /feedback/{id}/review` | gestor |
+| `POST /persona` (rascunho) | admin |
+
+Demo: `connect-local-demo.sh` semeia 12 artigos e 2 personas sintéticos
+(`scripts/soprana_seed_sintetico.py`). Teste de navegador:
+`scripts/test-soprana-intelligence-browser.cjs`.
+
 ## 3A. Persistência (CONNECT-02-A)
 
 | Tabela | Conteúdo | Garantias |
@@ -464,7 +528,12 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 - **CONNECT-03-C** rota pública do webhook + liberação de `meta_test_number`,
   após perfil completo, verificação, app publicado e revisão humana; depois
   piloto 7192 (coexistência) e produção 1775.
-- **CONNECT-04** Soprana com LLM sob a mesma guarda; sem dado pessoal no prompt.
+- **CONNECT-04** Soprana com LLM sob a mesma guarda; sem dado pessoal no prompt
+  (o registro de provedores da 05-A é o ponto de entrada; hoje desligado).
+- **CONNECT-05-A** (feito, antecipado): Soprana Intelligence — base versionada,
+  busca local, laboratório, persona, retornos (§3F).
+- **CONNECT-05-B** ligar a base publicada aos rascunhos do atendimento (atrás
+  de flag), métricas de uso por artigo e fluxo retorno → nova versão.
 - **CONNECT-05** envio real com aprovação humana sobre o outbox da 02-C
   (a Cloud API não tem `lookup` por chave: incerto se resolve por
   `biz_opaque_callback_data` ou humano); modelos reais aprovados no WhatsApp
