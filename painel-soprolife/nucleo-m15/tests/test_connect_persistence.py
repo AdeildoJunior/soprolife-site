@@ -51,7 +51,8 @@ T0 = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 PHONE_A, PHONE_B = "+552100009301", "+552100009302"
 MARK = "SYNTHETIC_CONNECT02_BODY"
 CONNECT_TABLES = ("connect_erasures", "connect_suppressions", "connect_preferences", "connect_drafts",
-                  "connect_messages", "connect_event_receipts", "connect_conversations")
+                  "connect_messages", "connect_event_receipts", "connect_conversations",
+                  "connect_channel_addresses")
 
 
 class Clock:
@@ -333,7 +334,7 @@ def test_key_rotation_reencrypts_then_old_key_can_leave(backend):
     rotated_before = count(s, AuditLog, AuditLog.acao == "connect.keys.rotated")
     both = SqlStore(s, cipher("v1", "v2", active="v2"))
     counts = rotate_content_keys(both)
-    assert counts == {"messages": 1, "drafts": 1, "preferences": 1, "unreadable": 0}
+    assert counts == {"messages": 1, "drafts": 1, "preferences": 1, "addresses": 0, "unreadable": 0}
     assert rotate_content_keys(both)["messages"] == 0                # idempotente
     assert {r.content_key_version for r in s.scalars(select(ConnectMessage))} == {"v2"}
     only_v2 = engine_for(s, clock, cipher("v2", active="v2"))

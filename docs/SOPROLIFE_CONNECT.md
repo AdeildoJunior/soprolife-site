@@ -1,4 +1,4 @@
-# SoproLife Connect — arquitetura e contrato (CONNECT-01, 02-A e 02-B)
+# SoproLife Connect — arquitetura e contrato (CONNECT-01, 02-A/B/C e 03-A)
 
 Plataforma própria de comunicação omnichannel do Centro de Comando Life,
 integrada ao Núcleo M15, sobre APIs oficiais da Meta. Este documento é o
@@ -138,6 +138,11 @@ rota. Conversa de outra marca devolve 404. Respostas bem-sucedidas usam
 | `POST /conversations/{id}/deliveries/{d}/retry` | operacional (responsável) | decisão humana sobre entrega `failed` ou `uncertain`: reenvia com a **mesma** chave de idempotência, revalidando bloqueios |
 | `POST /conversations/{id}/deliveries/{d}/cancel` | operacional (responsável/autor) | cancela entrega em fila, espera, falha ou incerta |
 | `POST /sim/faults` | admin | só simulação: enfileira falhas nas próximas tentativas (`transient`, `reject`, `timeout_before`, `timeout_after`, `timeout_unknown`) |
+| `GET /sim/cloud/{phone_number_id}/webhook` | admin | verificação de assinatura do webhook (`hub.mode`, `hub.verify_token`, `hub.challenge`), simulada (§3D) |
+| `POST /sim/cloud/{phone_number_id}/webhook` | admin | webhook no formato **oficial** da Cloud API, `X-Hub-Signature-256` sobre os bytes originais, até 1 MiB. Grava no Connect e depois alimenta o funil/CRM existentes pela ponte (§3D). Devolve `processed`, `duplicates`, `statuses`, `echoes`, `unmatched`, `bridge` |
+| `POST /sim/cloud/statuses` | admin | o “Meta” simulado emite, assinados e pelo mesmo caminho, os webhooks de status pendentes (`upto=sent\|delivered\|read`) |
+| `POST /sim/cloud/faults` | admin | falhas da Graph API simulada (`rate_limit`, `pair_rate_limit`, `service_unavailable`, `bad_gateway`, `window_closed`, `auth_expired`, `invalid_param`, `template_paused`, `connection_refused`, `timeout_before`, `timeout_after`, `accepted_then_failed`) |
+| `POST /conversations/{id}/template` | operacional (responsável) | fora da janela de 24 h: modelo **aprovado** da marca (`name`, `language`, `params`), `Idempotency-Key` obrigatória, mesma fila de entrega |
 | `POST /conversations/{id}/identity` | operacional | confirmar pessoa **existente** |
 | `POST /conversations/{id}/memory` | operacional | preferência por chave e valor de vocabulário fechado |
 | `POST /conversations/{id}/resolve` | operacional | encerrar |
@@ -233,6 +238,84 @@ Reinício: itens `queued`/`retry_wait` são enviados pelo processo novo; item
 entregas só no próprio processo — depois de reinício ele “não sabe”, e a
 decisão é humana.
 
+## 3D. Adaptador oficial WhatsApp Cloud API (CONNECT-03-A)
+
+`app/connect/cloud_api.py`, com **transporte HTTP simulado** (`SimulatedGraph`,
+sem socket). Nenhum número foi conectado, migrado ou alterado; nada foi
+enviado; nenhuma configuração Meta mudou.
+
+**Contrato confirmado na documentação oficial** (MCPs oficiais da Meta,
+27/11/2026, Graph API v27.0):
+
+| Ponto | O que a Meta garante | Decisão |
+|---|---|---|
+| Envio | `POST /{v}/{PHONE_NUMBER_ID}/messages`; 200 = pedido **aceito** + WAMID, não envio | entrega vira `sent` com `provider_status=accepted` |
+| Status | `sent`, `delivered`, `read`, `failed` só por webhook `messages.statuses`; `read` pode vir sem `delivered`; ordem e unicidade não garantidas | ranking monotônico; duplicata e atraso são inócuos |
+| Correlação | `biz_opaque_callback_data` enviado volta nos status | = id da entrega; resolve `uncertain` sem reenvio |
+| Idempotência / consulta pela nossa chave | **não existe** na Cloud API (a idempotência documentada é da Marketing API; a Message History API pede id/WAMID) | `lookup()` sempre “não sei”: incerto só sai por webhook ou humano |
+| Webhook | `X-Hub-Signature-256` (HMAC-SHA256 do corpo com o app secret); reentrega até 7 dias, com duplicatas; até 3 MB; sem API de webhook antigo | assinatura antes do JSON; recibo por WAMID(+status) |
+| Usuário | BSUID (`user_id`, `from_user_id`, `recipient_user_id`); telefone pode vir omitido; envio por `to` ou `recipient` | remetente pelo BSUID; resposta ao BSUID; telefone só para identidade/funil |
+| Janela | texto livre até 24 h após a última mensagem do contato (erro 131047); fora, só modelo aprovado | bloqueio já existente + rota de modelo |
+| Erros | decidir por `code`; `is_transient` | tabela fechada: retry (4, 80007, 130429, 131056, 1, 2, 131000, 131016, 133004, 131057, 2494100), definitivo (janela, destinatário, autenticação, conta, modelo, pedido), 502 sem corpo da Graph ⇒ incerto |
+| Coexistência | ecos do app em `smb_message_echoes`; histórico em `history` (180 dias, 3 fases, blocos fora de ordem), contatos em `smb_app_state_sync`; sincronização única e nas 24 h após o onboarding | ecos espelhados; histórico e contatos **descartados** (`coexistence.py`) |
+
+**Entrada.** Allowlist dos formatos oficiais; conta (`entry.id`) e número
+(`metadata.phone_number_id`) presos à marca, senão 403; grupo, `played`,
+sistema e campos desconhecidos ignorados; botão/lista viram texto do rótulo;
+localização, contato e reação viram `unsupported`. Nesta etapa só
+identificadores FICTÍCIOS (telefone 55 21 0000-xxxx, BSUID `SIM.<dígitos>`).
+
+**Endereço de resposta** (`connect_channel_addresses`, migration aditiva
+`c271127cld`): BSUID (ou telefone, se não houver BSUID) cifrado com AES-GCM,
+AAD = marca + `address` + canal:conta:remetente; expira 30 dias após a última
+mensagem do contato; eliminação e opt-out apagam; reentrega anterior à
+eliminação não o restaura; rotação de chave o recifra. Sem endereço, a
+entrega é cancelada (`recipient_unavailable`), nunca “adivinhada”.
+
+**Saída.** O outbox da 02-C não mudou de regra: o adaptador recebe o
+destinatário aberto só em memória, a correlação e (fora da janela) o modelo.
+`connect_outbox` ganhou `provider_status` (`accepted|sent|delivered|read|failed`),
+`provider_status_at`, `provider_error` e `template_ref`. Status `sent`,
+`delivered` ou `read` com a nossa correlação **provam** o envio e levam
+`sending`/`uncertain`/`retry_wait`/`failed` a `sent`. `failed` depois do aceite
+mantém `sent` (terminal) e marca `provider_status=failed`, que entra em
+“Entregas a revisar” e pede nova resposta humana. Status de outra tentativa
+da mesma entrega (reenvio humano após sucesso oculto) é registrado como
+`outbox.duplicate_detected`. `Retry-After` alonga o backoff.
+
+**Modelos** (`app/connect/templates.py`, `fixtures/connect/whatsapp-templates.json`
+— FICTÍCIOS): só `APPROVED` + `utility`, da mesma marca; parâmetros de uma
+linha, ≤ 60 caracteres, sem sequência de 6+ dígitos. A mensagem guarda a
+especificação cifrada (nome, idioma, parâmetros); a tela renderiza pelo
+registro. Opt-out, “não contatar”, revogação e arquivamento continuam
+bloqueando o modelo.
+
+**Ecos do app (coexistência).** `smb_message_echoes` vira mensagem de saída
+sem autor (“pelo app WhatsApp Business”), só se a conversa já existe e se o
+`from` é o número da marca; descarta a sugestão pendente da Soprana e marca a
+primeira resposta humana. `revoke` apaga o conteúdo espelhado; `edit` mantém
+o original.
+
+**Funil e CRM existentes, sem duplicidade** (`app/connect/funnel_bridge.py`).
+Depois do commit do Connect, os mesmos metadados vão para
+`services.whatsapp.process` — o código do receptor legado, sem alteração —
+com a MESMA chave de evento (`whatsapp-event-v1` sobre
+`waba:phone_number_id:WAMID`, chave do receptor). O mesmo WAMID visto pelos
+dois caminhos ou reentregue vira uma linha `whatsapp_events`: um lead, um
+`NOVO_CONTATO`, uma `PRIMEIRA_RESPOSTA` (resposta do Connect conta quando a
+Meta confirma `sent`/`delivered`/`read`). Só com
+`M15_CONNECT_FUNNEL_BRIDGE=true` e o número Cloud igual ao do receptor
+(`WHATSAPP_WABA_ID`/`WHATSAPP_PHONE_NUMBER_ID`); contato só com BSUID não
+alimenta o funil (ele identifica por telefone). Falha na ponte devolve 503
+para a Meta reentregar; o Connect absorve a duplicata.
+
+**Ativação** (`app/connect/activation.py`): ordem fixa `simulated` →
+`meta_test_number` → `pilot_business_7192` → `production_1775`, com
+pré-requisitos por etapa. Este build autoriza só `simulated`
+(`M15_CONNECT_WHATSAPP_CLOUD_STAGE` com outra etapa ⇒ 503 no Connect inteiro);
+o adaptador recusa transporte que não seja o simulado e número de exibição
+fora da faixa fictícia. Em produção o Connect segue 404.
+
 ## 3A. Persistência (CONNECT-02-A)
 
 | Tabela | Conteúdo | Garantias |
@@ -318,7 +401,8 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 | Opt-out / revogação | supressão persistente por remetente/conta (append-only), bloqueio imediato e sinal para registrar na marca | registro humano auditado na fonte canônica da marca |
 | Vazamento entre marcas | `tenant` obrigatório, 404 cruzado, pseudônimo distinto por tenant | RBAC granular por marca |
 | Dados para modelos/MCP externos | nenhum envio; MCP Meta só metadados de conta | DPA/base legal antes de LLM externo |
-| Histórico importado na coexistência | não assinar `history`/`smb_app_state_sync` | decisão formal |
+| Histórico importado na coexistência | `history`/`smb_app_state_sync` reconhecidos e descartados no adaptador; arquitetura de importação em `coexistence.py` | decisão formal e política de armazenamento |
+| Endereço de resposta (BSUID/telefone) | só cifrado, com expiração, apagado em eliminação/opt-out, recifrado na rotação | prazo de retenção aprovado antes do piloto |
 | Segredos | só `SecretStr`/`m15.env`; testes com valores sintéticos | — |
 
 ## 6. Roadmap
@@ -329,13 +413,17 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 - **CONNECT-02-C** (feito): polimento, atualização automática, não lidas,
   busca, outbox transacional e Soprana por tópicos (§3C).
 - Agendamento do expurgo (timer systemd) — só após decisão de prazos.
-- **CONNECT-03** adaptador WhatsApp real **em leitura**: reaproveitar o receptor
-  `w141126wa` como fonte (ou adaptador gêmeo com o mesmo HMAC/limites), após
-  perfil completo, verificação, número, app publicado e decisão de coexistência.
+- **CONNECT-03-A** (feito): adaptador oficial Cloud API com transporte HTTP
+  simulado, status por webhook, ecos do app, modelos, ponte para o funil (§3D).
+- **CONNECT-03-B** cliente HTTP real atrás do mesmo contrato e etapa
+  `meta_test_number`, após perfil completo, verificação, app publicado e
+  revisão humana; depois piloto 7192 (coexistência) e produção 1775.
 - **CONNECT-04** Soprana com LLM sob a mesma guarda; sem dado pessoal no prompt.
 - **CONNECT-05** envio real com aprovação humana sobre o outbox da 02-C
-  (adaptador real precisa implementar `lookup` por chave de idempotência); templates Meta a partir dos
-  cinco modelos do CRM; custo e consentimento `concedido` para proativos.
+  (a Cloud API não tem `lookup` por chave: incerto se resolve por
+  `biz_opaque_callback_data` ou humano); modelos reais aprovados no WhatsApp
+  Manager a partir dos cinco modelos do CRM; custo e consentimento
+  `concedido` para proativos.
 - **CONNECT-06** Instagram Messaging e chat do site.
 - **CONNECT-07** integração com agenda/financeiro (leitura) e MCP próprio
   (somente ferramentas de leitura, sem conteúdo clínico).

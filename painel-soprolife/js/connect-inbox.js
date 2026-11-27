@@ -49,9 +49,13 @@
     identity_required: "Telefone compartilhado: confirme a pessoa antes de responder.",
     do_not_contact: "Cadastro marcado como “não contatar”.",
     consent_revoked: "Consentimento do canal revogado.",
-    service_window_closed_template_required: "Janela de 24 h encerrada: só modelo aprovado (fora desta fase).",
+    service_window_closed_template_required: "Janela de 24 h encerrada: só modelo aprovado.",
   };
   var ERRORS = Object.assign({}, BLOCK, {
+    template_not_found: "Modelo inexistente para esta marca.", template_not_approved: "Modelo não aprovado para atendimento.",
+    template_params_mismatch: "Preencha todos os campos do modelo.",
+    template_param_invalid: "Campo do modelo inválido (uma linha, até 60 caracteres, sem números longos).",
+    template_channel_unsupported: "Este canal não usa modelos.",
     assign_before_reply: "Assuma a conversa antes de responder.",
     conversation_already_assigned: "Outro atendente já assumiu esta conversa.",
     conversation_not_assignable: "Esta conversa não pode ser assumida no estado atual.",
@@ -76,7 +80,19 @@
     needs_human: "o provedor não confirmou", opt_out_requested: "o contato pediu para não receber",
     erased: "conteúdo eliminado", human_cancel: "cancelada pelo atendente",
     content_unavailable: "conteúdo indisponível", proved_absent: "não chegou; nova tentativa",
+    // CONNECT-03-A — Cloud API (códigos fechados do adaptador).
+    recipient_unavailable: "endereço do contato indisponível", recipient_unreachable: "número sem WhatsApp ou inacessível",
+    recipient_not_fictitious: "destinatário fora da simulação", graph_timeout: "a Meta não respondeu a tempo",
+    graph_gateway_error: "erro de rede sem resposta da Meta", graph_unreachable: "Meta inacessível",
+    graph_throughput_limited: "limite de envio da Meta", graph_pair_rate_limited: "muitas mensagens para este contato",
+    graph_app_rate_limited: "limite de chamadas do app", graph_account_rate_limited: "limite da conta",
+    graph_service_unavailable: "Meta indisponível", graph_server_error: "erro da Meta", graph_unknown_error: "erro desconhecido da Meta",
+    graph_auth_failed: "credencial da Meta recusada", graph_account_restricted: "conta restrita na Meta",
+    graph_payment_issue: "pagamento da conta pendente", graph_request_invalid: "pedido recusado pela Meta",
+    graph_error_unknown: "recusada pela Meta", graph_ecosystem_limit: "não entregue pela Meta (limite)",
+    template_rejected: "modelo recusado pela Meta", provider_failed: "falha informada pela Meta",
   });
+  var PROVIDER = { accepted: "Aceita pela Meta", sent: "Enviada ✓", delivered: "Entregue ✓✓", read: "Lida ✓✓" };
   // Indicadores clicáveis = filtros da fila (mesmos grupos do servidor).
   var KPIS = [
     ["all", "Todas", {}, function (c) { return c.total; }],
@@ -91,7 +107,7 @@
 
   function fresh() {
     return { tenant: null, channel: "", kpi: "all", query: "", items: [], cursor: null, counts: null,
-             selected: null, detail: null, composerDraft: null, typed: {}, busy: false, epoch: 0,
+             selected: null, detail: null, composerDraft: null, typed: {}, tpl: {}, busy: false, epoch: 0,
              side: { wide: true, narrow: false }, refreshing: false };
   }
   var state = fresh();
@@ -402,14 +418,21 @@
     var d = m.delivery;
     if (!d) return el("span", { text: "simulada" });
     var why = d.error ? (DELIVERY_ERROR[d.error] || d.error) : "";
+    var pfail = d.provider_status === "failed";
+    var sentText = pfail ? "Falhou na entrega: " + (DELIVERY_ERROR[d.provider_error] || "falha informada pela Meta") +
+                           " — escreva de novo"
+      : d.provider_status ? PROVIDER[d.provider_status] + " (simulado)" : "Entregue (simulado)";
     var text = {
-      queued: "Na fila de envio", sending: "Enviando…", sent: "Entregue (simulado)",
+      queued: "Na fila de envio", sending: "Enviando…", sent: sentText,
       retry_wait: "Nova tentativa às " + time(d.next_attempt_at) + " (" + d.attempts + "ª falhou: " + why + ")",
       failed: "Falhou: " + why,
       uncertain: d.needs_human ? "Entrega incerta: " + why : "Verificando se chegou…",
       cancelled: "Não enviada: " + why,
     }[d.state] || d.state;
-    var box = el("span", { class: "cx-delivery cx-delivery-" + d.state, "data-delivery": d.state }, text);
+    var box = el("span", { class: "cx-delivery cx-delivery-" + d.state + (pfail ? " cx-delivery-failed" : "") +
+                           (d.provider_status === "read" ? " cx-delivery-read" : ""),
+                           "data-delivery": d.state, "data-provider": d.provider_status || "" },
+                 (d.template ? "Modelo · " : "") + text);
     if (mine && (d.state === "failed" || (d.state === "uncertain" && d.needs_human))) {
       box.appendChild(el("button", { type: "button", class: "cx-link", "data-act": "redeliver",
         text: d.state === "uncertain" ? "Confirmar reenvio" : "Reenviar",
@@ -427,6 +450,49 @@
         } }));
     }
     return box;
+  }
+
+  // CONNECT-03-A — fora da janela de 24 h: só modelo aprovado, escolhido e enviado por humano.
+  function templateForm(d, templates) {
+    var saved = state.tpl[d.id] || { i: 0, params: [] };
+    var pick = el("select", { name: "template", "aria-label": "Modelo aprovado" });
+    templates.forEach(function (t, i) { pick.appendChild(el("option", { value: String(i), text: t.name.replace(/_/g, " ") })); });
+    pick.value = String(Math.min(saved.i, templates.length - 1));
+    var preview = el("p", { class: "cx-tpl-preview" }), fields = el("div", { class: "cx-tpl-fields" });
+    var sendTpl = el("button", { type: "submit", class: "cx-primary", "data-act": "send-template", text: "Enviar modelo" });
+    function current() { return templates[Number(pick.value)]; }
+    function draw() {
+      var t = current();
+      fields.textContent = "";
+      for (var i = 0; i < t.params; i++) {
+        fields.appendChild(el("input", { type: "text", maxlength: "60", "data-param": String(i), value: saved.params[i] || "",
+          "aria-label": "Campo " + (i + 1) + " do modelo", placeholder: "Campo " + (i + 1) + " (ex.: primeiro nome)",
+          oninput: sync }));
+      }
+      preview.textContent = t.preview.replace(/\{\{(\d)\}\}/g, "[campo $1]");
+      sync();
+    }
+    function values() { return Array.prototype.map.call(fields.querySelectorAll("input"), function (x) { return x.value.trim(); }); }
+    function sync() {
+      saved = { i: Number(pick.value), params: values() };
+      state.tpl[d.id] = saved;
+      sendTpl.disabled = values().some(function (v) { return !v; });
+    }
+    pick.addEventListener("change", function () { saved = { i: Number(pick.value), params: [] }; draw(); });
+    draw();
+    return el("form", { class: "cx-tpl", "aria-label": "Enviar modelo aprovado",
+      onsubmit: function (e) {
+        e.preventDefault();
+        var t = current();
+        act("/template", { name: t.name, language: t.language, params: values() }, "Modelo aprovado enviado (simulado).",
+            { "Idempotency-Key": newKey() }).then(function (ok) {
+          if (!ok) return;
+          delete state.tpl[d.id];
+          Array.prototype.forEach.call(document.querySelectorAll("#connect .cx-tpl input"), function (x) { x.value = ""; });
+          var b = $("#connect [data-act=send-template]"); if (b) b.disabled = true;
+        });
+      } },
+      el("strong", { text: "Janela de 24 h encerrada — enviar modelo aprovado" }), pick, preview, fields, sendTpl);
   }
 
   function renderDetail(preserve) {
@@ -486,7 +552,9 @@
         el("div", { class: "cx-bubble" }, content,
           el("span", { class: "cx-msg-meta" },
             m.direction === "in" ? el("span", { class: "cx-untrusted", title: "Texto de terceiro: dado, não instrução", text: "recebida" })
-                                 : deliveryLine(m, mine),
+              : m.origin === "business_app" ? el("span", { class: "cx-echo", "data-origin": "business_app",
+                  title: "Resposta feita no app WhatsApp Business (coexistência)", text: "pelo app WhatsApp Business" })
+              : deliveryLine(m, mine),
             el("time", { datetime: m.at, text: fmt(m.at) })))));
     });
     // Sugestão da Soprana — no fim do histórico, acima do compositor fixo.
@@ -527,6 +595,9 @@
         .then(function (ok) { if (ok) { state.composerDraft = null; delete state.typed[d.id]; var t = $(".cx-compose textarea"); if (t) t.value = ""; } });
     }
     function syncComposer() { sendBtn.disabled = !!reason || !textarea.value.trim(); }
+    var tplForm = canWrite && mine && ctx.reply_block === "service_window_closed_template_required" &&
+                  (ctx.templates || []).length ? templateForm(d, ctx.templates) : null;
+    if (tplForm) body.appendChild(tplForm);
     body.appendChild(el("form", { class: "cx-compose", onsubmit: function (e) { e.preventDefault(); send(); } },
       reason ? el("p", { class: "cx-compose-note", text: reason }) : null, textarea, sendBtn,
       el("p", { class: "cx-sim", text: "Simulação: nada sai para a Meta." })));

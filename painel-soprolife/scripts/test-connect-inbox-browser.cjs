@@ -91,6 +91,44 @@ function inbound(envx, from, text, id) {
     headers: { Authorization: "Bearer " + envx.adminToken, "Content-Type": "application/json", "X-Connect-Signature": sig } })
     .then(r => r.json());
 }
+// CONNECT-03-A — webhook no formato OFICIAL da Cloud API, assinado como a Meta
+// (X-Hub-Signature-256) com o app secret DERIVADO do segredo da simulação.
+const CLOUD = { pnid: "100000000000001", waba: "200000000000001", display: "552100000101" };
+function cloudPost(envx, value, field = "messages") {
+  const appSecret = crypto.createHmac("sha256", envx.simSecret).update("connect-cloud-sim\0app-secret").digest("hex");
+  const body = JSON.stringify({ object: "whatsapp_business_account", entry: [{ id: CLOUD.waba, changes: [{ field,
+    value: { messaging_product: "whatsapp", metadata: { display_phone_number: CLOUD.display, phone_number_id: CLOUD.pnid }, ...value } }] }] });
+  const sig = "sha256=" + crypto.createHmac("sha256", appSecret).update(Buffer.from(body)).digest("hex");
+  return fetch(`${envx.apiBase}/connect/sim/cloud/${CLOUD.pnid}/webhook`, { method: "POST", body,
+    headers: { Authorization: "Bearer " + envx.adminToken, "Content-Type": "application/json", "X-Hub-Signature-256": sig } })
+    .then(async r => { const t = await r.text(); assert.equal(r.status, 200, t); return JSON.parse(t); });
+}
+let cloudSeq = 0;
+const wamid = () => `wamid.BROWSER${Date.now()}${++cloudSeq}AA=`;
+function cloudInbound(envx, phone, bsuid, text, agoSeconds = 5) {
+  return cloudPost(envx, { contacts: [{ profile: { name: "Contato Sintético" }, wa_id: phone, user_id: bsuid }],
+    messages: [{ from: phone, from_user_id: bsuid, id: wamid(), timestamp: String(Math.floor(Date.now() / 1000) - agoSeconds),
+                 type: "text", text: { body: text } }] });
+}
+function cloudEcho(envx, phone, bsuid, text) {
+  return cloudPost(envx, { contacts: [{ wa_id: phone, user_id: bsuid }], message_echoes: [{ from: CLOUD.display, to: phone,
+    to_user_id: bsuid, id: wamid(), timestamp: String(Math.floor(Date.now() / 1000) - 2), type: "text", text: { body: text } }] },
+    "smb_message_echoes");
+}
+async function cloudStatuses(envx, upto) {
+  const r = await fetch(envx.apiBase + "/connect/sim/cloud/statuses", { method: "POST", body: JSON.stringify({ upto }),
+    headers: { Authorization: "Bearer " + envx.adminToken, "Content-Type": "application/json" } });
+  assert.equal(r.status, 200);
+  return r.json();
+}
+async function providerIs(page, st, timeout = 20000) {
+  await page.waitForFunction(s => {
+    const all = document.querySelectorAll("#connect .cx-out [data-delivery]");
+    return all.length && all[all.length - 1].dataset.provider === s;
+  }, st, { timeout }).catch(async err => {
+    throw Error(`status do provedor esperado ${st}; há ${await lastOut(page).textContent()} — ${err.message}`);
+  });
+}
 async function fault(envx, ...faults) {
   const r = await fetch(envx.apiBase + "/connect/sim/faults", { method: "POST", body: JSON.stringify({ faults }),
     headers: { Authorization: "Bearer " + envx.adminToken, "Content-Type": "application/json" } });
@@ -407,6 +445,44 @@ async function sendText(page, text) {
       }
       await page.setViewportSize({ width: 1440, height: 950 });
 
+      // CONNECT-03-A — Cloud API (transporte simulado): entrada oficial, aceite,
+      // status por webhook (enviada → lida), eco do app e modelo fora da janela.
+      assert.equal((await cloudInbound(envx, "552100009311", "SIM.000000009311", "Olá! Quero agendar pelo WhatsApp oficial.")).processed, 1);
+      await item(page, "9311").first().waitFor({ timeout: 15000 });          // chega pela atualização automática
+      await open(page, "9311");
+      await page.click('#connect [data-act=assign]');
+      await headSays(page, "com você");
+      await sendText(page, "Resposta sintética pela Cloud API.");
+      await deliveryIs(page, "sent");
+      await providerIs(page, "accepted");
+      assert.match(await lastOut(page).textContent(), /Aceita pela Meta/);
+      assert.equal((await cloudStatuses(envx, "delivered")).statuses, 2);
+      await providerIs(page, "delivered");                                   // sem recarregar: carimbo mudou
+      assert.equal((await cloudStatuses(envx, "read")).statuses, 1);
+      await providerIs(page, "read");
+      assert.match(await lastOut(page).textContent(), /Lida ✓✓/);
+      assert.equal((await cloudEcho(envx, "552100009311", "SIM.000000009311", "Respondi também pelo celular.")).echoes, 1);
+      await page.locator("#connect .cx-echo", { hasText: "pelo app WhatsApp Business" }).waitFor({ timeout: 15000 });
+      await page.locator("#connect").screenshot({ path: path.join(shots, `connect-${name}-1440-cloud-status-eco.png`) });
+      // Janela de 24 h vencida: texto livre travado, só modelo APROVADO da marca.
+      assert.equal((await cloudInbound(envx, "552100009312", "SIM.000000009312", "Mensagem antiga.", 25 * 3600)).processed, 1);
+      await item(page, "9312").first().waitFor({ timeout: 15000 });
+      await open(page, "9312");
+      await page.click('#connect [data-act=assign]');
+      await headSays(page, "com você");
+      await page.locator("#connect .cx-compose-note", { hasText: "Janela de 24 h encerrada" }).waitFor();
+      assert(await page.locator('#connect .cx-compose textarea').isDisabled());
+      const options = await page.locator("#connect .cx-tpl select option").allTextContents();
+      assert.deepEqual(options, ["sl retomar atendimento", "sl retorno contato"], "só modelos utility aprovados da marca");
+      await page.selectOption("#connect .cx-tpl select", "1");
+      assert(await page.locator('#connect [data-act=send-template]').isDisabled(), "campo obrigatório");
+      await page.fill("#connect .cx-tpl [data-param='0']", "Paciente 001");
+      await page.click('#connect [data-act=send-template]');
+      await page.locator("#connect .cx-out .cx-text", { hasText: "Olá, Paciente 001!" }).waitFor();
+      await providerIs(page, "accepted");
+      assert.match(await lastOut(page).textContent(), /Modelo · Aceita pela Meta/);
+      await page.locator("#connect").screenshot({ path: path.join(shots, `connect-${name}-1440-cloud-modelo.png`) });
+
       // Segundo atendente: não toma conversa alheia nem responde.
       const other = await login(browser, base, "oper2", errors);
       await openConnect(other);
@@ -463,7 +539,8 @@ async function sendText(page, text) {
       assert.deepEqual(errors, [], "erros de JavaScript");
       console.log(`${name}: fila/cursor, KPIs-filtro, caixa/canal, busca, não lidas, identidade, rascunho, outbox ` +
                   "(retry, reinício, recusa+cancelar, incerto+humano), atualização automática preservando estado, pausa " +
-                  "(aba/seção/sessão), painel recolhível, bloqueios, dono único, leitura, marcas, XSS, armazenamento, 1440/800/390 PASS");
+                  "(aba/seção/sessão), painel recolhível, bloqueios, dono único, leitura, marcas, XSS, armazenamento, 1440/800/390, " +
+                  "Cloud API (entrada oficial, aceite → entregue → lida, eco do app, modelo fora da janela) PASS");
       await browser.close(); browser = null;
     }
     // Connect desligado (mesma resposta 404 `connect_disabled` de M15_ENV=prod).

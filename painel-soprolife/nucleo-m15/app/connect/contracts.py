@@ -110,6 +110,23 @@ class TransientIdentity:
     kind: str = "phone"  # phone | igsid | session
 
 
+# CONNECT-03-A — estado do PROVEDOR de uma mensagem enviada (Cloud API).
+# `accepted` = a Graph API aceitou o pedido e devolveu o WAMID (não é envio);
+# `sent` / `delivered` / `read` / `failed` chegam só por webhook de status.
+PROVIDER_STATUS = ("accepted", "sent", "delivered", "read", "failed")
+PROVIDER_RANK = {"accepted": 0, "sent": 1, "delivered": 2, "read": 3}
+
+
+@dataclass(frozen=True)
+class StatusUpdate:
+    """Status de uma mensagem enviada pela empresa. Sem conteúdo nem telefone."""
+    provider_ref: str               # WAMID
+    status: str                     # sent | delivered | read | failed
+    at: datetime
+    correlation: str | None = None  # biz_opaque_callback_data devolvido pela Meta
+    error_code: str | None = None   # código numérico da Meta, como texto
+
+
 @dataclass(frozen=True)
 class InboundEvent:
     tenant: str
@@ -122,12 +139,22 @@ class InboundEvent:
     content_type: str       # text|image|audio|...; mídia é só ocorrência
     occurred_at: datetime
     text: UntrustedText | None = None
+    # CONNECT-03-A
+    provider_ref: str | None = None          # WAMID da mensagem (entrada ou eco)
+    status: StatusUpdate | None = None       # kind == STATUS
+    echo_action: str | None = None           # kind == ECHO: message | revoke | edit
+    echo_target: str | None = None           # WAMID original de revoke/edit
 
 
 @dataclass(frozen=True)
 class ParsedInbound:
     event: InboundEvent
     identity: TransientIdentity | None = field(default=None, repr=False)
+    # CONNECT-03-A — endereço de RESPOSTA no canal (BSUID preferido; telefone se
+    # não houver). Só em memória até o motor cifrar no catálogo de endereços.
+    address: TransientIdentity | None = field(default=None, repr=False)
+    # Telefone do contato quando a Meta o informou: alimenta o funil existente.
+    phone: TransientIdentity | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -142,6 +169,18 @@ class OutboundMessage:
     # CONNECT-02-C — chave de idempotência do PROVEDOR (id do item do outbox):
     # a mesma chave nunca gera duas entregas num provedor que a respeite.
     idempotency_key: str | None = None
+    # CONNECT-03-A — destino aberto do catálogo cifrado (nunca persistido aqui),
+    # modelo aprovado (fora da janela) e correlação devolvida nos webhooks.
+    recipient: TransientIdentity | None = field(default=None, repr=False)
+    template: "TemplateSend | None" = field(default=None, repr=False)
+    correlation: str | None = None
+
+
+@dataclass(frozen=True)
+class TemplateSend:
+    name: str
+    language: str
+    params: tuple[str, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -159,6 +198,7 @@ class SendResult:
     provider_ref: str | None = None
     blocked_reason: str | None = None
     retryable: bool = False
+    retry_after: float | None = None     # segundos sugeridos pelo provedor (limite de taxa)
 
 
 class DeliveryUncertain(Exception):

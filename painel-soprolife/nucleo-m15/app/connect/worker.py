@@ -23,7 +23,8 @@ def make_engine(settings, *, template=None):
         raise PermissionError("connect_outbox_refused")
     keys = tuple(v.get_secret_value().encode() for v in (settings.connect_sim_secret, settings.connect_identity_key))
     engine = template or build_simulation(*keys,
-                                          retention=timedelta(hours=settings.connect_content_retention_hours))
+                                          retention=timedelta(hours=settings.connect_content_retention_hours),
+                                          cloud_stage=settings.connect_whatsapp_cloud_stage, env=settings.env)
     receiver = settings.whatsapp_identity_key.get_secret_value().encode() if settings.whatsapp_identity_key else b""
     cipher = keyring_from_settings(settings, other_secrets=(*keys, receiver))
 

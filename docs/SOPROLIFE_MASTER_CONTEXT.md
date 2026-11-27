@@ -9,7 +9,25 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-27 (CONNECT-02-C outbox e atualização automática do Connect; base `77c8a5f`).
+Última atualização: 2026-11-27 (CONNECT-03-A adaptador oficial WhatsApp Cloud API, transporte simulado; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-03-A) — 27/11/2026
+
+Adaptador oficial WhatsApp Cloud API (`app/connect/cloud_api.py`) com
+transporte HTTP **simulado** — sem rede, sem Meta, sem número conectado. Contrato
+confirmado na documentação oficial: 200 = aceito (WAMID); envio/entrega/leitura/
+falha só por webhook de status, fora de ordem e duplicado; correlação por
+`biz_opaque_callback_data` (= id da entrega); **sem** idempotência nem consulta
+pela nossa chave (incerto ⇒ webhook ou humano). Remetente pelo BSUID; endereço
+de resposta só cifrado (`connect_channel_addresses`, migration aditiva
+`c271127cld`, head nova; `connect_outbox` + `provider_status`/`template_ref`).
+Modelos aprovados fora da janela de 24 h; ecos do app Business espelhados;
+`history`/`smb_app_state_sync` descartados (arquitetura em `coexistence.py`).
+Ponte para o funil/CRM existentes reusa `services.whatsapp.process` com a
+MESMA chave de evento do receptor (sem duplicidade; receptor intocado).
+Ativação fail-closed: `simulated` → número de teste Meta → piloto 7192 →
+produção 1775; só `simulated` autorizada. Contrato §3D em
+[SoproLife Connect](SOPROLIFE_CONNECT.md).
 
 ## SoproLife Connect (CONNECT-02-C) — 27/11/2026
 

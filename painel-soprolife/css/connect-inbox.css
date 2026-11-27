@@ -116,6 +116,17 @@
 #connect .cx-delivery-retry_wait, #connect .cx-delivery-queued, #connect .cx-delivery-sending { color: #9a6514; }
 #connect .cx-delivery-failed, #connect .cx-delivery-uncertain { color: var(--danger, #dd4f4f); font-weight: 700; }
 #connect .cx-delivery-cancelled { color: var(--muted, #6e80a0); text-decoration: line-through; }
+/* CONNECT-03-A — status do provedor, ecos do app e modelos fora da janela. */
+#connect .cx-delivery-read { color: #1f7ae0; }
+#connect .cx-delivery-sent.cx-delivery-failed { color: var(--danger, #dd4f4f); }
+#connect .cx-echo { font-style: italic; color: var(--muted, #6e80a0); }
+#connect .cx-msg.cx-out:has(.cx-echo) .cx-bubble { background: #eef3f8; border: 1px dashed #b9c7d6; }
+#connect .cx-tpl { flex: none; display: grid; gap: 6px; padding: 10px 14px; background: #f5faf9; border-top: 1px solid var(--line, #dbe5ef); }
+#connect .cx-tpl strong { font-size: 13px; color: var(--navy, #0b2545); }
+#connect .cx-tpl select, #connect .cx-tpl input { min-height: 36px; padding: 6px 10px; border: 1px solid var(--line, #dbe5ef); border-radius: 8px; font: inherit; min-width: 0; }
+#connect .cx-tpl-preview { margin: 0; padding: 8px 10px; background: #fff; border-radius: 8px; font-size: 13px; color: #33465f; white-space: pre-wrap; }
+#connect .cx-tpl-fields { display: grid; gap: 6px; }
+#connect .cx-tpl button { justify-self: end; }
 #connect .cx-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--navy, #0c1f3d); text-decoration: underline; cursor: pointer; }
 
 #connect .cx-draft {

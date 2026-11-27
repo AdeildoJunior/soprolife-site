@@ -182,7 +182,8 @@ def test_m24a_auditoria_final_tem_exatamente_uma_head(tmp_path, monkeypatch):
     # Funil prospectivo: head aditiva; guardas e cadeia fiscal preservadas.
     # WhatsApp: new additive head, existing fiscal/EEG chain unchanged.
     # CONNECT-02-A: head aditiva (tabelas connect_*), cadeia abaixo intacta.
-    assert script.get_heads() == ["c271127obx"]
+    assert script.get_heads() == ["c271127cld"]
+    assert script.get_revision("c271127cld").down_revision == "c271127obx"
     assert script.get_revision("c271127obx").down_revision == "c271126cnx"
     assert script.get_revision("e231126msol").down_revision == "c191126cc2"
     assert script.get_revision("c191126cc2").down_revision == "a191126direct"

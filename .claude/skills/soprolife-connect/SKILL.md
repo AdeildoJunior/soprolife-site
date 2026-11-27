@@ -109,6 +109,39 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - Testes: `tests/test_connect_outbox.py` (+ PostgreSQL) e o teste de navegador
   (`CONNECT_BROWSERS=chromium,firefox`).
 
+## WhatsApp Cloud API (CONNECT-03-A)
+- `app/connect/cloud_api.py` (adaptador `whatsapp_cloud`). Contrato §3D de
+  `docs/SOPROLIFE_CONNECT.md` — confirmado na doc oficial via MCP; reconfira
+  antes de mudar envio, status ou erros.
+- A Cloud API NÃO tem idempotência nem consulta pela nossa chave: `lookup()`
+  responde `None`. Incerto só sai por webhook de status com
+  `biz_opaque_callback_data` (= id da entrega) ou por decisão humana.
+- 200 da Graph = `provider_status=accepted`, não envio. `sent/delivered/read/
+  failed` só por webhook; ranking monotônico (`PROVIDER_RANK`), `failed`
+  depois de `delivered/read` é ignorado; `failed` depois do aceite mantém
+  `sent` e pede humano (`Delivery.attention`).
+- Remetente pelo BSUID (telefone pode faltar). Endereço de resposta só em
+  `connect_channel_addresses` (AES-GCM, kind `address`); apagar em
+  eliminação/opt-out; sem endereço ⇒ cancela, nunca adivinha.
+- Erro novo da Graph? Classificar por `code` em `RETRYABLE`/`DEFINITIVE`;
+  502/5xx sem corpo da Graph ⇒ `DeliveryUncertain`.
+- Modelos: `fixtures/connect/whatsapp-templates.json` é FICTÍCIO; só
+  `APPROVED`+`utility` da mesma marca; a mensagem guarda a especificação.
+- Ecos `smb_message_echoes` espelham a resposta feita no app (autor `None`);
+  nunca abrem conversa. `history`/`smb_app_state_sync`: descartar
+  (`coexistence.py`), nunca importar sem política aprovada.
+- Funil/CRM: `funnel_bridge.py` chama `services.whatsapp.process` com a
+  MESMA chave de evento do receptor — não reimplementar o funil nem tocar o
+  receptor. Só com `M15_CONNECT_FUNNEL_BRIDGE=true` e mesmo número.
+- Ativação: `activation.AUTHORIZED_UP_TO = "simulated"`. Avançar (número de
+  teste Meta → piloto 7192 → produção 1775) exige etapa própria revisada;
+  o adaptador recusa transporte não simulado e número fora da faixa fictícia.
+- Simulação: `/sim/cloud/{pnid}/webhook`, `/sim/cloud/statuses`,
+  `/sim/cloud/faults` (admin). Segredos da simulação DERIVADOS do
+  `M15_CONNECT_SIM_SECRET` (`connect.build_cloud_simulation`).
+- Testes: `tests/test_connect_cloud.py` (+ PostgreSQL: concorrência, corrida
+  status×resposta HTTP, migration) e o teste de navegador.
+
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por
   `SqlStore.seal`; nunca coluna de texto claro, índice, busca ou cache.

@@ -25,7 +25,7 @@ from sqlalchemy import and_, delete, or_, select, update
 from ..audit import audit
 from ..models import (ConnectConversation as CC, ConnectDraft as CD, ConnectErasure as CE,
                       ConnectEventReceipt as CR, ConnectMessage as CM, ConnectOutbox as CO,
-                      ConnectPreference as CP, ConnectReadMark as CRM)
+                      ConnectPreference as CP, ConnectReadMark as CRM, ConnectChannelAddress as CA)
 from .crypto import ContentUnavailable
 from .store import SqlStore, _aware, upsert_erasure
 
@@ -66,6 +66,7 @@ def purge_expired(store: SqlStore, now: datetime, *, batch_size: int = 500) -> d
                            dict(content_state="expired", **_CLEARED), batch_size),
     }
     counts["preferences"] = s.execute(delete(CP).where(CP.expires_at <= now)).rowcount
+    counts["addresses"] = s.execute(delete(CA).where(CA.expires_at <= now)).rowcount
     counts["receipts"] = s.execute(delete(CR).where(CR.expires_at <= now)).rowcount
     s.commit()
     old = now - store.metadata_retention
@@ -134,6 +135,26 @@ def rotate_content_keys(store: SqlStore, *, batch_size: int = 200) -> dict[str, 
             r.value_key_version, r.value_nonce, r.value_ct = sealed.key_version, sealed.nonce, sealed.ciphertext
             counts["preferences"] += 1
         s.commit()
+    counts["addresses"] = 0
+    askip: set = set()
+    while True:
+        rows = [r for r in s.execute(select(CA).where(CA.key_version != cipher.active)
+                                     .limit(batch_size).with_for_update()).scalars().all()
+                if (r.tenant, r.channel, r.account_id, r.sender_ref) not in askip]
+        if not rows:
+            break
+        for r in rows:
+            oid = f"{r.channel}:{r.account_id}:{r.sender_ref}"
+            try:
+                plain = store.unseal(r.key_version, r.nonce, r.ciphertext, r.tenant, "address", oid)
+            except ContentUnavailable:
+                askip.add((r.tenant, r.channel, r.account_id, r.sender_ref))
+                counts["unreadable"] += 1
+                continue
+            sealed = store.seal(plain, r.tenant, "address", oid)
+            r.key_version, r.nonce, r.ciphertext = sealed.key_version, sealed.nonce, sealed.ciphertext
+            counts["addresses"] += 1
+        s.commit()
     _summary(s, "keys.rotated", None, **counts)
     s.commit()
     return counts
@@ -176,6 +197,8 @@ def reapply_erasures(store: SqlStore, ledger: dict | str) -> dict[str, int]:
                 conv.erased_at = at
         counts["preferences"] += s.execute(delete(CP).where(
             CP.tenant == key[0], CP.sender_ref == key[3], CP.updated_at <= at)).rowcount
+        s.execute(delete(CA).where(CA.tenant == key[0], CA.channel == key[1], CA.account_id == key[2],
+                                   CA.sender_ref == key[3], CA.updated_at <= at))
         counts["senders"] += 1
         s.commit()
     _summary(s, "erasure.reapplied", None, **counts)

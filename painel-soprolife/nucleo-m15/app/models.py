@@ -4146,6 +4146,7 @@ class ConnectErasure(Base):
 
 # CONNECT-02-C — outbox transacional e marcas de leitura do Connect.
 CONNECT_OUTBOX_STATES = "('queued','sending','retry_wait','sent','failed','uncertain','cancelled')"
+CONNECT_PROVIDER_STATUS = "('accepted','sent','delivered','read','failed')"
 
 
 class ConnectOutbox(Base):
@@ -4165,8 +4166,11 @@ class ConnectOutbox(Base):
         CheckConstraint("attempts >= 0 AND reconcile_attempts >= 0", name="attempts"),
         CheckConstraint("state <> 'sending' OR lease_until IS NOT NULL", name="sending_has_lease"),
         CheckConstraint("state <> 'sent' OR provider_ref IS NOT NULL", name="sent_has_ref"),
+        CheckConstraint(f"provider_status IS NULL OR provider_status IN {CONNECT_PROVIDER_STATUS}",
+                        name="provider_status"),
         Index("ix_connect_outbox_due", "state", "next_attempt_at"),
         Index("ix_connect_outbox_conversation", "conversation_id"),
+        Index("ix_connect_outbox_provider_ref", "provider_ref"),
     )
     id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
     tenant: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -4183,6 +4187,38 @@ class ConnectOutbox(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # CONNECT-03-A — status do provedor (webhooks) e modelo aprovado usado.
+    provider_status: Mapped[str | None] = mapped_column(String(10))
+    provider_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    provider_error: Mapped[str | None] = mapped_column(String(40))
+    template_ref: Mapped[str | None] = mapped_column(String(60))
+
+
+class ConnectChannelAddress(Base):
+    """CONNECT-03-A — endereço de resposta do contato no canal (BSUID ou telefone), CIFRADO.
+
+    Necessário para responder pela Cloud API sem guardar o identificador em
+    claro. AAD = marca + "address" + canal:conta:remetente. Expira; eliminação e
+    opt-out apagam a linha.
+    """
+
+    __tablename__ = "connect_channel_addresses"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+        CheckConstraint("kind IN ('phone','bsuid')", name="kind"),
+        Index("ix_connect_channel_addresses_expires_at", "expires_at"),
+    )
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(20), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sender_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    key_version: Mapped[str] = mapped_column(String(8), nullable=False)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ConnectReadMark(Base):

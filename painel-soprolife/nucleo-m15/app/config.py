@@ -103,6 +103,12 @@ class Settings(BaseSettings):
     # faz o mesmo trabalho fora do processo.
     connect_outbox_worker: bool = False
     connect_outbox_poll_seconds: float = Field(2.0, ge=0.5, le=60)
+    # CONNECT-03-A — WhatsApp Cloud API. Só `simulated` é autorizada neste build
+    # (activation.py recusa as demais); a ponte para o funil/CRM existentes só
+    # liga com o MESMO número do receptor legado.
+    connect_whatsapp_cloud_stage: Literal["simulated", "meta_test_number", "pilot_business_7192",
+                                          "production_1775"] = "simulated"
+    connect_funnel_bridge: bool = False
 
     # Fiscal foundation: only the in-process mock has an implementation.
     nfse_enabled: bool = False

@@ -86,6 +86,9 @@ def _now() -> datetime:
 #   queued/retry_wait/uncertain/failed → cancelled  (bloqueio, eliminação ou humano)
 OUTBOX_STATES = ("queued", "sending", "retry_wait", "sent", "failed", "uncertain", "cancelled")
 OUTBOX_ATTENTION = ("failed", "uncertain")
+# CONNECT-03-A — falha informada pelo PROVEDOR depois do aceite (webhook
+# `failed`) também pede atenção, mesmo com a entrega já `sent` (terminal).
+PROVIDER_ATTENTION = "failed"
 
 
 @dataclass
@@ -103,6 +106,15 @@ class Delivery:
     reconcile_attempts: int = 0
     updated_at: datetime | None = None
     sent_at: datetime | None = None
+    # CONNECT-03-A — o que o provedor disse DEPOIS do aceite (webhooks de status).
+    provider_status: str | None = None      # accepted | sent | delivered | read | failed
+    provider_status_at: datetime | None = None
+    provider_error: str | None = None       # código interno (catálogo fechado)
+    template_ref: str | None = None         # nome do modelo aprovado (fora da janela)
+
+    @property
+    def attention(self) -> bool:
+        return self.state in OUTBOX_ATTENTION or self.provider_status == PROVIDER_ATTENTION
 
 
 @dataclass
@@ -241,6 +253,9 @@ TRAIL_ACTIONS = frozenset({
     # CONNECT-02-C — ciclo de vida da entrega (outbox).
     "outbox.queued", "outbox.sent", "outbox.retry", "outbox.failed", "outbox.uncertain",
     "outbox.reconciled", "outbox.cancelled", "outbox.resend_confirmed",
+    # CONNECT-03-A — Cloud API: status do provedor, ecos do app e modelos.
+    "outbox.status", "outbox.confirmed_by_status", "outbox.late_status", "outbox.duplicate_detected",
+    "message.echo", "message.echo_revoked", "message.template",
     *(f"state.{s.value}" for s in S),
 })
 _DETAIL = re.compile(r"^[a-z0-9_.@:\-]{1,80}$")
@@ -269,12 +284,14 @@ class InMemoryStore:
         self.erasures: dict[SenderKey, datetime] = {}
         self.trail: list[TrailEvent] = []
         self.reads: dict[tuple[str, str], datetime] = {}
+        # CONNECT-03-A — endereço de resposta por remetente (só no processo).
+        self.addresses: dict[SenderKey, tuple[str, str, datetime]] = {}
         self.duplicates = 0
         self._lock = threading.RLock()
         self._depth = 0
 
     _STATE = ("conversations", "by_sender", "seen", "memory", "suppressions", "erasures", "trail", "duplicates",
-              "reads")
+              "reads", "addresses")
 
     @contextmanager
     def transaction(self, now: datetime | None = None, readonly: bool = False):
@@ -350,8 +367,7 @@ class InMemoryStore:
         rows = [c for c in self.conversations.values() if c.tenant == tenant]
         out = count_rows([(c.state.value, c.priority, c.assigned_to, c.channel, 1) for c in rows], user_id)
         out["unread"] = sum(1 for c in rows if unread_count(c, self.reads.get((c.id, user_id))))
-        out["delivery_attention"] = sum(1 for c in rows
-                                        if any(d.state in OUTBOX_ATTENTION for d in c.deliveries))
+        out["delivery_attention"] = sum(1 for c in rows if any(d.attention for d in c.deliveries))
         return out
 
     def extras(self, tenant: str, ids: list[str], user_id: str | None) -> dict[str, dict]:
@@ -360,7 +376,7 @@ class InMemoryStore:
             c = self.get(tenant, cid)
             if c is not None:
                 out[cid] = {"unread": unread_count(c, self.reads.get((cid, user_id))),
-                            "attention": sum(1 for d in c.deliveries if d.state in OUTBOX_ATTENTION)}
+                            "attention": sum(1 for d in c.deliveries if d.attention)}
         return out
 
     def mark_read(self, tenant: str, conversation_id: str, user_id: str, at: datetime) -> None:
@@ -379,6 +395,36 @@ class InMemoryStore:
                 if _due(d, now):
                     due.append((d.next_attempt_at or d.lease_until, c.tenant, c.id, d.id))
         return [x[1:] for x in sorted(due)[:limit]]
+
+    def find_for_sender(self, key: SenderKey) -> Conversation | None:
+        cid = self.by_sender.get(key)
+        return self.conversations.get(cid) if cid else None
+
+    def delivery_locate(self, tenant: str, account_id: str, correlation: str | None,
+                        provider_ref: str) -> tuple[str, str] | None:
+        """(conversa, entrega) pela correlação devolvida (id da entrega) ou pelo WAMID."""
+        for c in self.conversations.values():
+            if c.tenant != tenant or c.account_id != account_id:
+                continue
+            for d in c.deliveries:
+                if (correlation and d.id == correlation) or d.provider_ref == provider_ref:
+                    return c.id, d.id
+        return None
+
+    # -- endereço de resposta
+    def address_get(self, key: SenderKey, now: datetime):
+        from .contracts import TransientIdentity
+        hit = self.addresses.get(key)
+        if hit is None or hit[2] <= now:
+            self.addresses.pop(key, None)
+            return None
+        return TransientIdentity(hit[1], hit[0])
+
+    def address_set(self, key: SenderKey, ident, expires_at: datetime, now: datetime) -> None:
+        self.addresses[key] = (ident.kind, ident.raw, expires_at)
+
+    def address_delete(self, key: SenderKey) -> None:
+        self.addresses.pop(key, None)
 
     def open_for_sender(self, key: SenderKey, hint: str, now: datetime) -> tuple[Conversation, bool]:
         cid = self.by_sender.get(key)
@@ -622,7 +668,8 @@ class _SqlTx:
                                     .order_by(CO.created_at, CO.id)).scalars():
                 d = Delivery(o.id, o.message_id, o.author_id, _aware(o.created_at), _aware(o.next_attempt_at),
                              o.state, o.attempts, _aware(o.lease_until), o.last_error, o.provider_ref,
-                             o.reconcile_attempts, _aware(o.updated_at), _aware(o.sent_at))
+                             o.reconcile_attempts, _aware(o.updated_at), _aware(o.sent_at),
+                             o.provider_status, _aware(o.provider_status_at), o.provider_error, o.template_ref)
                 osnap[d.id] = copy.copy(d)
                 c.deliveries.append(d)
             self.loaded[c.id] = c
@@ -699,8 +746,13 @@ class _SqlTx:
             CC.tenant == tenant, self._unread_exists(user_id)))
         out["delivery_attention"] = self.s.scalar(select(func.count()).select_from(CC).where(
             CC.tenant == tenant, exists().where(CO.conversation_id == CC.id, CO.tenant == CC.tenant,
-                                                CO.state.in_(OUTBOX_ATTENTION))))
+                                                self._attention(CO))))
         return out
+
+    @staticmethod
+    def _attention(CO):
+        from sqlalchemy import or_
+        return or_(CO.state.in_(OUTBOX_ATTENTION), CO.provider_status == PROVIDER_ATTENTION)
 
     @staticmethod
     def _unread_exists(user_id: str | None):
@@ -726,7 +778,7 @@ class _SqlTx:
         for cid, n in self.s.execute(q):
             out[cid]["unread"] = n
         for cid, n in self.s.execute(select(CO.conversation_id, func.count()).where(
-                CO.tenant == tenant, CO.conversation_id.in_(ids), CO.state.in_(OUTBOX_ATTENTION))
+                CO.tenant == tenant, CO.conversation_id.in_(ids), self._attention(CO))
                 .group_by(CO.conversation_id)):
             out[cid]["attention"] = n
         return out
@@ -755,6 +807,65 @@ class _SqlTx:
             and_(CO.state == "sending", CO.lease_until <= now),
         )).order_by(when, CO.id).limit(limit)).all()
         return [tuple(r) for r in rows]
+
+    def find_for_sender(self, key: SenderKey) -> Conversation | None:
+        from sqlalchemy import select
+        from ..models import ConnectConversation as CC
+        tenant, channel, account_id, sender_ref = key
+        row = self.s.execute(select(CC).where(
+            CC.tenant == tenant, CC.channel == channel, CC.account_id == account_id, CC.sender_ref == sender_ref,
+        ).with_for_update()).scalar_one_or_none()
+        if row is None:
+            return None
+        return self.loaded.get(row.id) or self._to_conversation(row, content=True)
+
+    def delivery_locate(self, tenant: str, account_id: str, correlation: str | None,
+                        provider_ref: str) -> tuple[str, str] | None:
+        from sqlalchemy import or_, select
+        from ..models import ConnectConversation as CC, ConnectOutbox as CO
+        match = [CO.provider_ref == provider_ref]
+        if correlation:
+            match.append(CO.id == correlation)
+        row = self.s.execute(select(CO.conversation_id, CO.id).join(
+            CC, (CC.id == CO.conversation_id) & (CC.tenant == CO.tenant)).where(
+            CO.tenant == tenant, CC.account_id == account_id, or_(*match)).order_by(CO.created_at).limit(1)).first()
+        return (row[0], row[1]) if row else None
+
+    # -- endereço de resposta (cifrado; AAD amarra marca + remetente)
+    @staticmethod
+    def _addr_oid(key: SenderKey) -> str:
+        return f"{key[1]}:{key[2]}:{key[3]}"
+
+    def address_get(self, key: SenderKey, now: datetime):
+        from sqlalchemy import select
+        from ..models import ConnectChannelAddress as A
+        from .contracts import TransientIdentity
+        row = self.s.execute(select(A).where(A.tenant == key[0], A.channel == key[1], A.account_id == key[2],
+                                             A.sender_ref == key[3], A.expires_at > now)).scalar_one_or_none()
+        if row is None:
+            return None
+        try:
+            raw = self.store.unseal(row.key_version, row.nonce, row.ciphertext, key[0], "address",
+                                    self._addr_oid(key))
+        except ContentUnavailable:
+            return None
+        return TransientIdentity(raw, row.kind)
+
+    def address_set(self, key: SenderKey, ident, expires_at: datetime, now: datetime) -> None:
+        from ..models import ConnectChannelAddress as A
+        sealed = self.store.seal(ident.raw, key[0], "address", self._addr_oid(key))
+        values = dict(kind=ident.kind, key_version=sealed.key_version, nonce=sealed.nonce,
+                      ciphertext=sealed.ciphertext, updated_at=now, expires_at=expires_at)
+        stmt = _insert(self.store.dialect, A.__table__).values(tenant=key[0], channel=key[1], account_id=key[2],
+                                                                sender_ref=key[3], **values)
+        self.s.execute(stmt.on_conflict_do_update(index_elements=["tenant", "channel", "account_id", "sender_ref"],
+                                                  set_=values))
+
+    def address_delete(self, key: SenderKey) -> None:
+        from sqlalchemy import delete
+        from ..models import ConnectChannelAddress as A
+        self.s.execute(delete(A).where(A.tenant == key[0], A.channel == key[1], A.account_id == key[2],
+                                       A.sender_ref == key[3]))
 
     def open_for_sender(self, key: SenderKey, hint: str, now: datetime) -> tuple[Conversation, bool]:
         from sqlalchemy import select
@@ -908,12 +1019,14 @@ class _SqlTx:
         for d in c.deliveries:
             values = dict(state=d.state, attempts=d.attempts, next_attempt_at=d.next_attempt_at,
                           lease_until=d.lease_until, last_error=d.last_error, provider_ref=d.provider_ref,
-                          reconcile_attempts=d.reconcile_attempts, sent_at=d.sent_at, updated_at=now)
+                          reconcile_attempts=d.reconcile_attempts, sent_at=d.sent_at, updated_at=now,
+                          provider_status=d.provider_status, provider_status_at=d.provider_status_at,
+                          provider_error=d.provider_error)
             prev = before.get(d.id)
             if prev is None:
                 self.s.execute(CO.__table__.insert().values(
                     id=d.id, tenant=c.tenant, conversation_id=c.id, message_id=d.message_id, author_id=d.author,
-                    created_at=d.created_at, **values))
+                    created_at=d.created_at, template_ref=d.template_ref, **values))
                 touched = True
             elif prev != d:
                 self.s.execute(update(CO).where(CO.id == d.id, CO.tenant == c.tenant).values(**values))

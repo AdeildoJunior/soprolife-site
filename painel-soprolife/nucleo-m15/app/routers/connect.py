@@ -23,6 +23,13 @@ sobre falha ou resultado incerto. A busca da fila vai no CORPO de um POST
 automática sem conteúdo e sem trilha). Não existe
 rota pública, webhook Meta ou envio real. O receptor oficial
 `/integrations/whatsapp/*` não é tocado.
+
+CONNECT-03-A: adaptador WhatsApp Cloud API com transporte HTTP SIMULADO.
+`/sim/cloud/{conta}/webhook` recebe o formato OFICIAL da Meta (assinado com
+`X-Hub-Signature-256` pelo segredo derivado da simulação) — continua só admin
+e só fora de prod, como toda a simulação. `/sim/cloud/statuses` faz o "Meta"
+simulado emitir os webhooks de status pendentes; `/conversations/{id}/template`
+envia modelo aprovado fora da janela de 24 h (humano, com `Idempotency-Key`).
 """
 from __future__ import annotations
 
@@ -43,7 +50,9 @@ from starlette.requests import ClientDisconnect
 
 from ..config import get_settings
 from ..connect import build_simulation
+from ..connect.activation import ActivationRefused, plan as activation_plan
 from ..connect.adapters import AdapterError
+from ..connect.funnel_bridge import bridge as funnel_bridge, bridge_ready
 from ..connect.contracts import HandoffReason
 from ..connect.crypto import KeyringError, keyring_from_settings
 from ..connect.directory import CoreDirectory
@@ -109,8 +118,12 @@ def _engine(request: Request, db: Session | None):
         engine = getattr(request.app.state, "connect_engine", None)
         if engine is None:
             s = get_settings()
-            engine = build_simulation(*request.state.connect_keys,
-                                      retention=timedelta(hours=s.connect_content_retention_hours))
+            try:
+                engine = build_simulation(*request.state.connect_keys,
+                                          retention=timedelta(hours=s.connect_content_retention_hours),
+                                          cloud_stage=s.connect_whatsapp_cloud_stage, env=s.env)
+            except ActivationRefused as exc:
+                raise HTTPException(503, exc.code) from None
             request.app.state.connect_engine = engine
     cipher = request.state.connect_cipher
     if cipher is None:
@@ -163,7 +176,26 @@ def status(request: Request, db: Session = Depends(get_db), user: User = Depends
                          for n, a in engine.adapters.items()},
             "knowledge_base": engine.kb.summary(),
             "whatsapp_receiver": "independente (integrations/whatsapp), não alterado",
+            "whatsapp_cloud": _cloud_status(engine, s),
         }
+
+
+def _cloud_status(engine, s) -> dict:
+    cloud = engine.adapters.get("whatsapp_cloud")
+    if cloud is None:
+        return {"enabled": False}
+    return {
+        "transport": "simulated", "graph_version": cloud.graph_version,
+        "stage": s.connect_whatsapp_cloud_stage, "activation_plan": activation_plan(),
+        "numbers": [{"tenant": n.tenant, "phone_number_id": n.phone_number_id,
+                     "display": "•••• " + n.display_phone_number[-4:], "stage": n.stage,
+                     "funnel_bridge": bridge_ready(s, n.waba_id, n.phone_number_id, n.tenant) or "ativa"}
+                    for n in cloud.numbers.values()],
+        # O que a documentação oficial garante (consulta de 27/11/2026).
+        "provider_guarantees": {"idempotency_key": False, "lookup_by_our_key": False,
+                                "status_correlation": "biz_opaque_callback_data",
+                                "webhook_retry_days": 7, "webhook_order_guaranteed": False},
+    }
 
 
 @router.post("/sim/{channel}/{account_id}/inbound")
@@ -193,6 +225,112 @@ async def sim_inbound(channel: str, account_id: str, request: Request, db: Sessi
             return engine.receive(channel, account_id, bytes(body), dict(request.headers), CoreDirectory(db))
 
     return await run_in_threadpool(receive)
+
+
+async def _read_body(request: Request, limit: int) -> bytes:
+    length = request.headers.get("content-length")
+    if length is not None:
+        if not re.fullmatch(r"[0-9]{1,12}", length):
+            raise HTTPException(400, "connect_invalid_length")
+        if int(length) > limit:
+            raise HTTPException(413, "connect_body_too_large")
+    body = bytearray()
+    try:
+        async with asyncio.timeout(5):
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > limit:
+                    raise HTTPException(413, "connect_body_too_large")
+                body.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, "connect_body_timeout") from None
+    except ClientDisconnect:
+        raise HTTPException(400, "connect_body_incomplete") from None
+    return bytes(body)
+
+
+_CLOUD_MAX_BODY = 1024 * 1024
+
+
+def _cloud_receive(request: Request, db: Session, user: User, account_id: str, body: bytes, headers: dict):
+    """Webhook no formato oficial: Connect grava (commit) e depois a ponte alimenta o funil existente."""
+    with _locked(request, db) as engine:
+        acc = engine.account("whatsapp", account_id)
+        if acc.adapter != "whatsapp_cloud":
+            raise HTTPException(404, "cloud_account_not_found")
+        _tenant(acc.tenant, user)
+        num = engine.adapters["whatsapp_cloud"].numbers[account_id]
+
+        def sink(parsed):
+            try:
+                return funnel_bridge(db, get_settings(), parsed, waba_id=num.waba_id,
+                                     phone_number_id=num.phone_number_id, tenant=num.tenant,
+                                     request_id=getattr(request.state, "request_id", None))
+            except HTTPException:
+                db.rollback()
+                raise
+            except Exception:                # nunca anexa corpo, telefone ou SQL ao erro
+                db.rollback()
+                raise HTTPException(503, "connect_funnel_bridge_failed") from None
+        return engine.receive("whatsapp", account_id, body, headers, CoreDirectory(db), sink=sink)
+
+
+@router.get("/sim/cloud/{account_id}/webhook")
+def cloud_verify(account_id: str, request: Request, db: Session = Depends(get_db),
+                 user: User = Depends(require_role(ROLE_ADMIN))):
+    """Verificação de assinatura do webhook (hub.mode/hub.verify_token/hub.challenge), simulada."""
+    from fastapi.responses import PlainTextResponse
+    q = request.query_params
+    with _locked(request, db) as engine:
+        acc = engine.account("whatsapp", account_id)
+        if acc.adapter != "whatsapp_cloud":
+            raise HTTPException(404, "cloud_account_not_found")
+        challenge = engine.adapters["whatsapp_cloud"].verify_subscription(
+            q.get("hub.mode"), q.get("hub.verify_token"), q.get("hub.challenge"))
+    return PlainTextResponse(challenge)
+
+
+@router.post("/sim/cloud/{account_id}/webhook")
+async def cloud_webhook(account_id: str, request: Request, db: Session = Depends(get_db),
+                        user: User = Depends(require_role(ROLE_ADMIN))):
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(415, "connect_json_required")
+    body = await _read_body(request, _CLOUD_MAX_BODY)
+    return await run_in_threadpool(_cloud_receive, request, db, user, account_id[:40], body,
+                                   dict(request.headers))
+
+
+class CloudAdvance(BaseModel):
+    upto: Literal["sent", "delivered", "read"] = "read"
+
+
+@router.post("/sim/cloud/statuses")
+def cloud_statuses(payload: CloudAdvance, request: Request, db: Session = Depends(get_db),
+                   user: User = Depends(require_role(ROLE_ADMIN))):
+    """O "Meta" simulado emite os webhooks de status pendentes, assinados, pelo MESMO caminho do webhook."""
+    with _locked(request, db) as engine:
+        hooks = engine.adapters["whatsapp_cloud"].simulated_status_webhooks(upto=payload.upto)
+    out = {"webhooks": 0, "statuses": 0, "unmatched": 0, "duplicates": 0}
+    for pnid, body, headers in hooks:
+        r = _cloud_receive(request, db, user, pnid, body, headers)
+        out["webhooks"] += 1
+        for k in ("statuses", "unmatched", "duplicates"):
+            out[k] += r.get(k, 0)
+    return out
+
+
+class CloudFaults(BaseModel):
+    faults: list[Literal["rate_limit", "pair_rate_limit", "service_unavailable", "bad_gateway", "window_closed",
+                         "auth_expired", "invalid_param", "template_paused", "connection_refused",
+                         "timeout_before", "timeout_after", "accepted_then_failed"]] = Field(max_length=10)
+
+
+@router.post("/sim/cloud/faults")
+def cloud_faults(payload: CloudFaults, request: Request, db: Session = Depends(get_db),
+                 user: User = Depends(require_role(ROLE_ADMIN))):
+    with _locked(request, db) as engine:
+        graph = engine.adapters["whatsapp_cloud"].transport
+        graph.inject_faults(list(payload.faults))
+        return {"queued_faults": len(graph.faults)}
 
 
 def _page(request: Request, db: Session, user: User, tenant: str, query: str | None = None, **kw) -> dict:
@@ -260,7 +398,8 @@ def conversation(conversation_id: str, request: Request, tenant: Tenant = "sopro
         c, memory = engine.open(_tenant(tenant, user), conversation_id, user.id)
         directory = CoreDirectory(db)
         visible = _identity_visible(c, directory)
-        return {**serialize(c, detail=True, identity_visible=visible, kb=engine.kb), "memory": memory,
+        return {**serialize(c, detail=True, identity_visible=visible, kb=engine.kb, templates=engine.templates),
+                "memory": memory,
                 "contact_context": engine.contact_context(tenant, c, directory, identity_visible=visible),
                 "allowed_memory": {k: sorted(v) for k, v in MEMORY_VALUES.items()}}
 
@@ -310,6 +449,25 @@ def reply(conversation_id: str, payload: Reply, request: Request, tenant: Tenant
         d = engine.delivery(tenant, conversation_id, msg.id)
         return {"message_id": msg.id, "provider_ref": d.provider_ref if d else msg.provider_ref,
                 "delivery": d.state if d else None, "simulated": True}
+
+
+class TemplateReply(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    language: str = Field(min_length=2, max_length=10)
+    params: list[str] = Field(default_factory=list, max_length=3)
+
+
+@router.post("/conversations/{conversation_id}/template")
+def reply_template(conversation_id: str, payload: TemplateReply, request: Request, tenant: Tenant = "soprolife",
+                   db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL)),
+                   idempotency_key: UUID | None = Header(default=None)):
+    """Fora da janela de 24 h: modelo APROVADO, por ato humano, pela mesma fila de entrega."""
+    with _locked(request, db) as engine:
+        directory = CoreDirectory(db)
+        msg = engine.reply_template(_tenant(tenant, user), conversation_id[:36], payload.name, payload.language,
+                                    payload.params, user.id, directory, reply_key=idempotency_key)
+        d = engine.delivery(tenant, conversation_id[:36], msg.id)
+        return {"message_id": msg.id, "delivery": d.state if d else None, "simulated": True}
 
 
 @router.post("/conversations/{conversation_id}/deliveries/{delivery_id}/retry")

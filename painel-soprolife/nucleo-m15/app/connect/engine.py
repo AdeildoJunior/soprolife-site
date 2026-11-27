@@ -43,11 +43,12 @@ from statistics import median
 import uuid
 
 from .adapters import AdapterError, ChannelAdapter
-from .contracts import (LOOKUP_ABSENT, LOOKUP_SENT, ChannelAccount, ConversationState as S, DeliveryUncertain,
-                        DraftStatus, EventKind, HandoffReason, IdentityLookup, IdentityStatus,
+from .contracts import (LOOKUP_ABSENT, LOOKUP_SENT, PROVIDER_RANK, ChannelAccount, ConversationState as S,
+                        DeliveryUncertain, DraftStatus, EventKind, HandoffReason, IdentityLookup, IdentityStatus,
                         OutboundMessage, ParsedInbound, TRANSITIONS, UntrustedText)
 from .directory import ContactDirectory
 from .soprana import KnowledgeBase, Triage, triage
+from .templates import TemplateError, TemplateRegistry, decode_spec, encode_spec
 from .store import (Conversation, Delivery, Draft, InMemoryStore, Message, QueueKey, TrailEvent, _due,
                     queue_sort)
 
@@ -88,6 +89,14 @@ OUTBOX_BACKOFF_CAP = timedelta(minutes=5)
 OUTBOX_LEASE = timedelta(seconds=60)     # "sending" além disso = processo caiu no meio do envio
 RECONCILE_MAX = 3                        # consultas sem resposta antes de pedir decisão humana
 OUTBOX_OPEN = ("queued", "retry_wait", "failed", "uncertain")   # canceláveis
+
+
+# CONNECT-03-A — endereço de resposta (BSUID/telefone cifrado) vale até isto
+# depois da última mensagem do contato: cobre a janela de 24 h e o retorno por
+# modelo aprovado; depois disso só uma nova mensagem do contato o restaura.
+ADDRESS_RETENTION = timedelta(days=30)
+# Status do provedor que PROVAM que a mensagem saiu.
+PROOF_OF_SEND = frozenset({"sent", "delivered", "read"})
 
 
 def backoff(n: int) -> timedelta:
@@ -149,10 +158,13 @@ def _sender_key(c: Conversation) -> tuple[str, str, str, str]:
 class ConnectEngine:
     def __init__(self, accounts: list[ChannelAccount], adapters: dict[str, ChannelAdapter],
                  kb: KnowledgeBase, *, retention: timedelta = timedelta(hours=24),
-                 clock=_now, store=None):
+                 clock=_now, store=None, templates: TemplateRegistry | None = None,
+                 address_retention: timedelta = ADDRESS_RETENTION):
         self.accounts = {(a.channel.value, a.account_id): a for a in accounts}
         self.adapters = adapters
         self.kb = kb
+        self.templates = templates or TemplateRegistry.from_file()
+        self.address_retention = address_retention
         self.retention = retention
         self.clock = clock
         self.store = store or InMemoryStore()
@@ -292,23 +304,38 @@ class ConnectEngine:
         elif identity.status is IdentityStatus.AMBIGUOUS:
             candidates = directory.describe(tenant, list(c.observed_identity.candidate_ids))
         closes = c.last_inbound_at + SERVICE_WINDOW if c.last_inbound_at else None
+        adapter = self.adapters[self.account(c.channel, c.account_id).adapter]
+        templates = []
+        if block == "service_window_closed_template_required" and getattr(adapter, "needs_address", False):
+            # Fora da janela: só modelo aprovado — e só se o restante do contato permitir.
+            other = self._run(lambda tx: self._outbound_block(tx, c, directory, template=True), readonly=True)
+            if other is None:
+                templates = [{"name": t.name, "language": t.language, "params": t.params, "preview": t.body}
+                             for t in self.templates.usable(c.tenant)]
         return {"identity": identity.status.value, "person": person, "candidates": candidates,
+                "templates": templates,
                 "policy": policy, "suppressed": suppressed, "archived_match": c.observed_identity.archived_match,
                 "reply_allowed": block is None, "reply_block": block,
                 "service_window_closes_at": closes.isoformat() if closes else None}
 
     # ------------------------------------------------------------ entrada
     def receive(self, channel: str, account_id: str, body: bytes, headers: dict[str, str],
-                directory: ContactDirectory) -> dict:
+                directory: ContactDirectory, *, sink=None) -> dict:
+        """Autentica os bytes, interpreta e grava. `sink(parsed)` roda DEPOIS do commit
+        (ex.: ponte para o funil existente); falha nele não desfaz o que já foi gravado,
+        e a reentrega do provedor é absorvida pela idempotência dos dois lados."""
         acc = self.account(channel, account_id)
         adapter = self.adapters[acc.adapter]
         adapter.verify(body, headers)
         try:
             payload = json.loads(body)
-        except (ValueError, RecursionError):
+        except (ValueError, RecursionError, UnicodeDecodeError):
             raise AdapterError("connect_invalid_json") from None
         parsed = adapter.parse(payload, acc)
-        return self.ingest(parsed, directory)
+        result = self.ingest(parsed, directory)
+        if sink is not None:
+            result["bridge"] = sink(parsed)
+        return result
 
     def ingest(self, parsed: list[ParsedInbound], directory: ContactDirectory) -> dict:
         for item in parsed:
@@ -319,7 +346,8 @@ class ConnectEngine:
         ordered = sorted(parsed, key=lambda p: (p.event.sender_ref, p.event.occurred_at, p.event.event_key))
 
         def op(tx):
-            result = {"processed": 0, "duplicates": 0, "ignored": 0, "conversations": []}
+            result = {"processed": 0, "duplicates": 0, "ignored": 0, "statuses": 0, "echoes": 0, "unmatched": 0,
+                      "conversations": []}
             now = self.clock()
             for item in ordered:
                 ev = item.event
@@ -330,12 +358,23 @@ class ConnectEngine:
                                         ev.kind.value, now):
                     result["duplicates"] += 1
                     continue
+                if ev.kind is EventKind.STATUS:
+                    key = "statuses" if self._apply_status(tx, ev, now) else "unmatched"
+                    result[key] += 1
+                    continue
+                if ev.kind is EventKind.ECHO:
+                    key = "echoes" if self._record_echo(tx, ev, now) else "unmatched"
+                    result[key] += 1
+                    continue
                 if ev.kind is not EventKind.MESSAGE:
-                    continue  # status/sistema não movem a caixa de entrada
+                    continue  # sistema não move a caixa de entrada
                 c = self._record_inbound(tx, item, directory, now)
                 result["processed"] += 1
                 if c.id not in result["conversations"]:
                     result["conversations"].append(c.id)
+            for extra in ("statuses", "echoes", "unmatched"):   # só aparecem quando houver
+                if not result[extra]:
+                    del result[extra]
             return result
         return self._run(op)
 
@@ -376,7 +415,9 @@ class ConnectEngine:
             text, cleared = None, "erased"      # reentrega atrasada não ressuscita conteúdo
         elif ev.text is not None and expires_at <= now:
             text, cleared = None, "expired"
-        c.messages.append(Message(_id(), "in", ev.content_type, ev.occurred_at, text, expires_at, cleared=cleared))
+        c.messages.append(Message(_id(), "in", ev.content_type, ev.occurred_at, text, expires_at,
+                                  provider_ref=ev.provider_ref, cleared=cleared))
+        self._remember_address(tx, key, item, erased_at, stale)
         c.first_inbound_at = min(c.first_inbound_at or ev.occurred_at, ev.occurred_at)
         c.last_inbound_at = max(c.last_inbound_at or ev.occurred_at, ev.occurred_at)
         self._trail(tx, c, "message.in", detail=ev.content_type)
@@ -386,6 +427,99 @@ class ConnectEngine:
         self._apply_triage(tx, c, t, allow_draft, stale, expires_at, now)
         return c
 
+    def _remember_address(self, tx, key, item: ParsedInbound, erased_at, stale: bool) -> None:
+        """Endereço de resposta cifrado. Reentrega velha nunca restaura endereço eliminado."""
+        ev = item.event
+        adapter = self.adapters[self.account(ev.channel.value, ev.account_id).adapter]
+        if item.address is None or not getattr(adapter, "needs_address", False) or stale:
+            return
+        if (erased_at is not None and ev.occurred_at <= erased_at) or tx.suppressed(key):
+            return
+        tx.address_set(key, item.address, ev.occurred_at + self.address_retention, self.clock())
+
+    # ------------------------------------------------------------ Cloud API: status e ecos
+    def _apply_status(self, tx, ev, now: datetime) -> bool:
+        """Webhook de status: casa por correlação (id da entrega) ou WAMID; fora de ordem e duplicata são inócuos."""
+        st = ev.status
+        hit = tx.delivery_locate(ev.tenant, ev.account_id, st.correlation, st.provider_ref)
+        if hit is None:
+            return False
+        c = tx.get(ev.tenant, hit[0])
+        d = next((x for x in c.deliveries if x.id == hit[1]), None) if c else None
+        if d is None or c.account_id != ev.account_id or c.channel != ev.channel.value:
+            return False
+        if d.provider_ref and d.provider_ref != st.provider_ref:
+            # Mesma entrega, outra mensagem: um reenvio decidido por humano também chegou.
+            self._trail(tx, c, "outbox.duplicate_detected", None, st.status)
+            return True
+        current = d.provider_status
+        if st.status == "failed":
+            if current in ("delivered", "read"):
+                return True                       # falha atrasada não desmente entrega
+        elif current != "failed" and PROVIDER_RANK.get(current, -1) >= PROVIDER_RANK[st.status]:
+            return True                           # duplicata ou fora de ordem (read antes de delivered)
+        d.provider_status, d.provider_status_at = st.status, st.at
+        if st.status == "failed":
+            from .cloud_api import classify_error
+            code = int(st.error_code) if st.error_code and st.error_code.isdigit() else None
+            d.provider_error = classify_error(code, http_status=200)[0] if code is not None else "provider_failed"
+        else:
+            d.provider_error = None
+        msg = next((m for m in c.messages if m.id == d.message_id), None)
+        if d.state == "cancelled":
+            self._trail(tx, c, "outbox.late_status", None, st.status)
+            return True
+        if st.status in PROOF_OF_SEND and d.state != "sent":
+            # Prova de envio vinda da Meta: resolve incerteza/falha sem reenviar.
+            d.state, d.provider_ref, d.sent_at = "sent", st.provider_ref, d.sent_at or now
+            d.next_attempt_at, d.lease_until, d.last_error = None, None, None
+            if msg is not None:
+                msg.provider_ref = st.provider_ref
+            self._trail(tx, c, "outbox.confirmed_by_status", None, st.status)
+            return True
+        if st.status == "failed" and d.state in ("sending", "uncertain", "retry_wait", "queued"):
+            d.state, d.provider_ref = "failed", d.provider_ref or st.provider_ref
+            d.next_attempt_at, d.lease_until, d.last_error = None, None, d.provider_error
+            if msg is not None:
+                msg.provider_ref = st.provider_ref
+        self._trail(tx, c, "outbox.status", None, st.status)
+        return True
+
+    def _record_echo(self, tx, ev, now: datetime) -> bool:
+        """Resposta humana feita no app WhatsApp Business (coexistência): espelho, nunca envio."""
+        key = (ev.tenant, ev.channel.value, ev.account_id, ev.sender_ref)
+        c = tx.find_for_sender(key)
+        if c is None:
+            return False      # eco sem conversa: nunca abre conversa nem cria pessoa
+        self._purge_conversation(c, now)
+        if ev.echo_action == "revoke":
+            target = next((m for m in c.messages if m.provider_ref == ev.echo_target and m.direction == "out"), None)
+            if target is not None and target.cleared is None:
+                target.text, target.cleared, target.unreadable = None, "erased", False
+                self._trail(tx, c, "message.echo_revoked")
+            return True
+        if ev.echo_action == "edit":
+            return True       # edição no app: o espelho mantém o original (sem reescrita de conteúdo)
+        if any(m.provider_ref == ev.provider_ref for m in c.messages) or any(
+                d.provider_ref == ev.provider_ref for d in c.deliveries):
+            return True       # já espelhado, ou é uma mensagem do próprio Connect
+        erased_at = tx.erasure(key)
+        expires_at = ev.occurred_at + self.retention
+        text, cleared = ev.text, None
+        if text is not None and erased_at is not None and ev.occurred_at <= erased_at:
+            text, cleared = None, "erased"
+        elif text is not None and expires_at <= now:
+            text, cleared = None, "expired"
+        if isinstance(text, UntrustedText):
+            text = text.value
+        c.messages.append(Message(_id(), "out", ev.content_type, ev.occurred_at, text, expires_at, None,
+                                  ev.provider_ref, cleared=cleared))
+        c.flags.add("respondido_no_app")
+        c.first_human_reply_at = c.first_human_reply_at or ev.occurred_at
+        self._discard_pending(c, None, now)       # sugestão da Soprana ficou velha
+        self._trail(tx, c, "message.echo", None, ev.content_type)
+        return True
+
     def _block_opt_out(self, tx, c: Conversation, key, now: datetime):
         self._move(c, S.BLOCKED, detail=HandoffReason.OPT_OUT.value, tx=tx)
         c.handoff_reason = HandoffReason.OPT_OUT
@@ -393,6 +527,7 @@ class ConnectEngine:
         c.flags.add("registrar_revogacao_no_crm")
         self._discard_pending(c, None, now)
         self._cancel_open(tx, c, HandoffReason.OPT_OUT.value, None, now)
+        tx.address_delete(key)
         if tx.suppress(key, HandoffReason.OPT_OUT.value, now):
             self._trail(tx, c, "optout.suppressed", detail=HandoffReason.OPT_OUT.value)
 
@@ -518,7 +653,8 @@ class ConnectEngine:
                 return "consent_revoked"
         return None
 
-    def _outbound_block(self, tx, c: Conversation, directory: ContactDirectory) -> str | None:
+    def _outbound_block(self, tx, c: Conversation, directory: ContactDirectory, *,
+                        template: bool = False) -> str | None:
         if c.state is S.BLOCKED:
             return "conversation_blocked"
         if tx.suppressed(_sender_key(c)):
@@ -526,6 +662,8 @@ class ConnectEngine:
         block = self._contact_block(c.tenant, c.identity, c.observed_identity, directory)
         if block:
             return block
+        if template:          # modelo aprovado é justamente o que vale fora da janela
+            return None
         if not c.last_inbound_at or self.clock() - c.last_inbound_at >= SERVICE_WINDOW:
             return "service_window_closed_template_required"
         return None
@@ -599,6 +737,10 @@ class ConnectEngine:
         text = (text or "").strip()
         if not text or len(text) > 1000 or any(0xD800 <= ord(char) <= 0xDFFF for char in text):
             raise ConnectError("reply_text_invalid", 422)
+        return self._queue_out(tx, c, text, user_id, reply_key, draft_id=draft_id, draft=draft)
+
+    def _queue_out(self, tx, c: Conversation, text: str, user_id: str, reply_key, *, draft_id=None, draft=None,
+                   template_ref: str | None = None) -> Message:
         acc = self.account(c.channel, c.account_id)
         adapter = self.adapters[acc.adapter]
         if not adapter.can_send:   # canal sem envio (Meta pendente): nem entra no outbox
@@ -606,13 +748,63 @@ class ConnectEngine:
         now = self.clock()
         msg = Message(_id(), "out", "text", now, text, now + self.retention, user_id, None, reply_key, draft_id)
         c.messages.append(msg)
-        c.deliveries.append(Delivery(_id(), msg.id, user_id, now, now))
+        c.deliveries.append(Delivery(_id(), msg.id, user_id, now, now, template_ref=template_ref))
         if draft:
             draft.status, draft.decided_by, draft.decided_at = DraftStatus.APPROVED, user_id, now
         self._discard_pending(c, user_id, now)
         c.first_human_reply_at = c.first_human_reply_at or now
-        self._trail(tx, c, "message.out", user_id, draft.source if draft else "human_text")
+        if template_ref:
+            self._trail(tx, c, "message.template", user_id, template_ref)
+        else:
+            self._trail(tx, c, "message.out", user_id, draft.source if draft else "human_text")
         self._trail(tx, c, "outbox.queued", user_id)
+        return msg
+
+    def reply_template(self, tenant: str, conversation_id: str, name: str, language: str, params,
+                       user_id: str, directory: ContactDirectory, reply_key: uuid.UUID | None = None) -> Message:
+        """Fora da janela de 24 h: só modelo APROVADO, por ato humano, pela mesma fila de entrega."""
+        if not user_id:
+            raise ConnectError("human_approval_required", 403)
+        if reply_key is None:
+            raise ConnectError("idempotency_key_required", 428)
+        try:
+            spec = self.templates.prepare(tenant, name, language, params)
+        except TemplateError as exc:
+            raise ConnectError(exc.code, 422) from None
+        encoded = encode_spec(spec)
+
+        def op(tx):
+            c = self._get(tx, tenant, conversation_id)
+            try:
+                if c.state is S.BLOCKED:
+                    raise ConnectError("conversation_blocked")
+                if c.state is not S.HUMAN_ACTIVE or c.assigned_to != user_id:
+                    raise ConnectError("assign_before_reply")
+                previous = next((m for m in reversed(c.messages) if m.reply_key == reply_key
+                                 and m.author == user_id), None)
+                if previous is not None:
+                    if previous.text != encoded:
+                        raise ConnectError("reply_key_conflict")
+                    return previous, None
+                if not getattr(self.adapters[self.account(c.channel, c.account_id).adapter], "needs_address", False):
+                    raise ConnectError("template_channel_unsupported", 422)
+                block = self._outbound_block(tx, c, directory, template=True)
+                if block:
+                    raise ConnectError(block)
+                msg = self._queue_out(tx, c, encoded, user_id, reply_key, template_ref=spec.name)
+            except ConnectError as exc:
+                if exc.code in BLOCK_CODES:
+                    raise _Refused(exc, c, user_id) from None
+                raise
+            return msg, next((x for x in c.deliveries if x.message_id == msg.id), None)
+        try:
+            msg, d = self._run(op)
+        except _Refused as refused:
+            c = refused.c
+            self._run(lambda tx: self._trail(tx, c, "reply.blocked", refused.actor, refused.error.code))
+            raise refused.error from None
+        if d is not None and d.state == "queued":
+            self.dispatch(tenant, conversation_id, d.id, directory)
         return msg
 
     # ------------------------------------------------------------ outbox
@@ -643,20 +835,30 @@ class ConnectEngine:
         if d.state == "uncertain":
             return ("lookup", d.attempts)
         msg = next((m for m in c.messages if m.id == d.message_id), None)
-        block = self._outbound_block(tx, c, directory)
-        if block is None and (msg is None or msg.cleared or msg.unreadable or not msg.text):
+        spec = decode_spec(msg.text) if (d.template_ref and msg is not None) else None
+        block = self._outbound_block(tx, c, directory, template=spec is not None)
+        if block is None and (msg is None or msg.cleared or msg.unreadable or not msg.text
+                              or (d.template_ref and spec is None)):
             block = "content_unavailable"
+        acc = self.account(c.channel, c.account_id)
+        adapter = self.adapters[acc.adapter]
+        recipient = None
+        if block is None and getattr(adapter, "needs_address", False):
+            recipient = tx.address_get(_sender_key(c), now)
+            if recipient is None:
+                block = "recipient_unavailable"
         if block is not None:              # bloqueio vence também na hora de entregar
             d.state, d.last_error, d.next_attempt_at = "cancelled", block, None
             self._trail(tx, c, "outbox.cancelled", None, block)
             return None
         d.state, d.attempts, d.lease_until, d.next_attempt_at = "sending", d.attempts + 1, now + OUTBOX_LEASE, None
-        acc = self.account(c.channel, c.account_id)
-        out = OutboundMessage(c.tenant, acc.channel, c.account_id, c.sender_ref, msg.text, d.author, c.id,
-                              idempotency_key=d.id)
+        text = self.templates.render(c.tenant, spec) if spec else msg.text
+        out = OutboundMessage(c.tenant, acc.channel, c.account_id, c.sender_ref, text, d.author, c.id,
+                              idempotency_key=d.id, recipient=recipient, template=spec, correlation=d.id)
         return ("send", d.attempts, acc.adapter, out)
 
-    def _settle(self, tx, tenant, conversation_id, delivery_id, attempt, outcome, code, ref=None):
+    def _settle(self, tx, tenant, conversation_id, delivery_id, attempt, outcome, code, ref=None,
+                retry_after: float | None = None):
         """Grava o resultado da tentativa `attempt` — se ninguém já decidiu por ela."""
         now = self.clock()
         c, d = self._find(tx, tenant, conversation_id, delivery_id)
@@ -665,12 +867,14 @@ class ConnectEngine:
         d.lease_until = None
         if outcome == "ok":
             d.state, d.provider_ref, d.sent_at, d.next_attempt_at, d.last_error = "sent", ref, now, None, None
+            d.provider_status = d.provider_status or "accepted"
             msg = next((m for m in c.messages if m.id == d.message_id), None)
             if msg is not None:
                 msg.provider_ref = ref
             self._trail(tx, c, "outbox.sent", None, code)
         elif outcome == "retry" and d.attempts % OUTBOX_MAX_ATTEMPTS:
-            d.state, d.last_error, d.next_attempt_at = "retry_wait", code, now + backoff(d.attempts)
+            wait = max(backoff(d.attempts), timedelta(seconds=retry_after or 0))
+            d.state, d.last_error, d.next_attempt_at = "retry_wait", code, now + min(wait, OUTBOX_BACKOFF_CAP * 12)
             self._trail(tx, c, "outbox.retry", None, code)
         elif outcome in ("retry", "fail"):
             d.state, d.next_attempt_at = "failed", None
@@ -709,7 +913,7 @@ class ConnectEngine:
                     state = settle(attempt, "ok", None, res.provider_ref)
                 else:
                     state = settle(attempt, "retry" if res.retryable else "fail",
-                                   res.blocked_reason or "send_failed")
+                                   res.blocked_reason or "send_failed", retry_after=res.retry_after)
             if state != "uncertain":
                 return state
         return self._reconcile(tenant, conversation_id, delivery_id, attempt, settle)
@@ -866,6 +1070,7 @@ class ConnectEngine:
             self._discard_pending(c, user_id, now)
             self._cancel_open(tx, c, "erased", user_id, now)
             tx.prefs_delete(tenant, c.sender_ref)
+            tx.address_delete(_sender_key(c))
             tx.record_erasure(_sender_key(c), now, user_id)
             c.erased_at = now
             self._trail(tx, c, "contact.erased", user_id)
@@ -904,11 +1109,26 @@ def _delivery(d: Delivery | None) -> dict | None:
     return {"id": d.id, "state": d.state, "attempts": d.attempts, "error": d.last_error,
             "next_attempt_at": d.next_attempt_at.isoformat() if d.next_attempt_at else None,
             "sent_at": d.sent_at.isoformat() if d.sent_at else None,
-            "needs_human": d.state == "failed" or (d.state == "uncertain" and d.next_attempt_at is None)}
+            # CONNECT-03-A — aceito / enviado / entregue / lido / falhou, segundo o provedor.
+            "provider_status": d.provider_status, "provider_error": d.provider_error,
+            "provider_status_at": d.provider_status_at.isoformat() if d.provider_status_at else None,
+            "template": d.template_ref,
+            "retryable": d.state in ("failed", "uncertain"),
+            "needs_human": (d.state == "failed" or (d.state == "uncertain" and d.next_attempt_at is None)
+                            or d.provider_status == "failed")}
+
+
+def _text_of(m: Message, d: Delivery | None, tenant: str, templates) -> str | None:
+    text = m.text.value if isinstance(m.text, UntrustedText) else m.text
+    if d is not None and d.template_ref and templates is not None:
+        spec = decode_spec(text)
+        return templates.render(tenant, spec) if spec else None
+    return text
 
 
 def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool = True,
-              extras: dict | None = None, person: dict | None = None, kb: KnowledgeBase | None = None) -> dict:
+              extras: dict | None = None, person: dict | None = None, kb: KnowledgeBase | None = None,
+              templates: TemplateRegistry | None = None) -> dict:
     """Formato da API/demonstração. Nunca expõe sender_ref completo nem identificador bruto."""
     pending = [d for d in c.drafts if d.status is DraftStatus.PENDING]
     identity = c.identity if identity_visible else IdentityLookup(IdentityStatus.UNKNOWN)
@@ -933,7 +1153,9 @@ def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool =
                                       if identity.status is IdentityStatus.SUGGESTED else None)
         out["messages"] = [{"id": m.id, "direction": m.direction, "content_type": m.content_type,
                             "at": m.at.isoformat(), "author": m.author,
-                            "text": (m.text.value if isinstance(m.text, UntrustedText) else m.text),
+                            # Eco do app WhatsApp Business: resposta humana feita fora do Connect.
+                            "origin": "business_app" if m.direction == "out" and m.author is None else "connect",
+                            "text": _text_of(m, by_msg.get(m.id), c.tenant, templates),
                             "untrusted": m.direction == "in",
                             "expired": m.text is None,
                             "content": _content_state(m),

@@ -48,6 +48,7 @@ if [ ! -f "$WORK/connect-demo.db" ]; then
       --nome "Atendente Sintético ($papel)" --papel "$papel" >/dev/null
   done
   "$PY" scripts/connect_seed_sintetico.py
+  "$PY" scripts/connect_seed_cloud_sintetico.py
 fi
 
 pids=()
