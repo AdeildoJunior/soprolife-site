@@ -9,7 +9,21 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-27 (CONNECT-03-A adaptador oficial WhatsApp Cloud API, transporte simulado; base `77c8a5f`).
+Última atualização: 2026-11-27 (CONNECT-03-B preparação do transporte real da Cloud API, desligado; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-03-B) — 27/11/2026
+
+Cliente HTTP oficial da Graph (`app/connect/graph_http.py`) pronto e
+**inalcançável** neste build (`activation.AUTHORIZED_UP_TO = "simulated"`):
+destino fixo, sem redirect/proxy/retry próprio, conexão falha ⇒ não saiu,
+falha após escrever ⇒ incerto. Configuração exclusiva do número de teste
+(`app/connect/cloud_config.py`, `M15_CONNECT_CLOUD_*` só em `m15.env`, 1 a 5
+destinatários autorizados). Status antecipados guardados e reaplicados
+(`connect_pending_statuses`, migration aditiva `c271127pst`, head nova;
+`provider_ref` alargado para 255). Credencial/conta/pagamento pausam o envio
+15 min. Contato só com BSUID nunca cria identidade (`bsuid_crm.py`).
+Checklist de ativação/rollback em [CONNECT_CLOUD_ATIVACAO.md](CONNECT_CLOUD_ATIVACAO.md);
+contrato §3E. Testes PG com banco próprio por módulo (`tests/_pg_isolation.py`).
 
 ## SoproLife Connect (CONNECT-03-A) — 27/11/2026
 

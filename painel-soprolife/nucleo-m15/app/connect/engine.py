@@ -95,8 +95,24 @@ OUTBOX_OPEN = ("queued", "retry_wait", "failed", "uncertain")   # canceláveis
 # depois da última mensagem do contato: cobre a janela de 24 h e o retorno por
 # modelo aprovado; depois disso só uma nova mensagem do contato o restaura.
 ADDRESS_RETENTION = timedelta(days=30)
+# CONNECT-03-B — status que chegou antes de casar com uma entrega fica
+# guardado (sem PII) até isto; o recibo do evento vive mais que isso.
+STATUS_PARK_TTL = MAX_EVENT_AGE
 # Status do provedor que PROVAM que a mensagem saiu.
 PROOF_OF_SEND = frozenset({"sent", "delivered", "read"})
+
+
+# CONNECT-03-B — o lease precisa cobrir com folga o pior tempo de um envio
+# real (conexão + escrita + leitura do cliente HTTP); senão outro despachante
+# veria o item "abandonado" enquanto a resposta ainda pode chegar.
+def _lease_covers_transport() -> None:
+    from .cloud_api import TOTAL_TIMEOUT_S
+    from .graph_http import HttpGraphTransport  # noqa: F401 — o cliente usa timeouts ≤ TOTAL_TIMEOUT_S
+    if OUTBOX_LEASE.total_seconds() < 3 * (TOTAL_TIMEOUT_S + 5):
+        raise RuntimeError("connect_outbox_lease_shorter_than_transport_timeout")
+
+
+_lease_covers_transport()
 
 
 def backoff(n: int) -> timedelta:
@@ -347,7 +363,7 @@ class ConnectEngine:
 
         def op(tx):
             result = {"processed": 0, "duplicates": 0, "ignored": 0, "statuses": 0, "echoes": 0, "unmatched": 0,
-                      "conversations": []}
+                      "parked": 0, "conversations": []}
             now = self.clock()
             for item in ordered:
                 ev = item.event
@@ -359,7 +375,7 @@ class ConnectEngine:
                     result["duplicates"] += 1
                     continue
                 if ev.kind is EventKind.STATUS:
-                    key = "statuses" if self._apply_status(tx, ev, now) else "unmatched"
+                    key = "statuses" if self._apply_status(tx, ev, now) else "parked"
                     result[key] += 1
                     continue
                 if ev.kind is EventKind.ECHO:
@@ -372,7 +388,7 @@ class ConnectEngine:
                 result["processed"] += 1
                 if c.id not in result["conversations"]:
                     result["conversations"].append(c.id)
-            for extra in ("statuses", "echoes", "unmatched"):   # só aparecem quando houver
+            for extra in ("statuses", "echoes", "unmatched", "parked"):   # só aparecem quando houver
                 if not result[extra]:
                     del result[extra]
             return result
@@ -442,12 +458,23 @@ class ConnectEngine:
         """Webhook de status: casa por correlação (id da entrega) ou WAMID; fora de ordem e duplicata são inócuos."""
         st = ev.status
         hit = tx.delivery_locate(ev.tenant, ev.account_id, st.correlation, st.provider_ref)
-        if hit is None:
-            return False
-        c = tx.get(ev.tenant, hit[0])
+        c = tx.get(ev.tenant, hit[0]) if hit else None
         d = next((x for x in c.deliveries if x.id == hit[1]), None) if c else None
         if d is None or c.account_id != ev.account_id or c.channel != ev.channel.value:
+            # CONNECT-03-B — chegou antes de a entrega ter o WAMID (e sem a nossa
+            # correlação): guarda e aplica quando casar; nunca descarta em silêncio.
+            tx.status_park(ev.tenant, ev.account_id, st, now, now + STATUS_PARK_TTL)
             return False
+        self._status_to(tx, c, d, st, now)
+        self._replay_parked(tx, c, d, now)
+        return True
+
+    def _replay_parked(self, tx, c: Conversation, d: Delivery, now: datetime) -> None:
+        for parked in tx.status_take(c.tenant, c.account_id, d.provider_ref, d.id, now):
+            self._status_to(tx, c, d, parked, now)
+            self._trail(tx, c, "outbox.status_replayed", None, parked.status)
+
+    def _status_to(self, tx, c: Conversation, d: Delivery, st, now: datetime) -> bool:
         if d.provider_ref and d.provider_ref != st.provider_ref:
             # Mesma entrega, outra mensagem: um reenvio decidido por humano também chegou.
             self._trail(tx, c, "outbox.duplicate_detected", None, st.status)
@@ -868,6 +895,8 @@ class ConnectEngine:
         if outcome == "ok":
             d.state, d.provider_ref, d.sent_at, d.next_attempt_at, d.last_error = "sent", ref, now, None, None
             d.provider_status = d.provider_status or "accepted"
+            if ref:
+                self._replay_parked(tx, c, d, now)       # status que chegou antes da resposta HTTP
             msg = next((m for m in c.messages if m.id == d.message_id), None)
             if msg is not None:
                 msg.provider_ref = ref
@@ -1027,7 +1056,7 @@ class ConnectEngine:
             return purge_expired(self.store, now, batch_size=batch_size)
 
         def op(tx):
-            counts = {"messages": 0, "drafts": 0, "preferences": 0}
+            counts = {"messages": 0, "drafts": 0, "preferences": 0, "pending_statuses": tx.status_purge(now)}
             for c in tx.conversations.values():
                 before = sum(1 for d in c.drafts if d.cleared)
                 counts["messages"] += self._purge_conversation(c, now)

@@ -34,7 +34,7 @@ Travas desta etapa:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
@@ -61,6 +61,13 @@ REPLY_TYPES = frozenset({"button", "interactive"})       # resposta de botão/li
 STATUSES = frozenset({"sent", "delivered", "read", "failed"})
 ECHO_TYPES = INBOUND_TYPES | {"revoke", "edit"}
 _EPOCH_MIN = datetime(2020, 1, 1, tzinfo=timezone.utc)
+E164 = re.compile(r"^[1-9][0-9]{7,14}$")
+BSUID = re.compile(r"^[A-Z]{2,3}(\.ENT)?\.[0-9]{6,30}$")
+MAX_TEST_RECIPIENTS = 5                    # limite do número de teste da Meta
+# CONNECT-03-B — erro de credencial/conta/pagamento PARA o envio por um tempo:
+# repetir só queima tentativas e pode agravar a restrição na Meta.
+HALT_CODES = frozenset({"graph_auth_failed", "graph_account_restricted", "graph_payment_issue"})
+HALT_FOR = timedelta(minutes=15)
 
 # Classificação por `code` (doc "WhatsApp error codes"). Fora da tabela: falha definitiva.
 RETRYABLE = {
@@ -348,20 +355,39 @@ class CloudApiAdapter:
 
     def __init__(self, *, app_secret: bytes, verify_token: str, identity_key: bytes,
                  numbers: list[CloudNumber], transport: GraphTransport, access_token: str,
-                 graph_version: str = GRAPH_VERSION, env: str = "dev", clock=None):
+                 graph_version: str = GRAPH_VERSION, env: str = "dev", clock=None,
+                 allowed_recipients: frozenset[str] = frozenset()):
         from .activation import assert_stage
+        from .graph_http import HttpGraphTransport
         if len(app_secret) < 16 or len(identity_key) < 32 or len(verify_token) < 16:
             raise AdapterError("cloud_keys_too_short", 503)
-        if not getattr(transport, "simulated", False) or not isinstance(transport, SimulatedGraph):
-            # Este build não tem cliente HTTP real: só o transporte simulado é aceito.
+        stages = {n.stage for n in numbers}
+        if len(stages) != 1:
+            raise AdapterError("cloud_stages_mixed", 503)
+        self.stage = stages.pop()
+        for n in numbers:
+            assert_stage(n.stage, env=env)       # neste build só `simulated` passa
+        simulated = isinstance(transport, SimulatedGraph)
+        real = isinstance(transport, HttpGraphTransport)
+        # Simulado só com etapa simulada; cliente real só com etapa real autorizada.
+        if not ((self.stage == "simulated" and simulated) or (self.stage != "simulated" and real)):
             raise AdapterError("cloud_transport_not_authorized", 503)
         if not re.fullmatch(r"v[0-9]{2}\.0", graph_version):
             raise AdapterError("cloud_graph_version_invalid", 503)
         for n in numbers:
-            assert_stage(n.stage, env=env)
-            if not (_DIGITS.fullmatch(n.waba_id) and _DIGITS.fullmatch(n.phone_number_id)
-                    and SIM_PHONE.fullmatch(n.display_phone_number)):
+            if not (_DIGITS.fullmatch(n.waba_id) and _DIGITS.fullmatch(n.phone_number_id)):
+                raise AdapterError("cloud_number_invalid", 503)
+            if self.stage == "simulated" and not SIM_PHONE.fullmatch(n.display_phone_number):
                 raise AdapterError("cloud_number_not_fictitious", 503)
+            if self.stage != "simulated" and not E164.fullmatch(n.display_phone_number):
+                raise AdapterError("cloud_number_invalid", 503)
+        if self.stage == "meta_test_number":
+            if not 1 <= len(allowed_recipients) <= MAX_TEST_RECIPIENTS or any(
+                    not (E164.fullmatch(r) or BSUID.fullmatch(r)) for r in allowed_recipients):
+                raise AdapterError("cloud_test_recipients_invalid", 503)
+        self._allowed = frozenset(allowed_recipients)
+        self.env = env
+        self._halted_until: datetime | None = None
         self._secret = app_secret
         self._verify_token = verify_token
         self._identity_key = identity_key
@@ -372,11 +398,17 @@ class CloudApiAdapter:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     def __repr__(self) -> str:
-        return f"CloudApiAdapter(numbers={len(self.numbers)}, simulated=True)"
+        return f"CloudApiAdapter(numbers={len(self.numbers)}, stage={self.stage})"
+
+    @property
+    def simulated(self) -> bool:
+        return self.stage == "simulated"
 
     # -- autenticação --------------------------------------------------
     def sign(self, body: bytes) -> str:
         """Assinatura que a Meta enviaria (só para simulação e testes)."""
+        if not self.simulated:
+            raise AdapterError("simulation_only", 404)
         return "sha256=" + hmac.new(self._secret, body, hashlib.sha256).hexdigest()
 
     def verify(self, body: bytes, headers: dict[str, str]) -> None:
@@ -401,11 +433,20 @@ class CloudApiAdapter:
         if bsuid is not None and not SIM_BSUID.fullmatch(bsuid):
             raise AdapterError("simulation_requires_fictitious_identifier", 422)
 
+    def _authorized(self, phone: str | None, bsuid: str | None) -> bool:
+        """Etapa do número de teste: só os destinatários autorizados (telefone ou BSUID)."""
+        return bool((phone and phone in self._allowed) or (bsuid and bsuid in self._allowed))
+
     def _who(self, account: ChannelAccount, phone: str | None, bsuid: str | None):
         """sender_ref pelo BSUID quando houver (a Meta pode omitir o telefone)."""
         phone = phone.lstrip("+") if isinstance(phone, str) and phone else None
         bsuid = bsuid if isinstance(bsuid, str) and bsuid else None
-        self._check_fictitious(phone, bsuid)
+        if self.simulated:
+            self._check_fictitious(phone, bsuid)
+        elif self.stage == "meta_test_number" and not self._authorized(phone, bsuid):
+            return None     # fora da lista de teste: descartado sem guardar nada
+        if (phone and not E164.fullmatch(phone)) or (bsuid and not self.simulated and not BSUID.fullmatch(bsuid)):
+            return None
         if bsuid:
             basis, hint = "bsuid:" + bsuid, ("•••• " + phone[-4:]) if phone else "WA •••• " + bsuid[-4:]
         elif phone:
@@ -490,7 +531,7 @@ class CloudApiAdapter:
             if who is None:
                 continue
             ref, hint, address, phone = who
-            if phone is not None and address.kind == "bsuid":
+            if phone is not None and address.kind == "bsuid" and self.simulated:
                 self.transport.observe_user(address.raw, phone.raw)
             text, ctype = None, kind
             if kind == "text":
@@ -604,15 +645,23 @@ class CloudApiAdapter:
         num = self.numbers.get(message.account_id)
         if num is None:
             return SendResult(False, blocked_reason="account_not_registered")
-        assert_stage(num.stage, env="dev")
+        assert_stage(num.stage, env=self.env)
         r = message.recipient
         if r is None or r.kind not in ("phone", "bsuid"):
             return SendResult(False, blocked_reason="recipient_unavailable")
-        try:
-            self._check_fictitious(r.raw.lstrip("+") if r.kind == "phone" else None,
-                                   r.raw if r.kind == "bsuid" else None)
-        except AdapterError:
-            return SendResult(False, blocked_reason="recipient_not_fictitious")
+        phone, bsuid = (r.raw.lstrip("+"), None) if r.kind == "phone" else (None, r.raw)
+        if self.simulated:
+            try:
+                self._check_fictitious(phone, bsuid)
+            except AdapterError:
+                return SendResult(False, blocked_reason="recipient_not_fictitious")
+        elif self.stage == "meta_test_number" and not self._authorized(phone, bsuid):
+            return SendResult(False, blocked_reason="recipient_not_authorized")
+        now = self._clock()
+        if self._halted_until and now < self._halted_until:
+            # Não chama a Meta: a última resposta foi de credencial/conta/pagamento.
+            return SendResult(False, blocked_reason="graph_halted", retryable=True,
+                              retry_after=(self._halted_until - now).total_seconds())
         path = f"/{self.graph_version}/{num.phone_number_id}/messages"
         try:
             resp = self.transport.post_json(path, self.build_payload(message), token=self._token,
@@ -621,7 +670,10 @@ class CloudApiAdapter:
             return SendResult(False, blocked_reason="graph_unreachable", retryable=True)
         except TransportUncertain:
             raise DeliveryUncertain("graph_timeout") from None
-        return self._result(resp)
+        result = self._result(resp)
+        if result.blocked_reason in HALT_CODES:
+            self._halted_until = self._clock() + HALT_FOR
+        return result
 
     @staticmethod
     def _result(resp: GraphResponse) -> SendResult:
@@ -653,6 +705,8 @@ class CloudApiAdapter:
 
     # -- simulação: o "Meta" emite os webhooks de status pendentes ---------
     def simulated_status_webhooks(self, *, upto: str = "read") -> list[tuple[str, bytes, dict[str, str]]]:
+        if not self.simulated:
+            raise AdapterError("simulation_only", 404)
         out = []
         for payload in self.transport.status_payloads(self.numbers, upto=upto, clock=self._clock):
             body = json.dumps(payload, separators=(",", ":")).encode()

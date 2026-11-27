@@ -109,6 +109,19 @@ class Settings(BaseSettings):
     connect_whatsapp_cloud_stage: Literal["simulated", "meta_test_number", "pilot_business_7192",
                                           "production_1775"] = "simulated"
     connect_funnel_bridge: bool = False
+    # CONNECT-03-B — transporte real (cliente HTTP da Graph) e número de TESTE
+    # da Meta. Desligado: `simulated`. Mesmo com `graph_http`, a etapa
+    # `meta_test_number` é recusada enquanto activation.AUTHORIZED_UP_TO não a
+    # liberar. Segredos só em m15.env (SecretStr); nunca em Git, argv, log ou tela.
+    connect_cloud_transport: Literal["simulated", "graph_http"] = "simulated"
+    connect_cloud_test_tenant: Literal["soprolife", "eeglife"] = "soprolife"
+    connect_cloud_test_waba_id: str | None = None
+    connect_cloud_test_phone_number_id: str | None = None
+    connect_cloud_test_display_phone: str | None = None
+    connect_cloud_app_secret: SecretStr | None = None
+    connect_cloud_verify_token: SecretStr | None = None
+    connect_cloud_access_token: SecretStr | None = None
+    connect_cloud_test_recipients: SecretStr | None = None
 
     # Fiscal foundation: only the in-process mock has an implementation.
     nfse_enabled: bool = False

@@ -52,6 +52,7 @@ from ..config import get_settings
 from ..connect import build_simulation
 from ..connect.activation import ActivationRefused, plan as activation_plan
 from ..connect.adapters import AdapterError
+from ..connect.cloud_config import CloudConfigError, describe as cloud_config_describe
 from ..connect.funnel_bridge import bridge as funnel_bridge, bridge_ready
 from ..connect.contracts import HandoffReason
 from ..connect.crypto import KeyringError, keyring_from_settings
@@ -121,8 +122,8 @@ def _engine(request: Request, db: Session | None):
             try:
                 engine = build_simulation(*request.state.connect_keys,
                                           retention=timedelta(hours=s.connect_content_retention_hours),
-                                          cloud_stage=s.connect_whatsapp_cloud_stage, env=s.env)
-            except ActivationRefused as exc:
+                                          cloud_stage=s.connect_whatsapp_cloud_stage, env=s.env, settings=s)
+            except (ActivationRefused, CloudConfigError, AdapterError) as exc:
                 raise HTTPException(503, exc.code) from None
             request.app.state.connect_engine = engine
     cipher = request.state.connect_cipher
@@ -185,7 +186,8 @@ def _cloud_status(engine, s) -> dict:
     if cloud is None:
         return {"enabled": False}
     return {
-        "transport": "simulated", "graph_version": cloud.graph_version,
+        "transport": "simulated" if cloud.simulated else "graph_http", "graph_version": cloud.graph_version,
+        "real_transport": cloud_config_describe(s),
         "stage": s.connect_whatsapp_cloud_stage, "activation_plan": activation_plan(),
         "numbers": [{"tenant": n.tenant, "phone_number_id": n.phone_number_id,
                      "display": "•••• " + n.display_phone_number[-4:], "stage": n.stage,
@@ -309,11 +311,11 @@ def cloud_statuses(payload: CloudAdvance, request: Request, db: Session = Depend
     """O "Meta" simulado emite os webhooks de status pendentes, assinados, pelo MESMO caminho do webhook."""
     with _locked(request, db) as engine:
         hooks = engine.adapters["whatsapp_cloud"].simulated_status_webhooks(upto=payload.upto)
-    out = {"webhooks": 0, "statuses": 0, "unmatched": 0, "duplicates": 0}
+    out = {"webhooks": 0, "statuses": 0, "parked": 0, "duplicates": 0}
     for pnid, body, headers in hooks:
         r = _cloud_receive(request, db, user, pnid, body, headers)
         out["webhooks"] += 1
-        for k in ("statuses", "unmatched", "duplicates"):
+        for k in ("statuses", "parked", "duplicates"):
             out[k] += r.get(k, 0)
     return out
 
@@ -328,7 +330,10 @@ class CloudFaults(BaseModel):
 def cloud_faults(payload: CloudFaults, request: Request, db: Session = Depends(get_db),
                  user: User = Depends(require_role(ROLE_ADMIN))):
     with _locked(request, db) as engine:
-        graph = engine.adapters["whatsapp_cloud"].transport
+        cloud = engine.adapters["whatsapp_cloud"]
+        if not cloud.simulated:
+            raise HTTPException(404, "simulation_only")
+        graph = cloud.transport
         graph.inject_faults(list(payload.faults))
         return {"queued_faults": len(graph.faults)}
 

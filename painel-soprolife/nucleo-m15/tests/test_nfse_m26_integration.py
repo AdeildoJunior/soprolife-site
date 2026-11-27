@@ -131,7 +131,13 @@ def test_alembic_graph_fiscal_after_m26_9(tmp_path, monkeypatch):
     # Custos analíticos (0b90ea2) já publicados: cadeia anterior preservada.
     # Funil prospectivo: head aditiva; guardas e cadeia fiscal preservadas.
     # WhatsApp: new additive head, existing fiscal/EEG chain unchanged.
-    assert script.get_heads() == ["e231126msol"]
+    # SoproLife Connect (02-A, 02-C, 03-A, 03-B): four additive heads on top of
+    # e231126msol — still one head, the fiscal chain below is untouched.
+    assert script.get_heads() == ["c271127pst"]
+    assert script.get_revision("c271127pst").down_revision == "c271127cld"
+    assert script.get_revision("c271127cld").down_revision == "c271127obx"
+    assert script.get_revision("c271127obx").down_revision == "c271126cnx"
+    assert script.get_revision("c271126cnx").down_revision == "e231126msol"
     assert script.get_revision("e231126msol").down_revision == "c191126cc2"
     assert script.get_revision("c191126cc2").down_revision == "a191126direct"
     assert script.get_revision("a191126direct").down_revision == "u181126ux"

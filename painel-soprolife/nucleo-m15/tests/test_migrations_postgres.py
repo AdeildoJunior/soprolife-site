@@ -44,30 +44,37 @@ pytestmark = pytest.mark.skipif(
 )
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+# Banco próprio deste módulo (criado em `pg_engine`): `downgrade base` aqui não
+# pode depender do que outros módulos deixaram no banco compartilhado.
+DB = {"url": None}
 
 
 def _alembic_config() -> Config:
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", PG_URL)
+    cfg.set_main_option("sqlalchemy.url", DB["url"])
     return cfg
 
 
 @pytest.fixture(scope="module")
 def pg_engine():
+    from tests._pg_isolation import isolated_database
     os.environ.pop("M15_DATABASE_URL", None)
-    cfg = _alembic_config()
-    command.downgrade(cfg, "base")   # estado limpo
-    command.upgrade(cfg, "head")
-    engine = create_engine(PG_URL)
-    yield engine
-    engine.dispose()
+    with isolated_database(PG_URL, "m15_migr") as url:
+        DB["url"] = url
+        cfg = _alembic_config()
+        command.downgrade(cfg, "base")   # estado limpo
+        command.upgrade(cfg, "head")
+        engine = create_engine(url)
+        yield engine
+        engine.dispose()
+        DB["url"] = None
 
 
 def test_ciclo_upgrade_downgrade_upgrade_pg(pg_engine):
     cfg = _alembic_config()
     command.downgrade(cfg, "base")
-    engine = create_engine(PG_URL)
+    engine = create_engine(DB["url"])
     tables = set(inspect(engine).get_table_names()) - {"alembic_version"}
     assert tables == set()
     command.upgrade(cfg, "head")

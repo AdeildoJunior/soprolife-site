@@ -71,14 +71,23 @@ def build_cloud_simulation(sim_secret: bytes, identity_key: bytes, *, clock=None
 
 def build_simulation(sim_secret: bytes, identity_key: bytes, *, clock=None,
                      kb_path: Path = KB_FIXTURE, store=None, retention=None, cloud_stage: str = "simulated",
-                     env: str = "dev") -> ConnectEngine:
+                     env: str = "dev", settings=None) -> ConnectEngine:
     sim = SimulatedAdapter(sim_secret, identity_key, clock=clock)
-    cloud = build_cloud_simulation(sim_secret, identity_key, clock=clock, stage=cloud_stage, env=env)
+    cloud_accounts = list(CLOUD_ACCOUNTS)
+    if settings is not None and settings.connect_cloud_transport == "graph_http":
+        # CONNECT-03-B — cliente HTTP real, só para o número de TESTE e só se a
+        # etapa estiver autorizada (neste build não está: ActivationRefused).
+        from .cloud_config import build_cloud_real
+        cloud = build_cloud_real(settings, identity_key, clock=clock)
+        cloud_accounts = [ChannelAccount(n.tenant, Channel.WHATSAPP, n.phone_number_id, "whatsapp_cloud")
+                          for n in cloud.numbers.values()]
+    else:
+        cloud = build_cloud_simulation(sim_secret, identity_key, clock=clock, stage=cloud_stage, env=env)
     kwargs = {"clock": clock} if clock else {}
     if store is not None:
         kwargs["store"] = store
     if retention is not None:
         kwargs["retention"] = retention
-    return ConnectEngine(list(SIM_ACCOUNTS) + list(CLOUD_ACCOUNTS),
+    return ConnectEngine(list(SIM_ACCOUNTS) + cloud_accounts,
                          {"simulated": sim, "whatsapp_cloud": cloud, "meta_pending": MetaPendingAdapter()},
                          KnowledgeBase.from_file(kb_path), **kwargs)

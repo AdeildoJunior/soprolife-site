@@ -25,7 +25,8 @@ from sqlalchemy import and_, delete, or_, select, update
 from ..audit import audit
 from ..models import (ConnectConversation as CC, ConnectDraft as CD, ConnectErasure as CE,
                       ConnectEventReceipt as CR, ConnectMessage as CM, ConnectOutbox as CO,
-                      ConnectPreference as CP, ConnectReadMark as CRM, ConnectChannelAddress as CA)
+                      ConnectPreference as CP, ConnectReadMark as CRM, ConnectChannelAddress as CA,
+                      ConnectPendingStatus as CPS)
 from .crypto import ContentUnavailable
 from .store import SqlStore, _aware, upsert_erasure
 
@@ -67,6 +68,8 @@ def purge_expired(store: SqlStore, now: datetime, *, batch_size: int = 500) -> d
     }
     counts["preferences"] = s.execute(delete(CP).where(CP.expires_at <= now)).rowcount
     counts["addresses"] = s.execute(delete(CA).where(CA.expires_at <= now)).rowcount
+    counts["pending_statuses"] = s.execute(delete(CPS).where(CPS.expires_at <= now)
+                                           .execution_options(synchronize_session=False)).rowcount
     counts["receipts"] = s.execute(delete(CR).where(CR.expires_at <= now)).rowcount
     s.commit()
     old = now - store.metadata_retention

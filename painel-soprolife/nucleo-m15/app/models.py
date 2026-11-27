@@ -4047,7 +4047,7 @@ class ConnectMessage(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     author_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
-    provider_ref: Mapped[str | None] = mapped_column(String(80))
+    provider_ref: Mapped[str | None] = mapped_column(String(255))
     reply_key: Mapped[str | None] = mapped_column(String(UUID_LEN))
     reply_draft_id: Mapped[str | None] = mapped_column(String(UUID_LEN))
     content_state: Mapped[str] = mapped_column(String(10), nullable=False)
@@ -4183,7 +4183,7 @@ class ConnectOutbox(Base):
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(String(40))
-    provider_ref: Mapped[str | None] = mapped_column(String(80))
+    provider_ref: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -4218,6 +4218,31 @@ class ConnectChannelAddress(Base):
     nonce: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ConnectPendingStatus(Base):
+    """CONNECT-03-B — status do provedor que ainda não casou com nenhuma entrega.
+
+    Sem conteúdo e sem telefone: só WAMID, status, instante, correlação e
+    código de erro. Aplicado quando a entrega ganha o WAMID; expira sozinho.
+    """
+
+    __tablename__ = "connect_pending_statuses"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("status IN ('sent','delivered','read','failed')", name="status"),
+        Index("ix_connect_pending_statuses_expires_at", "expires_at"),
+        Index("ix_connect_pending_statuses_correlation", "correlation"),
+    )
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    provider_ref: Mapped[str] = mapped_column(String(255), primary_key=True)
+    status: Mapped[str] = mapped_column(String(10), primary_key=True)
+    status_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    correlation: Mapped[str | None] = mapped_column(String(36))
+    error_code: Mapped[str | None] = mapped_column(String(12))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

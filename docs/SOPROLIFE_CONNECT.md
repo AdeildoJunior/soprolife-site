@@ -1,4 +1,4 @@
-# SoproLife Connect — arquitetura e contrato (CONNECT-01, 02-A/B/C e 03-A)
+# SoproLife Connect — arquitetura e contrato (CONNECT-01, 02-A/B/C e 03-A/B)
 
 Plataforma própria de comunicação omnichannel do Centro de Comando Life,
 integrada ao Núcleo M15, sobre APIs oficiais da Meta. Este documento é o
@@ -316,6 +316,49 @@ pré-requisitos por etapa. Este build autoriza só `simulated`
 o adaptador recusa transporte que não seja o simulado e número de exibição
 fora da faixa fictícia. Em produção o Connect segue 404.
 
+## 3E. Preparação do transporte real (CONNECT-03-B)
+
+Nenhuma chamada real foi feita; o transporte real continua **inalcançável**
+neste build (etapa `simulated`). Checklist de ativação e rollback por etapa:
+[CONNECT_CLOUD_ATIVACAO.md](CONNECT_CLOUD_ATIVACAO.md).
+
+**Cliente HTTP oficial** (`app/connect/graph_http.py`, httpx): destino fixo
+`https://graph.facebook.com`, caminho validado `/vNN.0/<id>/messages`, TLS
+verificado, sem redirecionamento, sem proxy do ambiente, `retries=0`
+(quem repete é o outbox), timeouts conexão 3 s / escrita 5 s / leitura 10 s /
+pool 2 s, resposta ≤ 256 KiB. Falha de **conexão** ⇒ não saiu (nova
+tentativa); qualquer falha depois de começar a escrever ⇒ **incerto**. Token
+só no cabeçalho; exceções sem encadeamento. O lease do outbox (60 s) é
+verificado na carga do motor contra o pior tempo do cliente.
+
+**Transporte × etapa**: simulado só com etapa `simulated`; cliente real só com
+etapa real autorizada (`AUTHORIZED_UP_TO`). `M15_CONNECT_CLOUD_TRANSPORT=graph_http`
+sem a etapa liberada ⇒ 503 no Connect inteiro.
+
+**Número de teste** (`app/connect/cloud_config.py`): `M15_CONNECT_CLOUD_TEST_*`,
+`M15_CONNECT_CLOUD_APP_SECRET`, `…_VERIFY_TOKEN`, `…_ACCESS_TOKEN` (SecretStr) e
+`M15_CONNECT_CLOUD_TEST_RECIPIENTS` (1 a 5 telefones E.164 ou BSUIDs, SecretStr).
+Incompleto, fraco, igual entre si ou reaproveitado de outra integração ⇒
+recusa por código. Na etapa de teste a entrada de número fora da lista é
+descartada sem gravar e a saída é recusada (`recipient_not_authorized`). O
+status mostra só `test_number_configured`, o código do problema e a contagem.
+
+**Retries revistos**: 190/401, conta restrita e pagamento **pausam** o envio
+por 15 min (`graph_halted`, sem chamar a Meta); `Retry-After` alonga o backoff;
+incerto continua sem reenvio automático; `lookup` continua “não sei”.
+
+**Status antecipados** (`connect_pending_statuses`, migration aditiva
+`c271127pst`): status que não casa com nenhuma entrega (ex.: chegou antes do
+WAMID e sem `biz_opaque_callback_data`) é guardado sem PII e aplicado assim
+que a entrega ganha o WAMID (`outbox.status_replayed`); expira em 7 dias
+(expurgo). Resultado do webhook: `parked`. A mesma migration alarga
+`provider_ref` (WAMID) para 255 nas mensagens e entregas.
+
+**Contatos só com BSUID** (`app/connect/bsuid_crm.py`): nunca criam pessoa,
+contato, lead ou intake; a ponte do funil os conta (`bridge.bsuid_only`); o
+vínculo futuro ao CRM guardará só `crm_bsuid_ref` (HMAC por conta) após
+confirmação humana de pessoa existente.
+
 ## 3A. Persistência (CONNECT-02-A)
 
 | Tabela | Conteúdo | Garantias |
@@ -415,9 +458,12 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 - Agendamento do expurgo (timer systemd) — só após decisão de prazos.
 - **CONNECT-03-A** (feito): adaptador oficial Cloud API com transporte HTTP
   simulado, status por webhook, ecos do app, modelos, ponte para o funil (§3D).
-- **CONNECT-03-B** cliente HTTP real atrás do mesmo contrato e etapa
-  `meta_test_number`, após perfil completo, verificação, app publicado e
-  revisão humana; depois piloto 7192 (coexistência) e produção 1775.
+- **CONNECT-03-B** (feito): cliente HTTP real desligado, configuração do
+  número de teste, status antecipados, BSUID sem identidade fictícia,
+  checklist de ativação/rollback (§3E).
+- **CONNECT-03-C** rota pública do webhook + liberação de `meta_test_number`,
+  após perfil completo, verificação, app publicado e revisão humana; depois
+  piloto 7192 (coexistência) e produção 1775.
 - **CONNECT-04** Soprana com LLM sob a mesma guarda; sem dado pessoal no prompt.
 - **CONNECT-05** envio real com aprovação humana sobre o outbox da 02-C
   (a Cloud API não tem `lookup` por chave: incerto se resolve por

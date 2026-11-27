@@ -256,6 +256,8 @@ TRAIL_ACTIONS = frozenset({
     # CONNECT-03-A — Cloud API: status do provedor, ecos do app e modelos.
     "outbox.status", "outbox.confirmed_by_status", "outbox.late_status", "outbox.duplicate_detected",
     "message.echo", "message.echo_revoked", "message.template",
+    # CONNECT-03-B — status antecipado aplicado depois.
+    "outbox.status_replayed",
     *(f"state.{s.value}" for s in S),
 })
 _DETAIL = re.compile(r"^[a-z0-9_.@:\-]{1,80}$")
@@ -286,12 +288,14 @@ class InMemoryStore:
         self.reads: dict[tuple[str, str], datetime] = {}
         # CONNECT-03-A — endereço de resposta por remetente (só no processo).
         self.addresses: dict[SenderKey, tuple[str, str, datetime]] = {}
+        # CONNECT-03-B — status que chegaram antes da entrega casar (sem PII).
+        self.pending_statuses: dict[tuple[str, str, str, str], tuple] = {}
         self.duplicates = 0
         self._lock = threading.RLock()
         self._depth = 0
 
     _STATE = ("conversations", "by_sender", "seen", "memory", "suppressions", "erasures", "trail", "duplicates",
-              "reads", "addresses")
+              "reads", "addresses", "pending_statuses")
 
     @contextmanager
     def transaction(self, now: datetime | None = None, readonly: bool = False):
@@ -425,6 +429,31 @@ class InMemoryStore:
 
     def address_delete(self, key: SenderKey) -> None:
         self.addresses.pop(key, None)
+
+    # -- status antecipados (CONNECT-03-B)
+    def status_park(self, tenant: str, account_id: str, st, now: datetime, expires_at: datetime) -> bool:
+        k = (tenant, account_id, st.provider_ref, st.status)
+        if k in self.pending_statuses:
+            return False
+        self.pending_statuses[k] = (st, expires_at)
+        return True
+
+    def status_take(self, tenant: str, account_id: str, provider_ref: str | None, correlation: str | None,
+                    now: datetime) -> list:
+        out = []
+        for k, (st, exp) in list(self.pending_statuses.items()):
+            if k[0] != tenant or k[1] != account_id or exp <= now:
+                continue
+            if (provider_ref and st.provider_ref == provider_ref) or (correlation and st.correlation == correlation):
+                out.append(st)
+                del self.pending_statuses[k]
+        return sorted(out, key=lambda x: x.at)
+
+    def status_purge(self, now: datetime) -> int:
+        old = [k for k, (_, exp) in self.pending_statuses.items() if exp <= now]
+        for k in old:
+            del self.pending_statuses[k]
+        return len(old)
 
     def open_for_sender(self, key: SenderKey, hint: str, now: datetime) -> tuple[Conversation, bool]:
         cid = self.by_sender.get(key)
@@ -860,6 +889,42 @@ class _SqlTx:
                                                                 sender_ref=key[3], **values)
         self.s.execute(stmt.on_conflict_do_update(index_elements=["tenant", "channel", "account_id", "sender_ref"],
                                                   set_=values))
+
+    def status_park(self, tenant: str, account_id: str, st, now: datetime, expires_at: datetime) -> bool:
+        from ..models import ConnectPendingStatus as P
+        stmt = _insert(self.store.dialect, P.__table__).values(
+            tenant=tenant, account_id=account_id, provider_ref=st.provider_ref, status=st.status,
+            status_at=st.at, correlation=st.correlation, error_code=st.error_code, received_at=now,
+            expires_at=expires_at,
+        ).on_conflict_do_nothing(index_elements=["tenant", "account_id", "provider_ref", "status"]
+                                 ).returning(P.status)
+        return self.s.execute(stmt).scalar_one_or_none() is not None
+
+    def status_take(self, tenant: str, account_id: str, provider_ref: str | None, correlation: str | None,
+                    now: datetime) -> list:
+        from sqlalchemy import delete, or_, select
+        from ..models import ConnectPendingStatus as P
+        from .contracts import StatusUpdate
+        match = []
+        if provider_ref:
+            match.append(P.provider_ref == provider_ref)
+        if correlation:
+            match.append(P.correlation == correlation)
+        if not match:
+            return []
+        where = (P.tenant == tenant, P.account_id == account_id, P.expires_at > now, or_(*match))
+        rows = self.s.execute(select(P).where(*where).with_for_update()).scalars().all()
+        out = [StatusUpdate(r.provider_ref, r.status, _aware(r.status_at), r.correlation, r.error_code)
+               for r in rows]
+        if rows:
+            self.s.execute(delete(P).where(*where).execution_options(synchronize_session=False))
+        return sorted(out, key=lambda x: x.at)
+
+    def status_purge(self, now: datetime) -> int:
+        from sqlalchemy import delete
+        from ..models import ConnectPendingStatus as P
+        return self.s.execute(delete(P).where(P.expires_at <= now)
+                              .execution_options(synchronize_session=False)).rowcount
 
     def address_delete(self, key: SenderKey) -> None:
         from sqlalchemy import delete

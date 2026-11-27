@@ -38,7 +38,7 @@ def bridge_ready(settings, waba_id: str, phone_number_id: str, tenant: str) -> s
     return None
 
 
-def legacy_events(settings, parsed: list[ParsedInbound]):
+def legacy_events(settings, parsed: list[ParsedInbound], skipped: dict | None = None):
     """Traduz para `services.whatsapp.Event` — mesmo formato e mesma chave do receptor."""
     from ..normalize import normalize_phone
     from ..services import whatsapp as w
@@ -47,7 +47,11 @@ def legacy_events(settings, parsed: list[ParsedInbound]):
     for item in parsed:
         ev = item.event
         if item.phone is None or not ev.provider_ref:
-            continue                        # sem telefone (só BSUID) o funil legado não identifica
+            # Sem telefone (só BSUID): o funil legado não identifica e NADA é
+            # criado por aproximação (ver bsuid_crm.py) — só contado.
+            if skipped is not None and ev.kind in (EventKind.MESSAGE, EventKind.ECHO):
+                skipped["bsuid_only"] = skipped.get("bsuid_only", 0) + 1
+            continue
         if ev.kind is EventKind.MESSAGE:
             direction = "in"
         elif ev.kind is EventKind.ECHO and ev.echo_action == "message":
@@ -70,9 +74,10 @@ def bridge(db, settings, parsed: list[ParsedInbound], *, waba_id: str, phone_num
     reason = bridge_ready(settings, waba_id, phone_number_id, tenant)
     if reason:
         return {"bridged": 0, "skipped": reason}
-    events = legacy_events(settings, parsed)
+    skipped: dict = {}
+    events = legacy_events(settings, parsed, skipped)
     if not events:
-        return {"bridged": 0, "skipped": None}
+        return {"bridged": 0, "skipped": None, **skipped}
     from ..services import whatsapp as w
     w.process(db, events, request_id)       # idempotente pela chave; commit próprio
-    return {"bridged": len(events), "skipped": None}
+    return {"bridged": len(events), "skipped": None, **skipped}

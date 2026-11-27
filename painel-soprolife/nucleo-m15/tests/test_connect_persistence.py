@@ -80,13 +80,14 @@ def pg_engine():
     if not PG_URL:
         pytest.skip("PostgreSQL descartável indisponível")
     os.environ.pop("M15_DATABASE_URL", None)
-    engine = create_engine(PG_URL)
-    with engine.begin() as conn:
-        conn.execute(text("DROP SCHEMA public CASCADE"))
-        conn.execute(text("CREATE SCHEMA public"))
-    _alembic_upgrade(PG_URL)
-    yield engine
-    engine.dispose()
+    from tests._pg_isolation import isolated_database
+    # Banco próprio do módulo: a evidência do Connect (que o downgrade recusa
+    # apagar) nunca vaza para os testes de migration de outros módulos.
+    with isolated_database(PG_URL, "m15_connect") as url:
+        engine = create_engine(url)
+        _alembic_upgrade(url)
+        yield engine
+        engine.dispose()
 
 
 class Sessions:
@@ -639,7 +640,7 @@ def test_pg_migration_downgrade_refuses_evidence_and_roundtrips_empty(pg):
     engine, Session = pg
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", PG_URL)
+    cfg.set_main_option("sqlalchemy.url", engine.url.render_as_string(hide_password=False))
     s = Session()
     deliver(engine_for(s, Clock()), EMPTY)
     s.close()
@@ -672,7 +673,7 @@ def test_pg_dump_contains_no_plaintext(pg):
     cid, = deliver(ce, EMPTY, text_=f"Queria agendar {MARK}")["conversations"]
     ce.remember("soprolife", cid, "unidade_preferida", "ipanema", uid)
     user = PG_URL.split("//", 1)[1].split(":", 1)[0]
-    db = PG_URL.rsplit("/", 1)[1]
+    db = pg[0].url.database             # banco próprio do módulo (isolado)
     dump = _podman("pg_dump", "-U", user, "-d", db, "--data-only").stdout
     assert MARK.encode() not in dump and b"ipanema" not in dump and b"552100009301" not in dump
     assert b"connect_messages" in dump
@@ -688,7 +689,7 @@ def test_pg_restore_reapplies_erasures_before_access(pg):
     cid, = deliver(ce, EMPTY, text_=f"antes do backup {MARK}")["conversations"]
     ce.remember("soprolife", cid, "idioma", "pt", uid)
     user = PG_URL.split("//", 1)[1].split(":", 1)[0]
-    db = PG_URL.rsplit("/", 1)[1]
+    db = pg[0].url.database             # banco próprio do módulo (isolado)
     restored = f"connect_restore_{uuid.uuid4().hex[:8]}"
     _podman("pg_dump", "-U", user, "-d", db, "-Fc", "-f", "/tmp/connect02a.dump")   # backup
     clock.at = T0 + timedelta(minutes=10)

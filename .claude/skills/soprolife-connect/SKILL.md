@@ -142,6 +142,24 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - Testes: `tests/test_connect_cloud.py` (+ PostgreSQL: concorrência, corrida
   status×resposta HTTP, migration) e o teste de navegador.
 
+## Transporte real (CONNECT-03-B) — preparado, desligado
+- `graph_http.HttpGraphTransport` só monta com etapa real autorizada; o build
+  fica em `AUTHORIZED_UP_TO = "simulated"`. Liberar etapa = etapa de código
+  revisada + checklist `docs/CONNECT_CLOUD_ATIVACAO.md`. Nunca liberar por env.
+- Testar o cliente SÓ com `httpx.MockTransport` e etapa liberada por
+  monkeypatch dentro do teste (`test_connect_cloud_real.py`). Proibido rede.
+- Conexão falha ⇒ `TransportNotSent`; falha depois de escrever ⇒
+  `TransportUncertain` (incerto, sem reenvio). Nada de retry no httpx.
+- Config do número de teste: `cloud_config.cloud_test_config` (fail-closed,
+  1–5 destinatários). `describe()` é o único que vai para tela: booleanos.
+- Status sem entrega casada vira `connect_pending_statuses` (sem PII) e é
+  reaplicado quando a entrega ganha o WAMID; expira em 7 dias.
+- Contato só com BSUID: nunca criar pessoa/lead/intake; só contar
+  (`bridge.bsuid_only`). Vínculo futuro = `bsuid_crm.crm_bsuid_ref` + humano.
+- Testes PostgreSQL que fazem downgrade/drop: banco próprio por módulo
+  (`tests/_pg_isolation.isolated_database`). Nova migration ⇒ mover os pinos
+  de head em test_migrations, fase2a, m26_34, m61, m26_integration e m63.
+
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por
   `SqlStore.seal`; nunca coluna de texto claro, índice, busca ou cache.
