@@ -24,7 +24,8 @@ from sqlalchemy import and_, delete, or_, select, update
 
 from ..audit import audit
 from ..models import (ConnectConversation as CC, ConnectDraft as CD, ConnectErasure as CE,
-                      ConnectEventReceipt as CR, ConnectMessage as CM, ConnectPreference as CP)
+                      ConnectEventReceipt as CR, ConnectMessage as CM, ConnectOutbox as CO,
+                      ConnectPreference as CP, ConnectReadMark as CRM)
 from .crypto import ContentUnavailable
 from .store import SqlStore, _aware, upsert_erasure
 
@@ -75,6 +76,8 @@ def purge_expired(store: SqlStore, now: datetime, *, batch_size: int = 500) -> d
         if not ids:
             break
         # Mensagens e rascunhos caem por ON DELETE CASCADE da FK composta.
+        s.execute(delete(CO).where(CO.conversation_id.in_(ids)))
+        s.execute(delete(CRM).where(CRM.conversation_id.in_(ids)))
         s.execute(delete(CM).where(CM.conversation_id.in_(ids)))
         s.execute(delete(CD).where(CD.conversation_id.in_(ids)))
         conversations += s.execute(delete(CC).where(CC.id.in_(ids), CC.state == "resolved")).rowcount

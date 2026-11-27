@@ -88,7 +88,31 @@ def create_app() -> FastAPI:
     app.include_router(eeg.router, prefix=prefix)
     app.include_router(eeg_fiscal.router, prefix=prefix)
     app.include_router(eeg_operations.router, prefix=prefix)
+    _connect_outbox_worker(app, settings)
     return app
+
+
+def _connect_outbox_worker(app: FastAPI, settings) -> None:
+    """CONNECT-02-C — despachante opcional do outbox (simulação; recusado em prod)."""
+    if not (settings.connect_outbox_worker and settings.connect_enabled and settings.env != "prod"
+            and settings.connect_persistence == "database"):
+        return
+
+    def start():
+        from .connect.worker import OutboxWorker, make_engine
+        from .db import get_sessionmaker
+        template, bind = make_engine(settings)
+        app.state.connect_engine = template      # o mesmo adaptador simulado da API
+        app.state.connect_outbox_worker = OutboxWorker(bind, get_sessionmaker(),
+                                                       settings.connect_outbox_poll_seconds)
+        app.state.connect_outbox_worker.start()
+
+    def stop():
+        worker = getattr(app.state, "connect_outbox_worker", None)
+        if worker:
+            worker.stop()
+    app.add_event_handler("startup", start)
+    app.add_event_handler("shutdown", stop)
 
 
 app = create_app()

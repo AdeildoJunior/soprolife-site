@@ -1613,6 +1613,23 @@ def cmd_connect_manutencao(args) -> int:
     return 0
 
 
+def cmd_connect_despachar(args) -> int:
+    """CONNECT-02-C — uma passada (ou laço) do despachante do outbox. Nunca em prod."""
+    import json as _json
+    import time
+    from .config import get_settings
+    from .connect.worker import make_engine, run_once
+    try:
+        _, bind = make_engine(get_settings())
+    except PermissionError:
+        raise SystemExit("Connect: despachante recusado (desligado ou M15_ENV=prod).") from None
+    while True:
+        print(_json.dumps(run_once(bind, get_sessionmaker(), limit=args.lote), ensure_ascii=False), flush=True)
+        if not args.laco:
+            return 0
+        time.sleep(args.intervalo)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="m15", description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1956,6 +1973,11 @@ def main(argv: list[str] | None = None) -> int:
         cp = csub.add_parser(nome, help=ajuda)
         cp.add_argument("--lote", type=int, default=500)
         cp.set_defaults(func=cmd_connect_manutencao)
+    cp = csub.add_parser("despachar", help="CONNECT-02-C — despacha o outbox (simulação; nunca prod)")
+    cp.add_argument("--lote", type=int, default=20)
+    cp.add_argument("--laco", action="store_true", help="Repete até Ctrl-C")
+    cp.add_argument("--intervalo", type=float, default=2.0)
+    cp.set_defaults(func=cmd_connect_despachar)
     for nome, ajuda in (("exportar-eliminacoes", "Exporta o livro de eliminações (guardar fora do banco)"),
                         ("reaplicar-eliminacoes", "Após restaurar backup: reaplica eliminações do livro")):
         cp = csub.add_parser(nome, help=ajuda)

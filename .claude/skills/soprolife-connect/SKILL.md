@@ -72,6 +72,8 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   `[data-connect-entry]` só aparece se `GET /connect/inbox` responde.
 - Conteúdo de terceiro SÓ por `textContent` (helper `el()`); proibido
   `innerHTML` com dado, `localStorage`/`sessionStorage` e links automáticos.
+- Sem cabeçalho/seletor de marca próprios (CONNECT-02-C): marca no seletor
+  de caixa; indicadores clicáveis são os filtros.
 - Fila: `engine.inbox_page` (cursor keyset opaco; `store.queue_key` = ordem e
   `queue_sort` = ordenação em memória — manter iguais ao `ORDER BY` do SQL).
   Urgência só antecipa conversa aberta.
@@ -82,6 +84,30 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - Mudou UI? `node painel-soprolife/scripts/test-connect-inbox-browser.cjs`
   (Chromium+Firefox) e trocar o `?v=` dos assets alterados.
 - Demo para o usuário: `bash painel-soprolife/scripts/connect-local-demo.sh`.
+
+## Outbox, atualização automática e busca (CONNECT-02-C)
+- Resposta = mensagem + `Delivery` no MESMO agregado/transação; envio só em
+  `engine.dispatch` (fora da transação, sob lease). Nunca chamar
+  `adapter.send` dentro de `_run`. `reply_key` obrigatório (428).
+- Estados e regras em `docs/SOPROLIFE_CONNECT.md` §3C. Resultado incerto:
+  `DeliveryUncertain` → `lookup(chave)`; sem resposta ⇒ `needs_human`. Nunca
+  reenviar às cegas; o reenvio humano usa a MESMA chave (id da entrega).
+- `_claim` revalida `_outbound_block` a cada tentativa: bloqueio novo cancela.
+- Opt-out e eliminação cancelam entregas abertas (`_cancel_open`).
+- Carimbo da tela = `Conversation.version`; qualquer mudança no agregado
+  (mensagem, rascunho, entrega) sobe a versão (SQL `flush` e memória).
+  Ler/abrir NÃO muda a versão (marca de leitura é tabela à parte).
+- Busca vai no corpo (`POST /inbox/search`): nome nunca em URL/log/trilha.
+  Por nome/código só acha identidade CONFIRMADA de cadastro elegível.
+- Soprana: tópicos em `soprana.TOPICS` (ordem = precedência); a base recusa
+  texto aprovado com preço/endereço/horário/número (`_INVENTED_FACT`).
+- Falhas simuladas: `POST /sim/faults` (admin) ou
+  `SimulatedAdapter.inject_faults`. O “provedor” simulado lembra entregas só
+  no processo: após reinício, `lookup` responde “não sei”.
+- UI: `SoproConnect.polling()/configure()/tick()/reveal()` existem para
+  teste; ciclo pausa com aba oculta, fora de `#connect` e sem sessão.
+- Testes: `tests/test_connect_outbox.py` (+ PostgreSQL) e o teste de navegador
+  (`CONNECT_BROWSERS=chromium,firefox`).
 
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por

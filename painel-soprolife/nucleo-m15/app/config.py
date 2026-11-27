@@ -98,6 +98,11 @@ class Settings(BaseSettings):
     connect_content_retention_hours: int = Field(24, ge=1, le=24 * 30)
     connect_metadata_retention_days: int = Field(30, ge=1, le=365)
     connect_receipt_retention_days: int = Field(30, ge=14, le=365)
+    # CONNECT-02-C — despachante do outbox dentro do processo da API (só
+    # simulação, nunca em prod; padrão desligado). A CLI `connect despachar`
+    # faz o mesmo trabalho fora do processo.
+    connect_outbox_worker: bool = False
+    connect_outbox_poll_seconds: float = Field(2.0, ge=0.5, le=60)
 
     # Fiscal foundation: only the in-process mock has an implementation.
     nfse_enabled: bool = False

@@ -4142,3 +4142,61 @@ class ConnectErasure(Base):
     sender_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
     erased_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     erased_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+
+
+# CONNECT-02-C — outbox transacional e marcas de leitura do Connect.
+CONNECT_OUTBOX_STATES = "('queued','sending','retry_wait','sent','failed','uncertain','cancelled')"
+
+
+class ConnectOutbox(Base):
+    """Entrega de uma resposta aprovada por humano. Sem texto: o conteúdo é o da
+    mensagem (cifrado em `connect_messages`). `id` é a chave de idempotência
+    enviada ao provedor; `message_id` é único, então uma mensagem tem no máximo
+    uma entrega."""
+
+    __tablename__ = "connect_outbox"
+    __table_args__ = (
+        ForeignKeyConstraint(["conversation_id", "tenant"],
+                             ["connect_conversations.id", "connect_conversations.tenant"],
+                             name="fk_connect_outbox_conversation_tenant", ondelete="CASCADE"),
+        UniqueConstraint("message_id", name="uq_connect_outbox_message"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(f"state IN {CONNECT_OUTBOX_STATES}", name="state"),
+        CheckConstraint("attempts >= 0 AND reconcile_attempts >= 0", name="attempts"),
+        CheckConstraint("state <> 'sending' OR lease_until IS NOT NULL", name="sending_has_lease"),
+        CheckConstraint("state <> 'sent' OR provider_ref IS NOT NULL", name="sent_has_ref"),
+        Index("ix_connect_outbox_due", "state", "next_attempt_at"),
+        Index("ix_connect_outbox_conversation", "conversation_id"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    conversation_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+    message_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+    author_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    state: Mapped[str] = mapped_column(String(12), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reconcile_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(40))
+    provider_ref: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ConnectReadMark(Base):
+    """Até onde cada atendente leu cada conversa (indicador de não lidas)."""
+
+    __tablename__ = "connect_read_marks"
+    __table_args__ = (
+        ForeignKeyConstraint(["conversation_id", "tenant"],
+                             ["connect_conversations.id", "connect_conversations.tenant"],
+                             name="fk_connect_read_marks_conversation_tenant", ondelete="CASCADE"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+    )
+    conversation_id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id", ondelete="CASCADE"),
+                                         primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -75,6 +75,36 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# CONNECT-02-C — outbox transacional. A entrega pertence ao agregado da
+# conversa: nasce na MESMA transação da mensagem aprovada pelo humano e só
+# muda sob a trava da conversa, então dois despachantes nunca enviam o mesmo
+# item. Estados:
+#   queued → sending → sent
+#                    ↘ retry_wait → sending …       (falha transitória, backoff)
+#                    ↘ failed                       (definitiva ou tentativas esgotadas)
+#                    ↘ uncertain → (consulta) sent | retry_wait | humano decide
+#   queued/retry_wait/uncertain/failed → cancelled  (bloqueio, eliminação ou humano)
+OUTBOX_STATES = ("queued", "sending", "retry_wait", "sent", "failed", "uncertain", "cancelled")
+OUTBOX_ATTENTION = ("failed", "uncertain")
+
+
+@dataclass
+class Delivery:
+    id: str                        # também é a chave de idempotência no provedor
+    message_id: str
+    author: str
+    created_at: datetime
+    next_attempt_at: datetime | None
+    state: str = "queued"
+    attempts: int = 0
+    lease_until: datetime | None = None
+    last_error: str | None = None  # código de catálogo fechado, nunca texto livre
+    provider_ref: str | None = None
+    reconcile_attempts: int = 0
+    updated_at: datetime | None = None
+    sent_at: datetime | None = None
+
+
 @dataclass
 class Conversation:
     id: str
@@ -93,6 +123,7 @@ class Conversation:
     flags: set[str] = field(default_factory=set)
     messages: list[Message] = field(default_factory=list)
     drafts: list[Draft] = field(default_factory=list)
+    deliveries: list[Delivery] = field(default_factory=list)
     created_at: datetime = field(default_factory=_now)
     first_inbound_at: datetime | None = None
     last_inbound_at: datetime | None = None
@@ -141,11 +172,34 @@ def _after(key: QueueKey, cursor: QueueKey) -> bool:
     return (u, s_) > (cu, cs) or ((u, s_) == (cu, cs) and (ts < cts or (ts == cts and cid > ccid)))
 
 
-def _matches(c: "Conversation", filters: dict, user_id: str | None) -> bool:
+# Estados agregados usados pelos indicadores clicáveis (CONNECT-02-C).
+STATE_GROUPS = {
+    "open": tuple(st.value for st in S if st not in (S.RESOLVED, S.BLOCKED)),
+    "waiting": (S.NEW.value, S.TRIAGE.value, S.AWAITING_HUMAN.value),
+}
+
+
+def _state_values(value: str) -> tuple[str, ...]:
+    return STATE_GROUPS.get(value, (value,))
+
+
+def unread_count(c: "Conversation", read_at: datetime | None) -> int:
+    return sum(1 for m in c.messages if m.direction == "in" and (read_at is None or m.at > read_at))
+
+
+def _matches(c: "Conversation", filters: dict, user_id: str | None, read_at=None) -> bool:
     if filters.get("channel") and c.channel != filters["channel"]:
         return False
-    if filters.get("state") and c.state.value != filters["state"]:
+    if filters.get("state") and c.state.value not in _state_values(filters["state"]):
         return False
+    if filters.get("unread") and not unread_count(c, read_at):
+        return False
+    if "search" in filters:
+        hint, people = filters["search"]
+        by_hint = bool(hint) and c.sender_hint.endswith(hint)
+        by_person = c.identity.status is IdentityStatus.CONFIRMED and c.identity.person_id in people
+        if not (by_hint or by_person):
+            return False
     if filters.get("priority") and c.priority != filters["priority"]:
         return False
     assigned = filters.get("assigned")
@@ -184,6 +238,9 @@ TRAIL_ACTIONS = frozenset({
     "draft.suggested", "draft.discarded", "memory.set", "identity.confirmed",
     "contact.erased", "content.viewed", "optout.suppressed", "reply.blocked",
     "retention.purged", "erasure.reapplied", "keys.rotated",
+    # CONNECT-02-C — ciclo de vida da entrega (outbox).
+    "outbox.queued", "outbox.sent", "outbox.retry", "outbox.failed", "outbox.uncertain",
+    "outbox.reconciled", "outbox.cancelled", "outbox.resend_confirmed",
     *(f"state.{s.value}" for s in S),
 })
 _DETAIL = re.compile(r"^[a-z0-9_.@:\-]{1,80}$")
@@ -211,11 +268,13 @@ class InMemoryStore:
         self.suppressions: dict[SenderKey, str] = {}
         self.erasures: dict[SenderKey, datetime] = {}
         self.trail: list[TrailEvent] = []
+        self.reads: dict[tuple[str, str], datetime] = {}
         self.duplicates = 0
         self._lock = threading.RLock()
         self._depth = 0
 
-    _STATE = ("conversations", "by_sender", "seen", "memory", "suppressions", "erasures", "trail", "duplicates")
+    _STATE = ("conversations", "by_sender", "seen", "memory", "suppressions", "erasures", "trail", "duplicates",
+              "reads")
 
     @contextmanager
     def transaction(self, now: datetime | None = None, readonly: bool = False):
@@ -231,6 +290,13 @@ class InMemoryStore:
             self._depth = 1
             try:
                 yield self
+                # Qualquer mudança no agregado muda a versão: é o carimbo que a
+                # atualização automática da tela compara.
+                before = snapshot["conversations"]
+                for cid, c in self.conversations.items():
+                    old = before.get(cid)
+                    if old is not None and old != c:
+                        c.version = old.version + 1
             except BaseException:
                 self._restore(snapshot)
                 raise
@@ -272,7 +338,8 @@ class InMemoryStore:
     def page(self, tenant: str, filters: dict, cursor: QueueKey | None, limit: int,
              user_id: str | None) -> tuple[list[Conversation], QueueKey | None]:
         rows = sorted((c for c in self.conversations.values()
-                       if c.tenant == tenant and _matches(c, filters, user_id)), key=queue_sort)
+                       if c.tenant == tenant
+                       and _matches(c, filters, user_id, self.reads.get((c.id, user_id)))), key=queue_sort)
         if cursor is not None:
             rows = [c for c in rows if _after(queue_key(c), cursor)]
         more = len(rows) > limit
@@ -280,8 +347,38 @@ class InMemoryStore:
         return rows, (queue_key(rows[-1]) if more else None)
 
     def counts(self, tenant: str, user_id: str | None) -> dict:
-        return count_rows([(c.state.value, c.priority, c.assigned_to, c.channel, 1)
-                           for c in self.conversations.values() if c.tenant == tenant], user_id)
+        rows = [c for c in self.conversations.values() if c.tenant == tenant]
+        out = count_rows([(c.state.value, c.priority, c.assigned_to, c.channel, 1) for c in rows], user_id)
+        out["unread"] = sum(1 for c in rows if unread_count(c, self.reads.get((c.id, user_id))))
+        out["delivery_attention"] = sum(1 for c in rows
+                                        if any(d.state in OUTBOX_ATTENTION for d in c.deliveries))
+        return out
+
+    def extras(self, tenant: str, ids: list[str], user_id: str | None) -> dict[str, dict]:
+        out = {}
+        for cid in ids:
+            c = self.get(tenant, cid)
+            if c is not None:
+                out[cid] = {"unread": unread_count(c, self.reads.get((cid, user_id))),
+                            "attention": sum(1 for d in c.deliveries if d.state in OUTBOX_ATTENTION)}
+        return out
+
+    def mark_read(self, tenant: str, conversation_id: str, user_id: str, at: datetime) -> None:
+        if self.get(tenant, conversation_id) is not None:
+            key = (conversation_id, user_id)
+            self.reads[key] = max(at, self.reads.get(key, at))
+
+    def stamp(self, tenant: str, conversation_id: str) -> int | None:
+        c = self.get(tenant, conversation_id)
+        return c.version if c is not None else None
+
+    def outbox_due(self, now: datetime, limit: int) -> list[tuple[str, str, str]]:
+        due = []
+        for c in self.conversations.values():
+            for d in c.deliveries:
+                if _due(d, now):
+                    due.append((d.next_attempt_at or d.lease_until, c.tenant, c.id, d.id))
+        return [x[1:] for x in sorted(due)[:limit]]
 
     def open_for_sender(self, key: SenderKey, hint: str, now: datetime) -> tuple[Conversation, bool]:
         cid = self.by_sender.get(key)
@@ -334,6 +431,12 @@ class InMemoryStore:
     def trail_add(self, ev: TrailEvent) -> None:
         check_trail(ev)
         self.trail.append(ev)
+
+
+def _due(d: Delivery, now: datetime) -> bool:
+    if d.state in ("queued", "retry_wait", "uncertain"):
+        return d.next_attempt_at is not None and d.next_attempt_at <= now
+    return d.state == "sending" and d.lease_until is not None and d.lease_until <= now
 
 
 # ------------------------------------------------------------------ SQL
@@ -493,7 +596,7 @@ class _SqlTx:
                         msg.text = UntrustedText(text) if m.direction == "in" else text
                     except ContentUnavailable:
                         msg.unreadable = True
-                msnap[m.id] = m.content_state
+                msnap[m.id] = (m.content_state, m.provider_ref)
                 c.messages.append(msg)
         for d in self.s.execute(select(ConnectDraft).where(
                 ConnectDraft.conversation_id == c.id, ConnectDraft.tenant == c.tenant,
@@ -512,10 +615,19 @@ class _SqlTx:
                     draft.unreadable = True
             dsnap[d.id] = (d.content_state, d.status, d.decided_by)
             c.drafts.append(draft)
+        osnap = {}
         if content:
+            from ..models import ConnectOutbox as CO
+            for o in self.s.execute(select(CO).where(CO.conversation_id == c.id, CO.tenant == c.tenant)
+                                    .order_by(CO.created_at, CO.id)).scalars():
+                d = Delivery(o.id, o.message_id, o.author_id, _aware(o.created_at), _aware(o.next_attempt_at),
+                             o.state, o.attempts, _aware(o.lease_until), o.last_error, o.provider_ref,
+                             o.reconcile_attempts, _aware(o.updated_at), _aware(o.sent_at))
+                osnap[d.id] = copy.copy(d)
+                c.deliveries.append(d)
             self.loaded[c.id] = c
             self.snap[c.id] = {"fields": self._conv_fields(c), "version": c.version,
-                               "messages": msnap, "drafts": dsnap}
+                               "messages": msnap, "drafts": dsnap, "deliveries": osnap}
         return c
 
     # -- interface do repositório
@@ -550,7 +662,18 @@ class _SqlTx:
         if filters.get("channel"):
             q = q.where(CC.channel == filters["channel"])
         if filters.get("state"):
-            q = q.where(CC.state == filters["state"])
+            q = q.where(CC.state.in_(_state_values(filters["state"])))
+        if filters.get("unread"):
+            q = q.where(self._unread_exists(user_id))
+        if "search" in filters:
+            hint, people = filters["search"]
+            cond = []
+            if hint:
+                cond.append(CC.sender_hint.like("%" + hint))
+            if people:
+                cond.append(and_(CC.identity_status == IdentityStatus.CONFIRMED.value,
+                                 CC.identity_person_id.in_(list(people))))
+            q = q.where(or_(*cond) if cond else False)
         if filters.get("priority"):
             q = q.where(CC.priority == filters["priority"])
         if filters.get("assigned") == "me":
@@ -567,11 +690,71 @@ class _SqlTx:
         return out, (queue_key(out[-1]) if more else None)
 
     def counts(self, tenant: str, user_id: str | None) -> dict:
-        from sqlalchemy import func, select
-        from ..models import ConnectConversation as CC
+        from sqlalchemy import exists, func, select
+        from ..models import ConnectConversation as CC, ConnectOutbox as CO
         cols = (CC.state, CC.priority, CC.assigned_to, CC.channel)
-        return count_rows(self.s.execute(select(*cols, func.count()).where(CC.tenant == tenant)
-                                         .group_by(*cols)).all(), user_id)
+        out = count_rows(self.s.execute(select(*cols, func.count()).where(CC.tenant == tenant)
+                                        .group_by(*cols)).all(), user_id)
+        out["unread"] = self.s.scalar(select(func.count()).select_from(CC).where(
+            CC.tenant == tenant, self._unread_exists(user_id)))
+        out["delivery_attention"] = self.s.scalar(select(func.count()).select_from(CC).where(
+            CC.tenant == tenant, exists().where(CO.conversation_id == CC.id, CO.tenant == CC.tenant,
+                                                CO.state.in_(OUTBOX_ATTENTION))))
+        return out
+
+    @staticmethod
+    def _unread_exists(user_id: str | None):
+        from sqlalchemy import exists, or_, select
+        from ..models import ConnectConversation as CC, ConnectMessage as CM, ConnectReadMark as R
+        mark = (select(R.read_at).where(R.conversation_id == CC.id, R.user_id == user_id)
+                .correlate(CC).scalar_subquery())
+        return exists().where(CM.conversation_id == CC.id, CM.tenant == CC.tenant, CM.direction == "in",
+                              or_(mark.is_(None), CM.at > mark))
+
+    def extras(self, tenant: str, ids: list[str], user_id: str | None) -> dict[str, dict]:
+        """Não lidas e entregas que pedem atenção, só para a página exibida."""
+        from sqlalchemy import func, or_, select
+        from ..models import ConnectMessage as CM, ConnectOutbox as CO, ConnectReadMark as R
+        if not ids:
+            return {}
+        out = {cid: {"unread": 0, "attention": 0} for cid in ids}
+        q = (select(CM.conversation_id, func.count()).select_from(CM)
+             .outerjoin(R, (R.conversation_id == CM.conversation_id) & (R.user_id == user_id))
+             .where(CM.tenant == tenant, CM.conversation_id.in_(ids), CM.direction == "in",
+                    or_(R.read_at.is_(None), CM.at > R.read_at))
+             .group_by(CM.conversation_id))
+        for cid, n in self.s.execute(q):
+            out[cid]["unread"] = n
+        for cid, n in self.s.execute(select(CO.conversation_id, func.count()).where(
+                CO.tenant == tenant, CO.conversation_id.in_(ids), CO.state.in_(OUTBOX_ATTENTION))
+                .group_by(CO.conversation_id)):
+            out[cid]["attention"] = n
+        return out
+
+    def mark_read(self, tenant: str, conversation_id: str, user_id: str, at: datetime) -> None:
+        from ..models import ConnectReadMark as R
+        stmt = _insert(self.store.dialect, R.__table__).values(
+            conversation_id=conversation_id, tenant=tenant, user_id=user_id, read_at=at)
+        self.s.execute(stmt.on_conflict_do_update(
+            index_elements=["conversation_id", "user_id"], set_={"read_at": stmt.excluded.read_at},
+            where=R.__table__.c.read_at < stmt.excluded.read_at))
+
+    def stamp(self, tenant: str, conversation_id: str) -> int | None:
+        from sqlalchemy import select
+        from ..models import ConnectConversation as CC
+        return self.s.execute(select(CC.version).where(CC.id == conversation_id, CC.tenant == tenant)
+                              ).scalar_one_or_none()
+
+    def outbox_due(self, now: datetime, limit: int) -> list[tuple[str, str, str]]:
+        """Candidatos (sem trava): a decisão é refeita sob a trava da conversa."""
+        from sqlalchemy import and_, func, or_, select
+        from ..models import ConnectOutbox as CO
+        when = func.coalesce(CO.next_attempt_at, CO.lease_until)
+        rows = self.s.execute(select(CO.tenant, CO.conversation_id, CO.id).where(or_(
+            and_(CO.state.in_(("queued", "retry_wait", "uncertain")), CO.next_attempt_at <= now),
+            and_(CO.state == "sending", CO.lease_until <= now),
+        )).order_by(when, CO.id).limit(limit)).all()
+        return [tuple(r) for r in rows]
 
     def open_for_sender(self, key: SenderKey, hint: str, now: datetime) -> tuple[Conversation, bool]:
         from sqlalchemy import select
@@ -671,21 +854,30 @@ class _SqlTx:
         for cid, c in self.loaded.items():
             snap = self.snap[cid]
             fields = self._conv_fields(c)
+            touched = False
             for m in c.messages:
                 prev = snap["messages"].get(m.id)
                 if prev is None:
+                    touched = True
                     self.s.execute(CM.__table__.insert().values(
                         id=m.id, conversation_id=c.id, tenant=c.tenant, direction=m.direction,
                         content_type=m.content_type, at=m.at, expires_at=m.expires_at, author_id=m.author,
                         provider_ref=m.provider_ref, reply_key=str(m.reply_key) if m.reply_key else None,
                         reply_draft_id=m.reply_draft_id,
                         **self._content(m.text, m.cleared, c.tenant, "message", m.id)))
-                elif prev == "present" and m.cleared:
-                    self.s.execute(update(CM).where(CM.id == m.id, CM.tenant == c.tenant)
-                                   .values(**self._content(None, m.cleared, c.tenant, "message", m.id)))
+                    continue
+                values = {}
+                if prev[0] == "present" and m.cleared:
+                    values.update(self._content(None, m.cleared, c.tenant, "message", m.id))
+                if m.provider_ref != prev[1]:
+                    values["provider_ref"] = m.provider_ref
+                if values:
+                    touched = True
+                    self.s.execute(update(CM).where(CM.id == m.id, CM.tenant == c.tenant).values(**values))
             for d in c.drafts:
                 prev = snap["drafts"].get(d.id)
                 if prev is None:
+                    touched = True
                     self.s.execute(CD.__table__.insert().values(
                         id=d.id, conversation_id=c.id, tenant=c.tenant, kb_ref=d.source, status=d.status.value,
                         decided_by=d.decided_by, decided_at=d.decided_at, created_at=d.created_at or now,
@@ -697,14 +889,37 @@ class _SqlTx:
                 if prev[0] == "present" and d.cleared:
                     values.update(self._content(None, d.cleared, c.tenant, "draft", d.id))
                 if values:
+                    touched = True
                     self.s.execute(update(CD).where(CD.id == d.id, CD.tenant == c.tenant).values(**values))
-            if fields != snap["fields"]:
+            touched = self._flush_deliveries(c, snap["deliveries"], now) or touched
+            # Mudança em qualquer parte do agregado muda a versão (carimbo da tela).
+            if fields != snap["fields"] or touched:
                 result = self.s.execute(update(CC).where(
                     CC.id == c.id, CC.tenant == c.tenant, CC.version == snap["version"],
                 ).values(**fields, updated_at=now, version=snap["version"] + 1))
                 if result.rowcount != 1:
                     raise StoreConflict()
                 c.version = snap["version"] + 1
+
+    def _flush_deliveries(self, c: Conversation, before: dict, now: datetime) -> bool:
+        from sqlalchemy import update
+        from ..models import ConnectOutbox as CO
+        touched = False
+        for d in c.deliveries:
+            values = dict(state=d.state, attempts=d.attempts, next_attempt_at=d.next_attempt_at,
+                          lease_until=d.lease_until, last_error=d.last_error, provider_ref=d.provider_ref,
+                          reconcile_attempts=d.reconcile_attempts, sent_at=d.sent_at, updated_at=now)
+            prev = before.get(d.id)
+            if prev is None:
+                self.s.execute(CO.__table__.insert().values(
+                    id=d.id, tenant=c.tenant, conversation_id=c.id, message_id=d.message_id, author_id=d.author,
+                    created_at=d.created_at, **values))
+                touched = True
+            elif prev != d:
+                self.s.execute(update(CO).where(CO.id == d.id, CO.tenant == c.tenant).values(**values))
+                touched = True
+            d.updated_at = d.updated_at if prev == d else now
+        return touched
 
     def _content(self, text, cleared, tenant, kind, object_id) -> dict:
         value = text.value if isinstance(text, UntrustedText) else text

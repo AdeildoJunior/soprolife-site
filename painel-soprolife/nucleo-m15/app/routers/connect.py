@@ -13,7 +13,14 @@ CONNECT-02-A: com `M15_CONNECT_PERSISTENCE=database` (padrão) o estado vive
 nas tabelas `connect_*`, com conteúdo cifrado e auditoria canônica; cada
 requisição usa um repositório ligado à própria sessão e o PostgreSQL faz a
 concorrência (sem lock global). `memory` mantém a simulação de processo.
-`app.state.connect_engine` guarda só contas, adaptadores e base. Não existe
+`app.state.connect_engine` guarda só contas, adaptadores e base.
+
+CONNECT-02-C: resposta exige `Idempotency-Key` (428 sem ela) e entra no
+outbox transacional; `/deliveries/{id}/retry|cancel` são as decisões humanas
+sobre falha ou resultado incerto. A busca da fila vai no CORPO de um POST
+(`/inbox/search`) para que nome nunca apareça em URL ou log de acesso.
+`/conversations/{id}/stamp` devolve só a versão do agregado (atualização
+automática sem conteúdo e sem trilha). Não existe
 rota pública, webhook Meta ou envio real. O receptor oficial
 `/integrations/whatsapp/*` não é tocado.
 """
@@ -188,6 +195,23 @@ async def sim_inbound(channel: str, account_id: str, request: Request, db: Sessi
     return await run_in_threadpool(receive)
 
 
+def _page(request: Request, db: Session, user: User, tenant: str, query: str | None = None, **kw) -> dict:
+    with _locked(request, db) as engine:
+        _tenant(tenant, user)
+        directory = CoreDirectory(db)
+        page = engine.inbox_page(tenant, user_id=user.id, query=query, directory=directory, **kw)
+        visible = {c.id: _identity_visible(c, directory) for c in page["rows"]}
+        confirmed = [c.identity.person_id for c in page["rows"]
+                     if visible[c.id] and c.identity.status.value == "confirmed" and c.identity.person_id]
+        people = {p["id"]: {"public_code": p["public_code"], "nome": p["nome"]}
+                  for p in directory.describe(tenant, confirmed, limit=50)}
+        return {"tenant": tenant, "next_cursor": page["next_cursor"], "counts": page["counts"],
+                "itens": [serialize(c, identity_visible=visible[c.id], extras=page["extras"].get(c.id, {}),
+                                    person=people.get(c.identity.person_id) if visible[c.id]
+                                    and c.identity.status.value == "confirmed" else None)
+                          for c in page["rows"]]}
+
+
 @router.get("/inbox")
 def inbox(request: Request, tenant: Tenant = "soprolife",
           cursor: str | None = Query(default=None, max_length=200),
@@ -196,15 +220,37 @@ def inbox(request: Request, tenant: Tenant = "soprolife",
           state: str | None = Query(default=None, max_length=20),
           priority: str | None = Query(default=None, max_length=10),
           assigned: str | None = Query(default=None, max_length=10),
+          unread: str | None = Query(default=None, max_length=1),
           db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
     """Fila paginada por cursor. Itens sem texto; contagens só de metadados."""
+    return _page(request, db, user, tenant, cursor=cursor, limit=limit, channel=channel, state=state,
+                 priority=priority, assigned=assigned, unread=unread)
+
+
+class InboxSearch(BaseModel):
+    q: str | None = Field(default=None, max_length=60)
+    cursor: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=30, ge=1, le=50)
+    channel: str | None = Field(default=None, max_length=20)
+    state: str | None = Field(default=None, max_length=20)
+    priority: str | None = Field(default=None, max_length=10)
+    assigned: str | None = Field(default=None, max_length=10)
+    unread: str | None = Field(default=None, max_length=1)
+
+
+@router.post("/inbox/search")
+def inbox_search(payload: InboxSearch, request: Request, tenant: Tenant = "soprolife",
+                 db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    """Mesma fila, com busca por final do telefone ou nome/código de cadastro CONFIRMADO."""
+    data = payload.model_dump()
+    return _page(request, db, user, tenant, query=data.pop("q"), **data)
+
+
+@router.get("/conversations/{conversation_id}/stamp")
+def stamp(conversation_id: str, request: Request, tenant: Tenant = "soprolife",
+          db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
     with _locked(request, db) as engine:
-        _tenant(tenant, user)
-        directory = CoreDirectory(db)
-        page = engine.inbox_page(tenant, user_id=user.id, cursor=cursor, limit=limit, channel=channel,
-                                 state=state, priority=priority, assigned=assigned)
-        return {"tenant": tenant, "next_cursor": page["next_cursor"], "counts": page["counts"],
-                "itens": [serialize(c, identity_visible=_identity_visible(c, directory)) for c in page["rows"]]}
+        return {"stamp": engine.stamp(_tenant(tenant, user), conversation_id[:36])}
 
 
 @router.get("/conversations/{conversation_id}")
@@ -214,7 +260,7 @@ def conversation(conversation_id: str, request: Request, tenant: Tenant = "sopro
         c, memory = engine.open(_tenant(tenant, user), conversation_id, user.id)
         directory = CoreDirectory(db)
         visible = _identity_visible(c, directory)
-        return {**serialize(c, detail=True, identity_visible=visible), "memory": memory,
+        return {**serialize(c, detail=True, identity_visible=visible, kb=engine.kb), "memory": memory,
                 "contact_context": engine.contact_context(tenant, c, directory, identity_visible=visible),
                 "allowed_memory": {k: sorted(v) for k, v in MEMORY_VALUES.items()}}
 
@@ -258,9 +304,44 @@ def reply(conversation_id: str, payload: Reply, request: Request, tenant: Tenant
           db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL)),
           idempotency_key: UUID | None = Header(default=None)):
     with _locked(request, db) as engine:
+        directory = CoreDirectory(db)
         msg = engine.reply(_tenant(tenant, user), conversation_id, payload.text, user.id,
-                           CoreDirectory(db), draft_id=payload.draft_id, reply_key=idempotency_key)
-        return {"message_id": msg.id, "provider_ref": msg.provider_ref, "simulated": True}
+                           directory, draft_id=payload.draft_id, reply_key=idempotency_key)
+        d = engine.delivery(tenant, conversation_id, msg.id)
+        return {"message_id": msg.id, "provider_ref": d.provider_ref if d else msg.provider_ref,
+                "delivery": d.state if d else None, "simulated": True}
+
+
+@router.post("/conversations/{conversation_id}/deliveries/{delivery_id}/retry")
+def retry_delivery(conversation_id: str, delivery_id: str, request: Request, tenant: Tenant = "soprolife",
+                   db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    """Decisão humana: reenviar falha ou incerteza com a MESMA chave de idempotência."""
+    with _locked(request, db) as engine:
+        state = engine.retry_delivery(_tenant(tenant, user), conversation_id[:36], delivery_id[:36], user.id,
+                                      CoreDirectory(db))
+        return {"delivery": state, "simulated": True}
+
+
+@router.post("/conversations/{conversation_id}/deliveries/{delivery_id}/cancel")
+def cancel_delivery(conversation_id: str, delivery_id: str, request: Request, tenant: Tenant = "soprolife",
+                    db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    with _locked(request, db) as engine:
+        engine.cancel_delivery(_tenant(tenant, user), conversation_id[:36], delivery_id[:36], user.id)
+        return {"delivery": "cancelled"}
+
+
+class SimFaults(BaseModel):
+    faults: list[Literal["transient", "reject", "timeout_before", "timeout_after", "timeout_unknown"]] = \
+        Field(max_length=10)
+
+
+@router.post("/sim/faults")
+def sim_faults(payload: SimFaults, request: Request, db: Session = Depends(get_db),
+               user: User = Depends(require_role(ROLE_ADMIN))):
+    """Só simulação (o portão já recusa prod): enfileira falhas nas próximas tentativas simuladas."""
+    with _locked(request, db) as engine:
+        engine.adapters["simulated"].inject_faults(list(payload.faults))
+        return {"queued_faults": len(engine.adapters["simulated"].faults)}
 
 
 @router.post("/conversations/{conversation_id}/drafts/{draft_id}/discard")

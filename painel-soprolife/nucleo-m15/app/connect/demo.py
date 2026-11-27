@@ -10,6 +10,8 @@ pelo painel.
 """
 from __future__ import annotations
 
+import uuid
+
 from datetime import datetime, timedelta, timezone
 from html import escape
 import json
@@ -64,7 +66,8 @@ def run(now: datetime | None = None):
     engine.assign("soprolife", first.id, "atendente-demo")
     engine.remember("soprolife", first.id, "melhor_horario", "tarde", "atendente-demo")
     d = first.drafts[0]
-    engine.reply("soprolife", first.id, d.text, "atendente-demo", directory, draft_id=d.id)
+    engine.reply("soprolife", first.id, d.text, "atendente-demo", directory, draft_id=d.id,
+                 reply_key=uuid.uuid4())
     return engine
 
 

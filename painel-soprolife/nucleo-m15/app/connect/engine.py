@@ -21,7 +21,13 @@ Invariantes que o motor garante:
 5. Bloqueio vence: opt-out vira supressão persistente por remetente/conta,
    que sobrevive a eliminação e expurgo; `nao_contatar`, consentimento
    revogado ou pessoa arquivada impedem qualquer saída.
-6. Conteúdo é efêmero: texto recebido expira (`retention`), é truncado,
+6. Entrega por outbox (CONNECT-02-C): a resposta aprovada vira, na MESMA
+   transação, uma mensagem e um item de entrega. O envio acontece depois,
+   sob a trava da conversa, com idempotência obrigatória (cliente →
+   `reply_key`; provedor → id da entrega), tentativas com backoff, lease
+   que sobrevive a reinício e resultado incerto que nunca é reenviado às
+   cegas: primeiro consulta o provedor, e sem resposta a decisão é humana.
+7. Conteúdo é efêmero: texto recebido expira (`retention`), é truncado,
    nunca entra na trilha, é cifrado no repositório SQL e pode ser eliminado
    por contato — a lápide impede que reapareça em reentrega ou restauração.
 """
@@ -37,12 +43,13 @@ from statistics import median
 import uuid
 
 from .adapters import AdapterError, ChannelAdapter
-from .contracts import (ChannelAccount, ConversationState as S, DraftStatus, EventKind,
-                        HandoffReason, IdentityLookup, IdentityStatus,
+from .contracts import (LOOKUP_ABSENT, LOOKUP_SENT, ChannelAccount, ConversationState as S, DeliveryUncertain,
+                        DraftStatus, EventKind, HandoffReason, IdentityLookup, IdentityStatus,
                         OutboundMessage, ParsedInbound, TRANSITIONS, UntrustedText)
 from .directory import ContactDirectory
 from .soprana import KnowledgeBase, Triage, triage
-from .store import Conversation, Draft, InMemoryStore, Message, QueueKey, TrailEvent, queue_sort
+from .store import (Conversation, Delivery, Draft, InMemoryStore, Message, QueueKey, TrailEvent, _due,
+                    queue_sort)
 
 __all__ = ["ConnectEngine", "ConnectError", "Conversation", "Draft", "Message", "TrailEvent",
            "InMemoryStore", "MEMORY_KEYS", "serialize"]
@@ -67,10 +74,25 @@ _RETRIES = 3
 PAGE_MAX = 50
 QUEUE_FILTERS = {
     "channel": frozenset({"whatsapp", "instagram", "webchat"}),
-    "state": frozenset(st.value for st in S),
+    # `open` e `waiting` são os grupos dos indicadores clicáveis.
+    "state": frozenset(st.value for st in S) | {"open", "waiting"},
     "priority": frozenset({"normal", "urgent"}),
     "assigned": frozenset({"me", "none"}),
+    "unread": frozenset({"1"}),
 }
+SEARCH_MAX = 60
+# CONNECT-02-C — outbox.
+OUTBOX_MAX_ATTEMPTS = 5                  # por ciclo automático; o humano pode abrir outro ciclo
+OUTBOX_BACKOFF_BASE = timedelta(seconds=5)
+OUTBOX_BACKOFF_CAP = timedelta(minutes=5)
+OUTBOX_LEASE = timedelta(seconds=60)     # "sending" além disso = processo caiu no meio do envio
+RECONCILE_MAX = 3                        # consultas sem resposta antes de pedir decisão humana
+OUTBOX_OPEN = ("queued", "retry_wait", "failed", "uncertain")   # canceláveis
+
+
+def backoff(n: int) -> timedelta:
+    """Atraso exponencial determinístico: 5 s, 10 s, 20 s … até 5 min."""
+    return min(OUTBOX_BACKOFF_BASE * (2 ** max(n - 1, 0)), OUTBOX_BACKOFF_CAP)
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -187,6 +209,8 @@ class ConnectEngine:
         def op(tx):
             c = self._get(tx, tenant, conversation_id)
             self._trail(tx, c, "content.viewed", actor)
+            if actor:
+                tx.mark_read(tenant, c.id, actor, self.clock())
             return c, tx.prefs_get(tenant, c.sender_ref, self.clock())
         return self._run(op)
 
@@ -201,8 +225,15 @@ class ConnectEngine:
         return sorted(self._run(op, readonly=True), key=queue_sort)
 
     def inbox_page(self, tenant: str, *, user_id: str | None = None, cursor: str | None = None,
-                   limit: int = 30, **filters) -> dict:
-        """Fila paginada por cursor, com filtros fechados e contagens compactas."""
+                   limit: int = 30, query: str | None = None, directory: ContactDirectory | None = None,
+                   **filters) -> dict:
+        """Fila paginada por cursor, com filtros fechados e contagens compactas.
+
+        `query` (CONNECT-02-C) procura por final do telefone mascarado ou por
+        nome/código de cadastro ELEGÍVEL da marca — e, por nome/código, só
+        acha conversa cuja identidade foi CONFIRMADA por humano. O termo nunca
+        é gravado nem auditado.
+        """
         clean = {}
         for key, value in filters.items():
             if value in (None, ""):
@@ -210,6 +241,14 @@ class ConnectEngine:
             if key not in QUEUE_FILTERS or value not in QUEUE_FILTERS[key]:
                 raise ConnectError("connect_filter_invalid", 422)
             clean[key] = value
+        term = (query or "").strip()
+        if term:
+            if len(term) > SEARCH_MAX or any(0xD800 <= ord(ch) <= 0xDFFF for ch in term):
+                raise ConnectError("connect_search_invalid", 422)
+            digits = re.sub(r"[^0-9]", "", term)
+            hint = digits[-4:] if len(digits) >= 2 and re.fullmatch(r"[0-9 •.\-]+", term) else ""
+            people = tuple(directory.search(tenant, term)) if directory is not None and len(term) >= 2 else ()
+            clean["search"] = (hint, people)
         position = decode_cursor(cursor)
         limit = max(1, min(int(limit), PAGE_MAX))
         now = self.clock()
@@ -218,9 +257,16 @@ class ConnectEngine:
             rows, nxt = tx.page(tenant, clean, position, limit, user_id)
             for c in rows:
                 self._purge_conversation(c, now)
-            return rows, nxt, tx.counts(tenant, user_id)
-        rows, nxt, counts = self._run(op, readonly=True)
-        return {"rows": rows, "next_cursor": encode_cursor(nxt), "counts": counts}
+            return rows, nxt, tx.counts(tenant, user_id), tx.extras(tenant, [c.id for c in rows], user_id)
+        rows, nxt, counts, extras = self._run(op, readonly=True)
+        return {"rows": rows, "next_cursor": encode_cursor(nxt), "counts": counts, "extras": extras}
+
+    def stamp(self, tenant: str, conversation_id: str) -> int:
+        """Versão do agregado: muda a cada mensagem, rascunho, estado ou entrega. Sem conteúdo nem trilha."""
+        version = self._run(lambda tx: tx.stamp(tenant, conversation_id), readonly=True)
+        if version is None:
+            raise ConnectError("conversation_not_found", 404)
+        return version
 
     def contact_context(self, tenant: str, c: Conversation, directory: ContactDirectory,
                         *, identity_visible: bool = True) -> dict:
@@ -346,6 +392,7 @@ class ConnectEngine:
         c.assigned_to = None
         c.flags.add("registrar_revogacao_no_crm")
         self._discard_pending(c, None, now)
+        self._cancel_open(tx, c, HandoffReason.OPT_OUT.value, None, now)
         if tx.suppress(key, HandoffReason.OPT_OUT.value, now):
             self._trail(tx, c, "optout.suppressed", detail=HandoffReason.OPT_OUT.value)
 
@@ -486,24 +533,42 @@ class ConnectEngine:
     def reply(self, tenant: str, conversation_id: str, text: str | None, user_id: str,
               directory: ContactDirectory, draft_id: str | None = None,
               reply_key: uuid.UUID | None = None) -> Message:
-        """Envio por ato humano (texto próprio ou rascunho aprovado)."""
+        """Resposta por ato humano (texto próprio ou rascunho aprovado).
+
+        Grava mensagem + entrega na mesma transação e então tenta entregar
+        uma vez (`dispatch`). Falha, incerteza e reinício são tratados pelo
+        outbox; a chamada nunca reenvia por conta própria.
+        """
         if not user_id:
             raise ConnectError("human_approval_required", 403)
+        if reply_key is None:
+            raise ConnectError("idempotency_key_required", 428)
 
         def op(tx):
             c = self._get(tx, tenant, conversation_id)
             try:
-                return self._reply(tx, c, text, user_id, directory, draft_id, reply_key)
+                msg = self._reply(tx, c, text, user_id, directory, draft_id, reply_key)
             except ConnectError as exc:
                 if exc.code in BLOCK_CODES:
                     raise _Refused(exc, c, user_id) from None
                 raise
+            d = next((x for x in c.deliveries if x.message_id == msg.id), None)
+            return msg, d
         try:
-            return self._run(op)
+            msg, d = self._run(op)
         except _Refused as refused:
             c = refused.c
             self._run(lambda tx: self._trail(tx, c, "reply.blocked", refused.actor, refused.error.code))
             raise refused.error from None
+        if d is not None and d.state == "queued":
+            self.dispatch(tenant, conversation_id, d.id, directory)
+        return msg
+
+    def delivery(self, tenant: str, conversation_id: str, message_id: str) -> Delivery | None:
+        def op(tx):
+            c = self._get(tx, tenant, conversation_id)
+            return next((d for d in c.deliveries if d.message_id == message_id), None)
+        return self._run(op, readonly=True)
 
     def _reply(self, tx, c: Conversation, text, user_id, directory, draft_id, reply_key) -> Message:
         if c.state is S.BLOCKED:
@@ -535,20 +600,198 @@ class ConnectEngine:
         if not text or len(text) > 1000 or any(0xD800 <= ord(char) <= 0xDFFF for char in text):
             raise ConnectError("reply_text_invalid", 422)
         acc = self.account(c.channel, c.account_id)
-        out = OutboundMessage(c.tenant, acc.channel, c.account_id, c.sender_ref, text, user_id, c.id)
-        sent = self.adapters[acc.adapter].send(out)
-        if not sent.ok:
-            raise ConnectError(sent.blocked_reason or "send_failed", 503)
+        adapter = self.adapters[acc.adapter]
+        if not adapter.can_send:   # canal sem envio (Meta pendente): nem entra no outbox
+            raise ConnectError(getattr(adapter, "blocked_reason", None) or "send_failed", 503)
         now = self.clock()
-        msg = Message(_id(), "out", "text", now, text, now + self.retention, user_id, sent.provider_ref,
-                      reply_key, draft_id)
+        msg = Message(_id(), "out", "text", now, text, now + self.retention, user_id, None, reply_key, draft_id)
         c.messages.append(msg)
+        c.deliveries.append(Delivery(_id(), msg.id, user_id, now, now))
         if draft:
             draft.status, draft.decided_by, draft.decided_at = DraftStatus.APPROVED, user_id, now
         self._discard_pending(c, user_id, now)
         c.first_human_reply_at = c.first_human_reply_at or now
         self._trail(tx, c, "message.out", user_id, draft.source if draft else "human_text")
+        self._trail(tx, c, "outbox.queued", user_id)
         return msg
+
+    # ------------------------------------------------------------ outbox
+    def _cancel_open(self, tx, c: Conversation, code: str, actor: str | None, now: datetime) -> None:
+        for d in c.deliveries:
+            if d.state in OUTBOX_OPEN:
+                d.state, d.last_error, d.next_attempt_at, d.lease_until = "cancelled", code, None, None
+                self._trail(tx, c, "outbox.cancelled", actor, code)
+
+    def _find(self, tx, tenant: str, conversation_id: str, delivery_id: str):
+        c = tx.get(tenant, conversation_id)
+        if c is None:
+            return None, None
+        self._purge_conversation(c, self.clock())
+        return c, next((d for d in c.deliveries if d.id == delivery_id), None)
+
+    def _claim(self, tx, tenant: str, conversation_id: str, delivery_id: str, directory: ContactDirectory):
+        """Sob a trava da conversa: decide o que fazer com UM item vencido."""
+        now = self.clock()
+        c, d = self._find(tx, tenant, conversation_id, delivery_id)
+        if d is None or not _due(d, now):
+            return None
+        if d.state == "sending":           # lease vencido: o processo caiu no meio do envio
+            d.state, d.last_error, d.lease_until = "uncertain", "lease_expired", None
+            d.reconcile_attempts, d.next_attempt_at = 0, now
+            self._trail(tx, c, "outbox.uncertain", None, "lease_expired")
+            return ("lookup", d.attempts)
+        if d.state == "uncertain":
+            return ("lookup", d.attempts)
+        msg = next((m for m in c.messages if m.id == d.message_id), None)
+        block = self._outbound_block(tx, c, directory)
+        if block is None and (msg is None or msg.cleared or msg.unreadable or not msg.text):
+            block = "content_unavailable"
+        if block is not None:              # bloqueio vence também na hora de entregar
+            d.state, d.last_error, d.next_attempt_at = "cancelled", block, None
+            self._trail(tx, c, "outbox.cancelled", None, block)
+            return None
+        d.state, d.attempts, d.lease_until, d.next_attempt_at = "sending", d.attempts + 1, now + OUTBOX_LEASE, None
+        acc = self.account(c.channel, c.account_id)
+        out = OutboundMessage(c.tenant, acc.channel, c.account_id, c.sender_ref, msg.text, d.author, c.id,
+                              idempotency_key=d.id)
+        return ("send", d.attempts, acc.adapter, out)
+
+    def _settle(self, tx, tenant, conversation_id, delivery_id, attempt, outcome, code, ref=None):
+        """Grava o resultado da tentativa `attempt` — se ninguém já decidiu por ela."""
+        now = self.clock()
+        c, d = self._find(tx, tenant, conversation_id, delivery_id)
+        if d is None or d.state not in ("sending", "uncertain") or d.attempts != attempt:
+            return d.state if d else None
+        d.lease_until = None
+        if outcome == "ok":
+            d.state, d.provider_ref, d.sent_at, d.next_attempt_at, d.last_error = "sent", ref, now, None, None
+            msg = next((m for m in c.messages if m.id == d.message_id), None)
+            if msg is not None:
+                msg.provider_ref = ref
+            self._trail(tx, c, "outbox.sent", None, code)
+        elif outcome == "retry" and d.attempts % OUTBOX_MAX_ATTEMPTS:
+            d.state, d.last_error, d.next_attempt_at = "retry_wait", code, now + backoff(d.attempts)
+            self._trail(tx, c, "outbox.retry", None, code)
+        elif outcome in ("retry", "fail"):
+            d.state, d.next_attempt_at = "failed", None
+            d.last_error = "attempts_exhausted" if outcome == "retry" else code
+            self._trail(tx, c, "outbox.failed", None, d.last_error)
+        elif outcome == "uncertain":
+            d.state, d.last_error, d.reconcile_attempts, d.next_attempt_at = "uncertain", code, 0, now
+            self._trail(tx, c, "outbox.uncertain", None, code)
+        elif outcome == "unknown":         # consulta sem resposta
+            d.reconcile_attempts += 1
+            if d.reconcile_attempts >= RECONCILE_MAX:
+                d.last_error, d.next_attempt_at = "needs_human", None
+            else:
+                d.next_attempt_at = now + backoff(d.reconcile_attempts)
+        return d.state
+
+    def dispatch(self, tenant: str, conversation_id: str, delivery_id: str,
+                 directory: ContactDirectory) -> str | None:
+        """Uma passada sobre um item: reivindica, envia FORA da transação, grava o resultado."""
+        claim = self._run(lambda tx: self._claim(tx, tenant, conversation_id, delivery_id, directory))
+        if claim is None:
+            return None
+        settle = lambda *a, **k: self._run(lambda tx: self._settle(tx, tenant, conversation_id, delivery_id,  # noqa: E731
+                                                                   *a, **k))
+        attempt = claim[1]
+        if claim[0] == "send":
+            _, _, adapter_name, out = claim
+            try:
+                res = self.adapters[adapter_name].send(out)
+            except DeliveryUncertain as exc:
+                state = settle(attempt, "uncertain", exc.code)
+            except Exception:              # não se sabe se saiu: nunca presumir que não
+                state = settle(attempt, "uncertain", "send_exception")
+            else:
+                if res.ok:
+                    state = settle(attempt, "ok", None, res.provider_ref)
+                else:
+                    state = settle(attempt, "retry" if res.retryable else "fail",
+                                   res.blocked_reason or "send_failed")
+            if state != "uncertain":
+                return state
+        return self._reconcile(tenant, conversation_id, delivery_id, attempt, settle)
+
+    def _reconcile(self, tenant, conversation_id, delivery_id, attempt, settle) -> str | None:
+        """Resultado incerto: pergunta ao provedor pela chave de idempotência. Sem resposta, não reenvia."""
+        def read(tx):
+            c, d = self._find(tx, tenant, conversation_id, delivery_id)
+            if d is None or d.state != "uncertain":
+                return None
+            return self.account(c.channel, c.account_id).adapter
+        adapter_name = self._run(read, readonly=True)
+        if adapter_name is None:
+            return None
+        adapter = self.adapters[adapter_name]
+        try:
+            found = adapter.lookup(delivery_id) if hasattr(adapter, "lookup") else None
+        except Exception:
+            found = None
+
+        def record(tx):
+            c, d = self._find(tx, tenant, conversation_id, delivery_id)
+            if d is None or d.state != "uncertain" or d.attempts != attempt:
+                return d.state if d else None
+            now = self.clock()
+            if found and found[0] == LOOKUP_SENT:
+                self._trail(tx, c, "outbox.reconciled", None, "found_sent")
+                return self._settle(tx, tenant, conversation_id, delivery_id, attempt, "ok", "reconciled", found[1])
+            if found and found[0] == LOOKUP_ABSENT:   # o provedor PROVOU que não chegou: reenvio seguro
+                self._trail(tx, c, "outbox.reconciled", None, "proved_absent")
+                return self._settle(tx, tenant, conversation_id, delivery_id, attempt, "retry", "proved_absent")
+            return self._settle(tx, tenant, conversation_id, delivery_id, attempt, "unknown", None)
+        return self._run(record)
+
+    def dispatch_due(self, directory: ContactDirectory, *, limit: int = 20) -> dict[str, int]:
+        """Despachante: vencidos, lease expirado (reinício) e incertos a reconciliar."""
+        due = self._run(lambda tx: tx.outbox_due(self.clock(), limit), readonly=True)
+        out: dict[str, int] = {}
+        for tenant, cid, did in due:
+            try:
+                state = self.dispatch(tenant, cid, did, directory)
+            except Exception:              # um item não derruba a passada; o próximo ciclo tenta de novo
+                state = "error"
+            key = state or "skipped"
+            out[key] = out.get(key, 0) + 1
+        return out
+
+    def retry_delivery(self, tenant: str, conversation_id: str, delivery_id: str, user_id: str,
+                       directory: ContactDirectory) -> str | None:
+        """Decisão humana sobre falha ou incerteza: reenviar COM A MESMA chave de idempotência."""
+        def op(tx):
+            c, d = self._find(tx, tenant, conversation_id, delivery_id)
+            if c is None:
+                raise ConnectError("conversation_not_found", 404)
+            if c.state is not S.HUMAN_ACTIVE or c.assigned_to != user_id:
+                raise ConnectError("assign_before_reply")
+            if d is None or d.state not in ("failed", "uncertain"):
+                raise ConnectError("delivery_not_retryable")
+            block = self._outbound_block(tx, c, directory)
+            if block:
+                raise ConnectError(block)
+            action = "outbox.resend_confirmed" if d.state == "uncertain" else "outbox.retry"
+            # Ciclo novo de tentativas: o limite é contado módulo OUTBOX_MAX_ATTEMPTS.
+            d.state, d.next_attempt_at, d.last_error, d.reconcile_attempts = "retry_wait", self.clock(), None, 0
+            self._trail(tx, c, action, user_id, "human_decision")
+        self._run(op)
+        return self.dispatch(tenant, conversation_id, delivery_id, directory)
+
+    def cancel_delivery(self, tenant: str, conversation_id: str, delivery_id: str, user_id: str) -> None:
+        def op(tx):
+            c, d = self._find(tx, tenant, conversation_id, delivery_id)
+            if c is None:
+                raise ConnectError("conversation_not_found", 404)
+            # Quem cancela: o responsável pela conversa ativa; fora de atendimento, quem escreveu.
+            owner = c.assigned_to if c.state is S.HUMAN_ACTIVE else (d.author if d else None)
+            if owner != user_id:
+                raise ConnectError("assign_before_reply")
+            if d is None or d.state not in OUTBOX_OPEN:
+                raise ConnectError("delivery_not_cancellable")
+            d.state, d.last_error, d.next_attempt_at = "cancelled", "human_cancel", None
+            self._trail(tx, c, "outbox.cancelled", user_id, "human_cancel")
+        self._run(op)
 
     # ------------------------------------------------------------ memória por contato
     def remember(self, tenant: str, conversation_id: str, key: str, value: str, user_id: str):
@@ -621,6 +864,7 @@ class ConnectEngine:
             for d in c.drafts:
                 d.text, d.cleared, d.unreadable = "", "erased", False
             self._discard_pending(c, user_id, now)
+            self._cancel_open(tx, c, "erased", user_id, now)
             tx.prefs_delete(tenant, c.sender_ref)
             tx.record_erasure(_sender_key(c), now, user_id)
             c.erased_at = now
@@ -654,7 +898,17 @@ def _content_state(item) -> str:
     return "present" if item.text else "absent"
 
 
-def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool = True) -> dict:
+def _delivery(d: Delivery | None) -> dict | None:
+    if d is None:
+        return None
+    return {"id": d.id, "state": d.state, "attempts": d.attempts, "error": d.last_error,
+            "next_attempt_at": d.next_attempt_at.isoformat() if d.next_attempt_at else None,
+            "sent_at": d.sent_at.isoformat() if d.sent_at else None,
+            "needs_human": d.state == "failed" or (d.state == "uncertain" and d.next_attempt_at is None)}
+
+
+def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool = True,
+              extras: dict | None = None, person: dict | None = None, kb: KnowledgeBase | None = None) -> dict:
     """Formato da API/demonstração. Nunca expõe sender_ref completo nem identificador bruto."""
     pending = [d for d in c.drafts if d.status is DraftStatus.PENDING]
     identity = c.identity if identity_visible else IdentityLookup(IdentityStatus.UNKNOWN)
@@ -666,8 +920,14 @@ def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool =
            "handoff_reason": c.handoff_reason.value if c.handoff_reason else None,
            "flags": sorted(c.flags),
            "last_inbound_at": c.last_inbound_at.isoformat() if c.last_inbound_at else None,
-           "pending_drafts": len(pending)}
+           "pending_drafts": len(pending), "stamp": c.version}
+    if extras is not None:
+        out["unread"] = extras.get("unread", 0)
+        out["delivery_attention"] = extras.get("attention", 0)
+    if person is not None:
+        out["person"] = person
     if detail:
+        by_msg = {d.message_id: d for d in c.deliveries}
         # Sugestão só para o operador conferir antes de confirmar — nunca prova.
         out["suggested_person_id"] = (identity.person_id
                                       if identity.status is IdentityStatus.SUGGESTED else None)
@@ -676,7 +936,10 @@ def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool =
                             "text": (m.text.value if isinstance(m.text, UntrustedText) else m.text),
                             "untrusted": m.direction == "in",
                             "expired": m.text is None,
-                            "content": _content_state(m)} for m in c.messages]
+                            "content": _content_state(m),
+                            "delivery": _delivery(by_msg.get(m.id)) if m.direction == "out" else None}
+                           for m in c.messages]
         out["drafts"] = [{"id": d.id, "text": d.text, "source": d.source, "status": d.status.value,
+                          "intent": kb.intent_of(d.source) if kb else None,
                           "content": _content_state(d)} for d in c.drafts]
     return out

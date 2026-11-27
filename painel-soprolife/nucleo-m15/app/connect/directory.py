@@ -31,7 +31,9 @@ class ContactDirectory(Protocol):
     def policy(self, tenant: str, person_id: str) -> ContactPolicy: ...
     def exists(self, tenant: str, person_id: str) -> bool: ...
     # CONNECT-02-B — rótulo para o atendente conferir: só cadastros elegíveis.
-    def describe(self, tenant: str, person_ids: list[str]) -> list[dict]: ...
+    def describe(self, tenant: str, person_ids: list[str], limit: int = 10) -> list[dict]: ...
+    # CONNECT-02-C — busca por nome/código, só entre cadastros elegíveis da marca.
+    def search(self, tenant: str, term: str, limit: int = 50) -> list[str]: ...
 
 
 def _classify(ids: list[str]) -> IdentityLookup:
@@ -130,15 +132,39 @@ class CoreDirectory:
         return any(value and SIM_PHONE.fullmatch(value) for value in phones)
 
 
-    def describe(self, tenant: str, person_ids: list[str]) -> list[dict]:
+    def describe(self, tenant: str, person_ids: list[str], limit: int = 10) -> list[dict]:
         from ..models import Person
         out = []
-        for person_id in person_ids[:10]:
+        for person_id in person_ids[:limit]:
             if not self.exists(tenant, person_id):
                 continue
             p = self.db.get(Person, person_id)
             out.append({"id": p.id, "public_code": p.public_code, "nome": p.nome_completo})
         return out
+
+
+    def search(self, tenant: str, term: str, limit: int = 50) -> list[str]:
+        """IDs de cadastros ELEGÍVEIS (mesma regra de `exists`) por código público ou nome.
+
+        Nome compara com `nome_normalizado` (sem acento, minúsculo); código é
+        prefixo. Nada é registrado: o termo não vai para log nem trilha.
+        """
+        from ..models import Person
+        self._scope(tenant, [])
+        folded = _fold(term)
+        if len(folded) < 2:
+            return []
+        like = "%" + folded.replace("\\", "").replace("%", "").replace("_", "") + "%"
+        rows = self.db.scalars(select(Person.id).where(
+            Person.arquivado.is_(False), Person.arquivado_em.is_(None),
+            or_(Person.nome_normalizado.like(like), Person.public_code.ilike(term.strip().upper() + "%")),
+        ).limit(limit * 2)).all()
+        return [i for i in rows if self.exists(tenant, i)][:limit]
+
+
+def _fold(text: str) -> str:
+    from ..normalize import normalize_name   # mesma regra que grava `nome_normalizado`
+    return normalize_name(text)
 
 
 class FixtureDirectory:
@@ -158,5 +184,10 @@ class FixtureDirectory:
     def exists(self, tenant: str, person_id: str) -> bool:
         return any(person_id in ids for ids in self._contacts.get(tenant, {}).values())
 
-    def describe(self, tenant: str, person_ids: list[str]) -> list[dict]:
-        return [{"id": i, "public_code": i, "nome": i} for i in person_ids if self.exists(tenant, i)]
+    def describe(self, tenant: str, person_ids: list[str], limit: int = 10) -> list[dict]:
+        return [{"id": i, "public_code": i, "nome": i} for i in person_ids[:limit] if self.exists(tenant, i)]
+
+    def search(self, tenant: str, term: str, limit: int = 50) -> list[str]:
+        folded = _fold(term)
+        ids = sorted({i for ids in self._contacts.get(tenant, {}).values() for i in ids})
+        return [i for i in ids if folded and folded in _fold(i)][:limit]

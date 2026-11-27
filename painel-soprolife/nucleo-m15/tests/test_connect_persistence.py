@@ -273,7 +273,7 @@ def test_content_is_only_ciphertext_and_trail_has_no_content(backend):
     cid, = deliver(ce, EMPTY, text_=f"Queria agendar {MARK}")["conversations"]
     ce.assign("soprolife", cid, uid)
     c = ce.get("soprolife", cid)
-    ce.reply("soprolife", cid, None, uid, EMPTY, draft_id=c.drafts[0].id)
+    ce.reply("soprolife", cid, None, uid, EMPTY, draft_id=c.drafts[0].id, reply_key=uuid.uuid4())
     ce.remember("soprolife", cid, "melhor_horario", "tarde", uid)
     s.rollback()
     blobs = [r.content_ct for r in s.scalars(select(ConnectMessage))] + \
@@ -302,7 +302,7 @@ def test_wrong_key_makes_content_unavailable_not_visible(backend):
     uid, = users(s, 1)
     other.assign("soprolife", cid, uid)
     with pytest.raises(ConnectError, match="draft_content_unavailable"):
-        other.reply("soprolife", cid, None, uid, EMPTY, draft_id=c.drafts[0].id)
+        other.reply("soprolife", cid, None, uid, EMPTY, draft_id=c.drafts[0].id, reply_key=uuid.uuid4())
     # A chave certa continua lendo: nada foi sobrescrito pela leitura falha.
     c, _ = engine_for(s, clock).open("soprolife", cid, None)
     assert c.messages[0].text.value == f"Olá {MARK}"
@@ -440,7 +440,7 @@ def test_blocks_and_consents_are_read_at_reply_time_and_never_written(backend):
     ce.assign("soprolife", cid, uid)
     policies[pid] = ContactPolicy(do_not_contact=True)
     with pytest.raises(ConnectError, match="do_not_contact"):
-        ce.reply("soprolife", cid, "Olá", uid, directory)
+        ce.reply("soprolife", cid, "Olá", uid, directory, reply_key=uuid.uuid4())
     assert count(s, AuditLog, AuditLog.acao == "connect.reply.blocked", AuditLog.entidade_id == cid) == 1
     assert (count(s, Consent), count(s, Person)) == before
     c = ce.get("soprolife", cid)

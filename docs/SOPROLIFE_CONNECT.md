@@ -90,7 +90,13 @@ mesma conversa. Instagram e chat começam como `unknown`.
 Triagem determinística; não é LLM, não envia, não diagnostica, não prescreve.
 O opt-out bloqueia mesmo quando a mesma mensagem sinaliza urgência, que
 continua visível na fila. Os demais sinais seguem a ordem urgência,
-clínica, instrução suspeita, pedido de humano, agendamento e geral.
+clínica, instrução suspeita, pedido de humano, tópicos e geral. Tópicos
+(CONNECT-02-C), em precedência: valores/convênio, telemedicina, horários de
+funcionamento, unidades/domicílio e agendamento — "quanto custa a
+teleconsulta?" é valor; urgência vence qualquer tópico. Sem entrada aprovada
+para o tópico na marca, não há rascunho. A base recusa texto aprovado que
+afirme fato operacional (preço, endereço, horário, CEP, número além do 192):
+a Soprana nunca inventa e o texto encaminha ao atendente.
 Urgência, clínica, mídia e instrução suspeita encaminham ao atendimento
 humano ou sinalizam a conversa já assumida. Rascunho só de entrada
 `approved` (maior versão; `draft` e
@@ -126,7 +132,12 @@ rota. Conversa de outra marca devolve 404. Respostas bem-sucedidas usam
 | `GET /conversations/{id}` | operacional | mensagens (marcadas `untrusted`), rascunhos, memória, sugestão e `contact_context`: identidade, cadastro sugerido/confirmado (código público e nome de cadastro **elegível** da marca), candidatos de telefone compartilhado, consentimento/`nao_contatar`/arquivamento, supressão, `reply_block` e fim da janela de 24 h. Nunca telefone completo |
 | `POST /conversations/{id}/handoff` | operacional | transferir para humano |
 | `POST /conversations/{id}/assign` | operacional | assumir |
-| `POST /conversations/{id}/reply` | operacional | texto próprio ou `draft_id`. Se ambos forem informados, o texto precisa corresponder ao rascunho. `Idempotency-Key` opcional (UUID) reapresenta o recibo para o mesmo autor, conversa e pedido com conteúdo ainda disponível. Reuso divergente devolve 409 |
+| `POST /conversations/{id}/reply` | operacional | texto próprio ou `draft_id`. Se ambos forem informados, o texto precisa corresponder ao rascunho. `Idempotency-Key` (UUID) **obrigatória** (428 sem ela); reuso igual reapresenta o recibo, divergente devolve 409. Grava mensagem + entrega no outbox na mesma transação e tenta entregar uma vez; devolve `delivery` (§3C) |
+| `POST /inbox/search` | operacional | mesma fila de `GET /inbox`, filtros no corpo + `q` (≤ 60): final do telefone mascarado ou nome/código de cadastro **elegível** com identidade **confirmada**. POST para que nome nunca vá a URL/log |
+| `GET /conversations/{id}/stamp` | operacional | só a versão do agregado (muda com mensagem, rascunho, estado ou entrega); sem conteúdo e sem trilha |
+| `POST /conversations/{id}/deliveries/{d}/retry` | operacional (responsável) | decisão humana sobre entrega `failed` ou `uncertain`: reenvia com a **mesma** chave de idempotência, revalidando bloqueios |
+| `POST /conversations/{id}/deliveries/{d}/cancel` | operacional (responsável/autor) | cancela entrega em fila, espera, falha ou incerta |
+| `POST /sim/faults` | admin | só simulação: enfileira falhas nas próximas tentativas (`transient`, `reject`, `timeout_before`, `timeout_after`, `timeout_unknown`) |
 | `POST /conversations/{id}/identity` | operacional | confirmar pessoa **existente** |
 | `POST /conversations/{id}/memory` | operacional | preferência por chave e valor de vocabulário fechado |
 | `POST /conversations/{id}/resolve` | operacional | encerrar |
@@ -176,6 +187,51 @@ lista/detalhe com “voltar” abaixo de 820 px.
   aleatórias 0600, 40 conversas fictícias de `nucleo-m15/scripts/connect_seed_sintetico.py`).
 - **Teste de navegador:** `scripts/test-connect-inbox-browser.cjs` (Chromium +
   Firefox, `PLAYWRIGHT_MODULE`, `M15_TEST_PYTHON`).
+
+## 3C. Polimento, atualização automática e outbox (CONNECT-02-C)
+
+**Interface.** Sem cabeçalho nem seletor de marca próprios: a marca entra no
+seletor de caixa (“SoproLife · WhatsApp”, “EEGLife · Todos os canais”, só
+para quem tem acesso). Indicadores clicáveis são os filtros (Todas, Urgentes
+abertas, Aguardando sem responsável, Comigo, Não lidas, Bloqueadas,
+Encerradas; `state=open|waiting` e `unread=1` no servidor) e “Entregas a
+revisar” aparece quando há falha/incerteza. A caixa ocupa a altura da janela
+(`--cx-h`) com rolagem interna por coluna; lista mais larga com nome do
+cadastro confirmado; busca; painel do contato recolhível (coluna no desktop,
+gaveta abaixo de 1180 px, preferência separada larga/estreita); compositor
+fixo; contador de não lidas por atendente (`connect_read_marks`, marcado ao
+abrir). No celular a caixa desconta a barra fixa do topo.
+
+**Atualização automática.** A cada 5 s a fila é relida com os mesmos filtros,
+busca e quantidade carregada (rolagem preservada) e a conversa aberta só é
+recarregada quando `/stamp` muda — texto digitado (também guardado em memória
+por conversa), foco, seleção do texto e rolagem do histórico ficam como
+estavam. Pausa com a aba oculta, fora da seção Connect e sem sessão (nada vai
+ao servidor). Nada é persistido no navegador.
+
+**Outbox transacional** (`connect_outbox`, migration aditiva `c271127obx`).
+A entrega faz parte do agregado da conversa: nasce na transação da resposta e
+só muda sob a trava da conversa, então dois despachantes nunca enviam o mesmo
+item. O id da entrega é a chave de idempotência no provedor.
+
+| Estado | Significado |
+|---|---|
+| `queued` | gravado com a mensagem; a requisição tenta uma vez logo após o commit |
+| `sending` | reivindicado, com lease de 60 s; o envio acontece FORA da transação |
+| `retry_wait` | recusa transitória (antes de aceitar); backoff 5 s, 10 s, 20 s… até 5 min; 5 tentativas por ciclo |
+| `sent` | aceito (`provider_ref`); terminal (trigger no PostgreSQL) |
+| `failed` | recusa definitiva ou tentativas esgotadas; humano reenvia (novo ciclo) ou cancela |
+| `uncertain` | timeout/erro depois de enviar, ou lease vencido (processo caiu). Consulta o provedor pela chave: achou ⇒ `sent`; provou ausência ⇒ `retry_wait`; não sabe (3 consultas) ⇒ `needs_human`. **Nunca reenvia às cegas** |
+| `cancelled` | bloqueio que surgiu depois (opt-out, janela de 24 h, conteúdo indisponível), eliminação do contato ou humano; terminal |
+
+Toda passada revalida bloqueios e consentimento antes de enviar. Despachante:
+thread na API com `M15_CONNECT_OUTBOX_WORKER=true` (padrão false;
+`M15_CONNECT_OUTBOX_POLL_SECONDS`, 2) ou `python -m app.cli connect despachar
+[--laco]`. Recusado em prod. Trilha `connect.outbox.*` só com códigos.
+Reinício: itens `queued`/`retry_wait` são enviados pelo processo novo; item
+`sending` com lease vencido vira `uncertain`. O provedor simulado lembra
+entregas só no próprio processo — depois de reinício ele “não sabe”, e a
+decisão é humana.
 
 ## 3A. Persistência (CONNECT-02-A)
 
@@ -270,12 +326,15 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 - **CONNECT-02-A** (feito): persistência PostgreSQL isolada, cifra, retenção,
   eliminação com lápide, restauração, auditoria canônica.
 - **CONNECT-02-B** (feito): caixa de entrada unificada simulada (§3B).
+- **CONNECT-02-C** (feito): polimento, atualização automática, não lidas,
+  busca, outbox transacional e Soprana por tópicos (§3C).
 - Agendamento do expurgo (timer systemd) — só após decisão de prazos.
 - **CONNECT-03** adaptador WhatsApp real **em leitura**: reaproveitar o receptor
   `w141126wa` como fonte (ou adaptador gêmeo com o mesmo HMAC/limites), após
   perfil completo, verificação, número, app publicado e decisão de coexistência.
 - **CONNECT-04** Soprana com LLM sob a mesma guarda; sem dado pessoal no prompt.
-- **CONNECT-05** envio real com aprovação humana; templates Meta a partir dos
+- **CONNECT-05** envio real com aprovação humana sobre o outbox da 02-C
+  (adaptador real precisa implementar `lookup` por chave de idempotência); templates Meta a partir dos
   cinco modelos do CRM; custo e consentimento `concedido` para proativos.
 - **CONNECT-06** Instagram Messaging e chat do site.
 - **CONNECT-07** integração com agenda/financeiro (leitura) e MCP próprio

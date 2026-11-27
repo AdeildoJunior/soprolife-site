@@ -30,8 +30,12 @@ from app.db import get_sessionmaker  # noqa: E402
 from app.ids import allocate_public_code  # noqa: E402
 from app.models import Consent, EegEnrollment, Person, PersonContact  # noqa: E402
 
-FILLER = ["Bom dia, tudo bem?", "Olá! Vocês atendem sábado?", "Boa tarde", "Oi, gostaria de informações",
-          "Qual o valor da espirometria?", "Preciso remarcar", "Obrigado pelo retorno", "Vocês fazem domiciliar?"]
+# CONNECT-02-C — cobre os tópicos da Soprana (unidades, horários, preços,
+# agendamento, telemedicina) e saudações genéricas; a urgência está no roteiro.
+FILLER = ["Bom dia, tudo bem?", "Olá! Vocês abrem sábado?", "Boa tarde", "Oi, gostaria de informações",
+          "Qual o valor da espirometria?", "Preciso remarcar", "Obrigado pelo retorno", "Vocês fazem domiciliar?",
+          "Vocês fazem teleconsulta?", "Aceitam convênio?", "Onde fica a unidade mais perto?",
+          "Até que horas vocês atendem?", "Tem vaga para espirometria amanhã?", "Dá para fazer consulta por vídeo?"]
 
 
 def person(session, n: int, phone: str, **extra) -> str:
@@ -77,6 +81,8 @@ def main() -> int:
         ("sim-soprolife-wa", "whatsapp", "+552100009106", "Olá, gostaria de remarcar", 15),
         ("sim-soprolife-ig", "instagram", "sim-ig-0001", "Vocês atendem em Ipanema?", 20),
         ("sim-soprolife-web", "webchat", "sim-web-0001", "Qual o horário de funcionamento?", 25),
+        ("sim-soprolife-wa", "whatsapp", "+552100009107", "Quanto custa a consulta? Meu pai está com dor no peito", 2),
+        ("sim-soprolife-web", "webchat", "sim-web-0002", "Vocês fazem teleconsulta com pneumologista?", 18),
         ("sim-eeglife-wa", "whatsapp", "+552100009201", "Queria agendar um eletroencefalograma", 4),
         ("sim-eeglife-wa", "whatsapp", "+552100009202", "Bom dia, vocês atendem criança?", 30),
     ]

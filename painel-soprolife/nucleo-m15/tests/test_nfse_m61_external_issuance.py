@@ -336,8 +336,8 @@ def test_the_head_is_the_m61_revision(tmp_path, monkeypatch):
     # Funil prospectivo: head aditiva; guardas e cadeia fiscal preservadas.
     # WhatsApp: new additive head, existing fiscal/EEG chain unchanged.
     # CONNECT-02-A: head aditiva (tabelas connect_*), cadeia abaixo intacta.
-    assert script.get_heads() == ["c271126cnx"]
-    assert script.get_revision("c271126cnx").down_revision == "e231126msol"
+    assert script.get_heads() == ["c271127obx"]
+    assert script.get_revision("c271127obx").down_revision == "c271126cnx"
     assert script.get_revision("e231126msol").down_revision == "c191126cc2"
     assert script.get_revision("c191126cc2").down_revision == "a191126direct"
     assert script.get_revision("a191126direct").down_revision == "u181126ux"

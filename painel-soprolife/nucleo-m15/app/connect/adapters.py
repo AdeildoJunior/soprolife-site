@@ -27,8 +27,9 @@ import hmac
 import re
 from typing import Protocol
 
-from .contracts import (Channel, ChannelAccount, EventKind, InboundEvent, OutboundMessage,
-                        ParsedInbound, SendResult, TransientIdentity, UntrustedText)
+from .contracts import (LOOKUP_ABSENT, LOOKUP_SENT, Channel, ChannelAccount, DeliveryUncertain, EventKind,
+                        InboundEvent, OutboundMessage, ParsedInbound, SendResult, TransientIdentity,
+                        UntrustedText)
 
 
 class AdapterError(Exception):
@@ -48,6 +49,8 @@ class ChannelAdapter(Protocol):
     def verify(self, body: bytes, headers: dict[str, str]) -> None: ...
     def parse(self, payload: dict, account: ChannelAccount) -> list[ParsedInbound]: ...
     def send(self, message: OutboundMessage) -> SendResult: ...
+    # CONNECT-02-C — reconciliação: (LOOKUP_SENT, ref) | (LOOKUP_ABSENT, None) | None (não sabe).
+    def lookup(self, idempotency_key: str) -> tuple[str, str | None] | None: ...
 
 
 def keyed_digest(key: bytes, purpose: str, value: str) -> str:
@@ -59,6 +62,13 @@ SIM_IGSID = re.compile(r"^sim-ig-[0-9]{4}$")
 SIM_SESSION = re.compile(r"^sim-web-[0-9]{4}$")
 SIM_TYPES = frozenset({"text", "image", "audio", "document"})
 MAX_EVENTS = 50
+# Falhas simuladas de ENTREGA (CONNECT-02-C), consumidas uma por tentativa:
+# transient       recusa antes de aceitar (retry com backoff)
+# reject          recusa definitiva
+# timeout_before  timeout; a mensagem NÃO chegou (a consulta prova ausência)
+# timeout_after   timeout; a mensagem CHEGOU (a consulta acha a entrega)
+# timeout_unknown timeout sem rastro: a consulta não sabe — decisão humana
+SIM_FAULTS = frozenset({"transient", "reject", "timeout_before", "timeout_after", "timeout_unknown"})
 
 
 class SimulatedAdapter:
@@ -75,6 +85,12 @@ class SimulatedAdapter:
         self._identity_key = identity_key
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self.sent_count = 0
+        # "Provedor" simulado, por processo: entregas por chave de idempotência
+        # (reenvio com a mesma chave não duplica) e tentativas que comprovadamente
+        # não chegaram. Fora disso, a consulta responde "não sei".
+        self._delivered: dict[str, str] = {}
+        self._absent: set[str] = set()
+        self.faults: list[str] = []
 
     # -- autenticação dos bytes originais -------------------------------
     def sign(self, body: bytes) -> str:
@@ -149,11 +165,45 @@ class SimulatedAdapter:
             ), ident))
         return out
 
+    def inject_faults(self, faults: list[str]) -> None:
+        if len(faults) > 10 or any(f not in SIM_FAULTS for f in faults):
+            raise AdapterError("simulation_fault_invalid", 422)
+        self.faults.extend(faults)
+
     def send(self, message: OutboundMessage) -> SendResult:
         if not message.approved_by:
             return SendResult(False, blocked_reason="human_approval_required")
+        key = message.idempotency_key
+        if key and key in self._delivered:      # idempotência do provedor
+            return SendResult(True, provider_ref=self._delivered[key])
+        fault = self.faults.pop(0) if self.faults else None
+        if fault == "transient":
+            if key:
+                self._absent.add(key)
+            return SendResult(False, blocked_reason="provider_unavailable", retryable=True)
+        if fault == "reject":
+            if key:
+                self._absent.add(key)
+            return SendResult(False, blocked_reason="provider_rejected")
+        if fault in ("timeout_before", "timeout_unknown"):
+            if key and fault == "timeout_before":
+                self._absent.add(key)
+            raise DeliveryUncertain("send_timeout")
         self.sent_count += 1
-        return SendResult(True, provider_ref=f"sim-out-{self.sent_count:04d}")
+        ref = f"sim-out-{self.sent_count:04d}"
+        if key:
+            self._delivered[key] = ref
+            self._absent.discard(key)
+        if fault == "timeout_after":
+            raise DeliveryUncertain("send_timeout")
+        return SendResult(True, provider_ref=ref)
+
+    def lookup(self, idempotency_key: str) -> tuple[str, str | None] | None:
+        if idempotency_key in self._delivered:
+            return LOOKUP_SENT, self._delivered[idempotency_key]
+        if idempotency_key in self._absent:
+            return LOOKUP_ABSENT, None
+        return None
 
 
 class MetaPendingAdapter:
@@ -172,3 +222,6 @@ class MetaPendingAdapter:
 
     def send(self, message: OutboundMessage) -> SendResult:
         return SendResult(False, blocked_reason=self.blocked_reason)
+
+    def lookup(self, idempotency_key: str) -> tuple[str, str | None] | None:
+        return None

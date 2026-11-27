@@ -139,13 +139,38 @@ class OutboundMessage:
     text: str = field(repr=False)
     approved_by: str        # user_id humano; obrigatório — não existe envio automático
     conversation_id: str
+    # CONNECT-02-C — chave de idempotência do PROVEDOR (id do item do outbox):
+    # a mesma chave nunca gera duas entregas num provedor que a respeite.
+    idempotency_key: str | None = None
 
 
 @dataclass(frozen=True)
 class SendResult:
+    """Resultado de uma tentativa.
+
+    - `ok`: o provedor aceitou;
+    - `retryable`: recusou ANTES de aceitar (ex.: 429/5xx sem aceite) — pode
+      tentar de novo com backoff;
+    - nenhum dos dois: recusa definitiva (`blocked_reason`).
+    Resultado INCERTO (timeout, conexão caída depois do envio) não é um
+    `SendResult`: o adaptador levanta `DeliveryUncertain`.
+    """
     ok: bool
     provider_ref: str | None = None
     blocked_reason: str | None = None
+    retryable: bool = False
+
+
+class DeliveryUncertain(Exception):
+    """Não se sabe se o provedor recebeu. Nunca reenviar às cegas."""
+
+    def __init__(self, code: str = "send_timeout"):
+        super().__init__(code)
+        self.code = code
+
+
+# Consulta ao provedor pela chave de idempotência (reconciliação).
+LOOKUP_SENT, LOOKUP_ABSENT = "sent", "absent"
 
 
 @dataclass(frozen=True)

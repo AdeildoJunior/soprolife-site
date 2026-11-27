@@ -37,7 +37,8 @@ fi
 set -a; . "$ENVFILE"; set +a
 export M15_ENV=dev M15_CONNECT_ENABLED=true M15_CONNECT_CONTENT_KEY_ACTIVE=v1 \
        M15_DATABASE_URL="sqlite:///$WORK/connect-demo.db" M15_API_HOST=127.0.0.1 M15_API_PORT=$API_PORT \
-       M15_SESSION_COOKIE_PATH=/painel-soprolife PYTHONDONTWRITEBYTECODE=1
+       M15_SESSION_COOKIE_PATH=/painel-soprolife PYTHONDONTWRITEBYTECODE=1 \
+       M15_CONNECT_OUTBOX_WORKER=true
 
 cd "$CORE"
 if [ ! -f "$WORK/connect-demo.db" ]; then

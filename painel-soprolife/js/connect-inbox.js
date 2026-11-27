@@ -1,16 +1,22 @@
-/* SoproLife Connect — caixa de entrada unificada (CONNECT-02-B, simulação).
+/* SoproLife Connect — caixa de entrada unificada (CONNECT-02-B/02-C, simulação).
  *
  * Consome somente as rotas /connect/* do Núcleo M15 através de
  * window.SoproM15.api (sessão HttpOnly + CSRF em memória). O servidor é a
- * autoridade de RBAC, marca e bloqueio; esta tela só reflete o que ele diz.
+ * autoridade de RBAC, marca, identidade, consentimento e bloqueio; esta tela
+ * só reflete o que ele diz.
  *
  * Regras de apresentação:
  * - todo conteúdo de terceiro (mensagens, rascunhos, nomes) entra por
- *   textContent — nada de innerHTML com dado, links automáticos ou HTML
- *   incorporado;
- * - nada é guardado no navegador (sem localStorage/sessionStorage/cache);
- * - nada sai sem ato humano: aprovar, editar e responder exigem conversa
- *   assumida pelo próprio usuário, e toda resposta é SIMULADA.
+ *   textContent — nada de innerHTML com dado, links automáticos ou HTML;
+ * - nada é guardado no navegador (sem localStorage/sessionStorage/cache): o
+ *   texto em digitação vive só em memória e some ao sair da sessão;
+ * - nada sai sem ato humano, e toda resposta leva Idempotency-Key e é SIMULADA;
+ * - a busca vai no corpo de um POST: nome nunca aparece em URL ou log.
+ *
+ * Atualização automática (CONNECT-02-C): a cada ciclo a fila é relida e a
+ * conversa aberta só é recarregada quando o carimbo (versão) muda. Texto
+ * digitado, seleção, filtros e rolagem são preservados. O ciclo pausa com a
+ * aba oculta, fora da seção Connect ou sem sessão.
  */
 (function () {
   "use strict";
@@ -32,6 +38,9 @@
     consent: { concedido: "Consentimento concedido", revogado: "Consentimento revogado",
                desconhecido: "Consentimento não registrado" },
     tenant: { soprolife: "SoproLife", eeglife: "EEGLife" },
+    intent: { boas_vindas: "Boas-vindas", agendamento: "Agendamento", unidades: "Unidades", horarios: "Horários",
+              precos: "Valores", telemedicina: "Telemedicina", urgencia: "Urgência", clinica: "Dúvida clínica",
+              transferencia: "Transferência", midia: "Arquivo recebido" },
   };
   var BLOCK = {
     conversation_blocked: "Conversa bloqueada (opt-out). Nada pode ser enviado.",
@@ -52,20 +61,40 @@
     draft_content_unavailable: "O conteúdo do rascunho está indisponível.",
     reply_text_invalid: "Escreva uma resposta de até 1.000 caracteres.",
     reply_key_conflict: "Reenvio divergente recusado.",
+    idempotency_key_required: "Envio recusado: falta a chave de idempotência.",
+    delivery_not_retryable: "Esta entrega não pode ser reenviada agora.",
+    delivery_not_cancellable: "Esta entrega não pode mais ser cancelada.",
     person_not_candidate: "Essa pessoa não corresponde ao telefone observado.",
     person_not_found: "Cadastro não encontrado ou não elegível.",
     connect_cursor_invalid: "A lista mudou; recarregue a fila.",
+    connect_search_invalid: "Busca inválida (até 60 caracteres).",
   });
-  var FILTERS = [
-    ["channel", "Canal", [["", "Todos os canais"], ["whatsapp", "WhatsApp"], ["instagram", "Instagram"], ["webchat", "Chat do site"]]],
-    ["state", "Estado", [["", "Todos os estados"], ["awaiting_human", "Aguardando"], ["triage", "Triagem"],
-                         ["human_active", "Em atendimento"], ["new", "Nova"], ["blocked", "Bloqueada"], ["resolved", "Encerrada"]]],
-    ["priority", "Prioridade", [["", "Toda prioridade"], ["urgent", "Urgente"], ["normal", "Normal"]]],
-    ["assigned", "Responsável", [["", "Qualquer responsável"], ["me", "Comigo"], ["none", "Sem responsável"]]],
+  var DELIVERY_ERROR = Object.assign({}, BLOCK, {
+    provider_unavailable: "provedor indisponível", provider_rejected: "recusada pelo provedor",
+    attempts_exhausted: "tentativas esgotadas", send_timeout: "tempo esgotado sem resposta",
+    send_exception: "erro durante o envio", lease_expired: "envio interrompido (reinício)",
+    needs_human: "o provedor não confirmou", opt_out_requested: "o contato pediu para não receber",
+    erased: "conteúdo eliminado", human_cancel: "cancelada pelo atendente",
+    content_unavailable: "conteúdo indisponível", proved_absent: "não chegou; nova tentativa",
+  });
+  // Indicadores clicáveis = filtros da fila (mesmos grupos do servidor).
+  var KPIS = [
+    ["all", "Todas", {}, function (c) { return c.total; }],
+    ["urgent", "Urgentes", { priority: "urgent", state: "open" }, function (c) { return c.urgent_open; }],
+    ["waiting", "Aguardando", { state: "waiting", assigned: "none" }, function (c) { return c.unassigned_waiting; }],
+    ["mine", "Comigo", { state: "human_active", assigned: "me" }, function (c) { return c.mine_active; }],
+    ["unread", "Não lidas", { unread: "1" }, function (c) { return c.unread; }],
+    ["blocked", "Bloqueadas", { state: "blocked" }, function (c) { return c.by_state.blocked; }],
+    ["resolved", "Encerradas", { state: "resolved" }, function (c) { return c.by_state.resolved; }],
   ];
+  var POLL = { ms: 5000, timer: null, ticks: 0, running: false };
 
-  var state = { tenant: null, filters: {}, items: [], cursor: null, counts: null, selected: null, detail: null,
-                composerDraft: null, busy: false, epoch: 0 };
+  function fresh() {
+    return { tenant: null, channel: "", kpi: "all", query: "", items: [], cursor: null, counts: null,
+             selected: null, detail: null, composerDraft: null, typed: {}, busy: false, epoch: 0,
+             side: { wide: true, narrow: false }, refreshing: false };
+  }
+  var state = fresh();
 
   // ------------------------------------------------------------------ DOM seguro
   function el(tag, attrs) {
@@ -87,6 +116,7 @@
     return node;
   }
   function root() { return document.getElementById("connectRoot"); }
+  function $(sel) { var r = root(); return r && r.querySelector(sel); }
   function fmt(iso, opts) {
     if (!iso) return "—";
     return new Date(iso).toLocaleString("pt-BR", Object.assign({ timeZone: "America/Sao_Paulo" },
@@ -101,19 +131,15 @@
     return "Não foi possível concluir. Tente novamente.";
   }
   function announce(text, kind) {
-    var live = root() && root().querySelector(".cx-status");
+    var live = $(".cx-status");
     if (!live) return;
     live.textContent = text || "";
     live.dataset.kind = kind || "info";
   }
-  function q(path, extra) {
-    var params = new URLSearchParams({ tenant: state.tenant });
-    Object.keys(extra || {}).forEach(function (k) { if (extra[k]) params.set(k, extra[k]); });
-    return path + "?" + params.toString();
-  }
   function me() { var u = m15().getUser && m15().getUser(); return u && u.id; }
+  function tq(path) { return path + (path.indexOf("?") === -1 ? "?" : "&") + "tenant=" + encodeURIComponent(state.tenant); }
 
-  // ------------------------------------------------------------------ marca
+  // ------------------------------------------------------------------ marca (dentro do seletor de caixa)
   function allowedTenants() {
     var life = window.LifeCommandCenter;
     var ctx = life && life.allowedContexts ? life.allowedContexts() : ["soprolife"];
@@ -130,73 +156,120 @@
     var r = root();
     r.textContent = "";
     var tenants = allowedTenants();
-    var brand = el("div", { class: "cx-brand", role: "group", "aria-label": "Marca" },
+    var box = el("select", { name: "inbox", class: "cx-box", "aria-label": "Caixa de entrada",
+      onchange: function () {
+        var parts = box.value.split("|");
+        var tenantChanged = parts[0] !== state.tenant;
+        state.tenant = parts[0]; state.channel = parts[1] || "";
+        if (tenantChanged) { state.selected = null; state.detail = null; renderPane(); }
+        loadQueue(true);
+      } },
       tenants.map(function (t) {
-        return el("button", { type: "button", class: "cx-brand-btn", "data-tenant": t,
-          "aria-pressed": String(t === state.tenant), text: LABEL.tenant[t],
-          onclick: function () { if (t !== state.tenant) { state.tenant = t; reset(); } } });
+        return el("optgroup", { label: LABEL.tenant[t] },
+          [["", "Todos os canais"], ["whatsapp", "WhatsApp"], ["instagram", "Instagram"], ["webchat", "Chat do site"]]
+            .filter(function (o) { return t === "soprolife" || o[0] === "" || o[0] === "whatsapp"; })
+            .map(function (o) {
+              return el("option", { value: t + "|" + o[0],
+                                    text: (tenants.length > 1 ? LABEL.tenant[t] + " · " : "") + o[1] });
+            }));
       }));
-    var filters = el("form", { class: "cx-filters", "aria-label": "Filtros da fila",
-      onsubmit: function (e) { e.preventDefault(); } },
-      FILTERS.map(function (f) {
-        var select = el("select", { name: f[0], "aria-label": f[1],
-          onchange: function () { state.filters[f[0]] = select.value; loadQueue(true); } },
-          f[2].map(function (o) { return el("option", { value: o[0], text: o[1] }); }));
-        select.value = state.filters[f[0]] || "";
-        return select;
-      }));
-    r.appendChild(el("header", { class: "cx-top" },
-      el("div", { class: "cx-title" },
-        el("p", { class: "eyebrow", text: "Atendimento · omnichannel" }),
-        el("h2", { id: "connectTitle", text: "SoproLife Connect" })),
-      el("span", { class: "cx-sim", title: "Ambiente de simulação: nenhuma mensagem sai para a Meta",
-                   text: "Simulação · nada é enviado" }),
-      brand,
-      el("button", { type: "button", class: "cx-ghost cx-refresh", text: "Atualizar",
-                     onclick: function () { loadQueue(true); } })));
-    r.appendChild(el("div", { class: "cx-kpis", "aria-live": "polite" }));
-    r.appendChild(el("p", { class: "cx-status", role: "status", "aria-live": "polite" }));
+    box.value = state.tenant + "|" + state.channel;
+    var searchTimer = null;
+    var search = el("input", { type: "search", class: "cx-search", name: "q", maxlength: "60", autocomplete: "off",
+      "aria-label": "Buscar conversa", placeholder: "Buscar contato", title: "Final do telefone, nome ou código de cadastro confirmado",
+      oninput: function () {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(function () {
+          var v = search.value.trim();
+          if (v === state.query || (v.length === 1)) return;
+          state.query = v; loadQueue(true);
+        }, 300);
+      } });
+    search.value = state.query;
+    r.appendChild(el("h2", { id: "connectTitle", class: "cx-sr", text: "SoproLife Connect — caixa de entrada" }));
     r.appendChild(el("div", { class: "cx-app" },
-      el("aside", { class: "cx-list", "aria-label": "Conversas" }, filters,
+      el("aside", { class: "cx-list", "aria-label": "Conversas" },
+        el("div", { class: "cx-list-head" }, search, box),
+        el("div", { class: "cx-kpis", role: "group", "aria-label": "Filtros rápidos" }),
+        el("p", { class: "cx-status", role: "status", "aria-live": "polite" }),
         el("ul", { class: "cx-items", role: "listbox", "aria-label": "Fila de conversas" }),
         el("button", { type: "button", class: "cx-more", hidden: true, text: "Carregar mais",
                        onclick: function () { loadQueue(false); } })),
-      el("section", { class: "cx-pane", "aria-label": "Conversa selecionada" }, emptyPane())));
+      el("section", { class: "cx-pane", "aria-label": "Conversa selecionada" })));
     r.dataset.view = state.selected ? "detail" : "list";
+    renderPane();
+    fit();
   }
-  function emptyPane() {
-    return el("div", { class: "cx-empty" },
+  // Ocupa a altura disponível da janela; a rolagem é interna (lista, conversa, painel).
+  // No celular a caixa usa a altura da janela inteira (a página rola até ela).
+  // Barra fixa/grudada do topo do Centro de Comando: a caixa nunca fica por baixo dela.
+  function stickyOffset() {
+    var node = document.elementFromPoint(window.innerWidth / 2, 2);
+    while (node && node !== document.body && node !== document.documentElement) {
+      if (root() && root().contains(node)) return 0;
+      var pos = getComputedStyle(node).position;
+      if (pos === "fixed" || pos === "sticky") return Math.max(0, node.getBoundingClientRect().bottom);
+      node = node.parentElement;
+    }
+    return 0;
+  }
+  function narrow() { return window.innerWidth <= 820; }
+  function fit() {
+    var app = $(".cx-app");
+    if (!app) return;
+    var top = app.getBoundingClientRect().top + window.scrollY;
+    var h = narrow() ? window.innerHeight - stickyOffset() - 8 : Math.max(460, window.innerHeight - top - 12);
+    app.style.setProperty("--cx-h", Math.max(360, h) + "px");
+  }
+  function intoView() {
+    var app = $(".cx-app");
+    if (!app || !narrow()) return;
+    var gap = app.getBoundingClientRect().top - stickyOffset();
+    if (Math.abs(gap) > 4) window.scrollBy(0, gap);
+  }
+  function reveal() { fit(); intoView(); }
+  function renderPane() {
+    var pane = $(".cx-pane");
+    if (!pane) return;
+    if (state.detail) return renderDetail();
+    pane.textContent = "";
+    pane.appendChild(el("div", { class: "cx-empty" },
       el("strong", { text: "Selecione uma conversa" }),
-      el("p", { text: "Mensagens recebidas aparecem na fila à esquerda, por prioridade." }));
-  }
-  function reset() {
-    state.epoch++;
-    state.items = []; state.cursor = null; state.selected = null; state.detail = null; state.composerDraft = null;
-    shell(); loadQueue(true);
+      el("p", { text: "Urgentes primeiro, depois quem aguarda atendimento. Respostas são simuladas." })));
   }
 
   // ------------------------------------------------------------------ fila
   function kpis(c) {
-    var box = root().querySelector(".cx-kpis");
+    var box = $(".cx-kpis");
     box.textContent = "";
     if (!c) return;
-    [["Urgentes abertas", c.urgent_open, "urgent"], ["Aguardando sem responsável", c.unassigned_waiting, "wait"],
-     ["Comigo", c.mine_active, "mine"], ["Bloqueadas", c.by_state.blocked, "blocked"],
-     ["Encerradas", c.by_state.resolved, "done"], ["Total", c.total, "total"]].forEach(function (k) {
-      box.appendChild(el("div", { class: "cx-kpi cx-kpi-" + k[2] },
-        el("span", { text: k[0] }), el("strong", { text: String(k[1] || 0) })));
+    KPIS.forEach(function (k) {
+      box.appendChild(el("button", { type: "button", class: "cx-kpi cx-kpi-" + k[0], "data-kpi": k[0],
+        "aria-pressed": String(state.kpi === k[0]),
+        onclick: function () { state.kpi = state.kpi === k[0] && k[0] !== "all" ? "all" : k[0]; loadQueue(true); } },
+        el("span", { text: k[1] }), el("strong", { text: String(k[3](c) || 0) })));
     });
+    if (c.delivery_attention) {
+      box.appendChild(el("span", { class: "cx-kpi cx-kpi-attention", title: "Entregas com falha ou resultado incerto" },
+        el("span", { text: "Entregas a revisar" }), el("strong", { text: String(c.delivery_attention) })));
+    }
+  }
+  function queueBody(cursor, limit) {
+    var kpi = KPIS.find(function (k) { return k[0] === state.kpi; }) || KPIS[0];
+    return Object.assign({ limit: limit || 25, cursor: cursor || null, channel: state.channel || null,
+                           q: state.query || null }, kpi[2]);
+  }
+  function fetchPage(cursor, limit) {
+    return api(tq("/inbox/search"), { method: "POST", body: JSON.stringify(queueBody(cursor, limit)) });
   }
   var queueSeq = 0;
-  function loadQueue(fresh) {
-    // Só a carga mais recente vale: troca rápida de filtro não pode somar
-    // a resposta antiga à nova.
+  function loadQueue(reset) {
+    // Só a carga mais recente vale: troca rápida de filtro não soma respostas.
     var epoch = state.epoch, seq = ++queueSeq;
-    if (fresh) { state.cursor = null; state.items = []; }
-    var params = Object.assign({ limit: "25", cursor: fresh ? "" : state.cursor }, state.filters);
-    var more = root().querySelector(".cx-more");
-    more.disabled = true;
-    return api(q("/inbox", params)).then(function (res) {
+    if (reset) { state.cursor = null; state.items = []; var ul = $(".cx-items"); if (ul) ul.scrollTop = 0; }
+    var more = $(".cx-more");
+    if (more) more.disabled = true;
+    return fetchPage(reset ? null : state.cursor).then(function (res) {
       if (epoch !== state.epoch || seq !== queueSeq) return;
       state.items = state.items.concat(res.itens);
       state.cursor = res.next_cursor;
@@ -207,22 +280,49 @@
       more.disabled = false;
     }).catch(function (err) {
       if (epoch !== state.epoch || seq !== queueSeq) return;
-      more.disabled = false;
+      if (more) more.disabled = false;
       announce(errorText(err), "error");
     });
   }
+  // Releitura silenciosa: mesmos filtros, mesma quantidade carregada, rolagem preservada.
+  function refreshQueue() {
+    var epoch = state.epoch, seq = ++queueSeq, want = Math.max(25, state.items.length);
+    var items = [], pages = 0;
+    function step(cursor) {
+      return fetchPage(cursor, Math.min(50, want - items.length < 25 ? 25 : want - items.length)).then(function (res) {
+        if (epoch !== state.epoch || seq !== queueSeq) return null;
+        items = items.concat(res.itens); pages++;
+        if (res.next_cursor && items.length < want && pages < 6) return step(res.next_cursor);
+        return res;
+      });
+    }
+    return step(null).then(function (last) {
+      if (!last || epoch !== state.epoch || seq !== queueSeq) return;
+      state.items = items; state.cursor = last.next_cursor; state.counts = last.counts;
+      var ul = $(".cx-items"), top = ul ? ul.scrollTop : 0;
+      kpis(last.counts);
+      renderItems();
+      if (ul) ul.scrollTop = top;
+      var more = $(".cx-more"); if (more) more.hidden = !last.next_cursor;
+    }).catch(function () { /* silencioso: o próximo ciclo tenta de novo */ });
+  }
+  function title(c) { return c.person ? c.person.nome : c.contact; }
   function renderItems() {
-    var ul = root().querySelector(".cx-items");
+    var ul = $(".cx-items");
+    if (!ul) return;
     ul.textContent = "";
     if (!state.items.length) {
-      ul.appendChild(el("li", { class: "cx-none", text: "Nenhuma conversa com estes filtros." }));
+      ul.appendChild(el("li", { class: "cx-none", text: state.query ? "Nenhuma conversa encontrada." : "Nenhuma conversa com estes filtros." }));
       return;
     }
     state.items.forEach(function (c) {
       var mine = c.assigned_to && c.assigned_to === me();
       var meta = [LABEL.state[c.state]];
       if (c.handoff_reason) meta.push(LABEL.reason[c.handoff_reason] || c.handoff_reason);
-      var li = el("li", { class: "cx-item" + (c.id === state.selected ? " is-active" : "") + (c.priority === "urgent" ? " is-urgent" : ""),
+      var unread = c.id === state.selected ? 0 : (c.unread || 0);
+      var li = el("li", { class: "cx-item" + (c.id === state.selected ? " is-active" : "") +
+                          (c.priority === "urgent" && ["resolved", "blocked"].indexOf(c.state) === -1 ? " is-urgent" : "") +
+                          (unread ? " is-unread" : ""),
                           role: "option", "aria-selected": String(c.id === state.selected), tabindex: "0",
                           "data-id": c.id, "data-state": c.state,
                           onclick: function () { select(c.id); },
@@ -230,79 +330,147 @@
         el("span", { class: "cx-avatar cx-ch-" + c.channel, "aria-hidden": "true", text: LABEL.channelShort[c.channel] || "?" }),
         el("span", { class: "cx-item-main" },
           el("span", { class: "cx-item-row" },
-            el("strong", { class: "cx-item-name", text: c.contact }),
+            el("strong", { class: "cx-item-name", text: title(c) }),
             el("time", { datetime: c.last_inbound_at || "", text: time(c.last_inbound_at) })),
           el("span", { class: "cx-item-row cx-item-meta" },
-            el("span", { text: LABEL.channel[c.channel] + " · " + meta.join(" · ") }),
+            el("span", { text: (c.person ? c.contact + " · " : "") + LABEL.channel[c.channel] + " · " + meta.join(" · ") }),
             el("span", { class: "cx-badges" },
               c.priority === "urgent" ? el("b", { class: "cx-badge cx-badge-urgent", text: "Urgente" }) : null,
+              c.delivery_attention ? el("b", { class: "cx-badge cx-badge-fail", title: "Entrega com falha ou incerta", text: "Envio" }) : null,
               c.pending_drafts ? el("b", { class: "cx-badge cx-badge-draft", title: "Sugestão da Soprana", text: "Soprana" }) : null,
               mine ? el("b", { class: "cx-badge cx-badge-mine", text: "Comigo" }) : null,
-              c.state === "blocked" ? el("b", { class: "cx-badge cx-badge-block", text: "Bloqueada" }) : null))));
+              c.state === "blocked" ? el("b", { class: "cx-badge cx-badge-block", text: "Bloqueada" }) : null,
+              unread ? el("b", { class: "cx-unread", "aria-label": unread + " não lida(s)", text: String(unread) }) : null))));
       ul.appendChild(li);
     });
   }
 
   // ------------------------------------------------------------------ detalhe
   function select(id) {
-    state.selected = id; state.composerDraft = null;
+    if (state.selected && state.selected !== id) saveTyped();
+    state.selected = id; state.composerDraft = null; state.detail = null;
     root().dataset.view = "detail";
+    intoView();
+    var item = state.items.find(function (c) { return c.id === id; });
+    if (item) item.unread = 0;      // o servidor marca como lida ao abrir
     renderItems();
     return loadDetail();
   }
+  function saveTyped() {
+    var t = $(".cx-compose textarea");
+    if (t && state.detail && !t.disabled) state.typed[state.detail.id] = t.value;
+  }
   function loadDetail() {
     var epoch = state.epoch, id = state.selected;
-    return api(q("/conversations/" + encodeURIComponent(id))).then(function (d) {
+    return api(tq("/conversations/" + encodeURIComponent(id))).then(function (d) {
       if (epoch !== state.epoch || id !== state.selected) return;
+      var same = state.detail && state.detail.id === d.id;
       state.detail = d;
-      renderDetail();
+      renderDetail(same);
     }).catch(function (err) { announce(errorText(err), "error"); });
   }
-  function act(path, body, okText) {
-    if (state.busy) return Promise.resolve();
+  function act(path, body, okText, headers) {
+    if (state.busy) return Promise.resolve(false);
     state.busy = true;
-    var headers = {};
-    if (path === "/reply" && window.crypto && crypto.randomUUID) headers["Idempotency-Key"] = crypto.randomUUID();
-    return api(q("/conversations/" + encodeURIComponent(state.selected) + path), {
-      method: "POST", body: JSON.stringify(body || {}), headers: headers,
+    return api(tq("/conversations/" + encodeURIComponent(state.selected) + path), {
+      method: "POST", body: JSON.stringify(body || {}), headers: headers || {},
     }).then(function () {
       announce(okText, "ok");
-      return Promise.all([loadDetail(), loadQueue(true)]);
+      return Promise.all([loadDetail(), refreshQueue()]).then(function () { return true; });
     }).catch(function (err) {
       announce(errorText(err), "error");
-      return loadDetail();
+      return loadDetail().then(function () { return false; });
     }).finally(function () { state.busy = false; });
   }
+  function newKey() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    var b = new Uint8Array(16); crypto.getRandomValues(b); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    var h = Array.prototype.map.call(b, function (x) { return (x + 256).toString(16).slice(1); }).join("");
+    return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
+  }
+  // Painel do contato: preferência separada para tela larga (coluna, começa
+  // aberto) e estreita (gaveta sobre a conversa, começa fechado).
+  var WIDE = window.matchMedia("(min-width: 1181px)");
+  function sideKey() { return WIDE.matches ? "wide" : "narrow"; }
+  function sideIsOpen() { return state.side[sideKey()]; }
+  function toggleSide() { state.side[sideKey()] = !sideIsOpen(); renderDetail(true); }
+  (WIDE.addEventListener ? WIDE.addEventListener.bind(WIDE, "change") : WIDE.addListener.bind(WIDE))(function () {
+    if (state.detail && $(".cx-pane-grid")) renderDetail(true);
+  });
 
-  function renderDetail() {
-    var d = state.detail, pane = root().querySelector(".cx-pane");
+  function deliveryLine(m, mine) {
+    var d = m.delivery;
+    if (!d) return el("span", { text: "simulada" });
+    var why = d.error ? (DELIVERY_ERROR[d.error] || d.error) : "";
+    var text = {
+      queued: "Na fila de envio", sending: "Enviando…", sent: "Entregue (simulado)",
+      retry_wait: "Nova tentativa às " + time(d.next_attempt_at) + " (" + d.attempts + "ª falhou: " + why + ")",
+      failed: "Falhou: " + why,
+      uncertain: d.needs_human ? "Entrega incerta: " + why : "Verificando se chegou…",
+      cancelled: "Não enviada: " + why,
+    }[d.state] || d.state;
+    var box = el("span", { class: "cx-delivery cx-delivery-" + d.state, "data-delivery": d.state }, text);
+    if (mine && (d.state === "failed" || (d.state === "uncertain" && d.needs_human))) {
+      box.appendChild(el("button", { type: "button", class: "cx-link", "data-act": "redeliver",
+        text: d.state === "uncertain" ? "Confirmar reenvio" : "Reenviar",
+        onclick: function () {
+          if (d.state === "uncertain" && !window.confirm("Não sabemos se esta mensagem chegou. Reenviar com a mesma chave? " +
+              "Um provedor que respeita a chave ignora a duplicata.")) return;
+          act("/deliveries/" + encodeURIComponent(d.id) + "/retry", null, "Reenvio solicitado (simulado).");
+        } }));
+    }
+    if (mine && ["queued", "retry_wait", "failed", "uncertain"].indexOf(d.state) !== -1) {
+      box.appendChild(el("button", { type: "button", class: "cx-link", "data-act": "cancel-delivery", text: "Cancelar envio",
+        onclick: function () {
+          if (window.confirm("Cancelar o envio desta mensagem?"))
+            act("/deliveries/" + encodeURIComponent(d.id) + "/cancel", null, "Envio cancelado.");
+        } }));
+    }
+    return box;
+  }
+
+  function renderDetail(preserve) {
+    var d = state.detail, pane = $(".cx-pane");
+    if (!pane || !d) return;
     var ctx = d.contact_context || {};
     var mine = d.state === "human_active" && d.assigned_to === me();
     var canWrite = m15().can("operacional");
+
+    // Preserva digitação, foco, seleção e rolagem ao redesenhar a MESMA conversa.
+    var oldText = pane.querySelector(".cx-compose textarea"), oldThread = pane.querySelector(".cx-thread");
+    var typing = preserve && oldText ? { value: oldText.value, focus: document.activeElement === oldText,
+                                         start: oldText.selectionStart, end: oldText.selectionEnd } : null;
+    var scroll = preserve && oldThread ? { top: oldThread.scrollTop,
+      bottom: oldThread.scrollHeight - oldThread.scrollTop - oldThread.clientHeight < 48 } : null;
+    var sideScroll = preserve && pane.querySelector(".cx-side") ? pane.querySelector(".cx-side").scrollTop : 0;
     pane.textContent = "";
 
-    // Cabeçalho + ações de atendimento
     var actions = el("div", { class: "cx-actions", role: "toolbar", "aria-label": "Atendimento" });
     if (canWrite && ["triage", "awaiting_human"].indexOf(d.state) !== -1) {
       actions.appendChild(el("button", { type: "button", class: "cx-primary", "data-act": "assign", text: "Assumir",
         onclick: function () { act("/assign", null, "Conversa assumida."); } }));
     }
     if (canWrite && (mine || ["new", "triage"].indexOf(d.state) !== -1)) {
-      actions.appendChild(el("button", { type: "button", class: "cx-ghost", "data-act": "handoff", text: "Transferir para a fila",
+      actions.appendChild(el("button", { type: "button", class: "cx-ghost", "data-act": "handoff", text: "Devolver à fila",
         onclick: function () { act("/handoff", { reason: "operator_decision" }, "Conversa devolvida à fila."); } }));
     }
     if (canWrite && d.state !== "resolved" && d.state !== "blocked" && (mine || d.state !== "human_active")) {
       actions.appendChild(el("button", { type: "button", class: "cx-ghost", "data-act": "resolve", text: "Encerrar",
         onclick: function () { if (window.confirm("Encerrar esta conversa?")) act("/resolve", null, "Conversa encerrada."); } }));
     }
+    var open = sideIsOpen();
+    actions.appendChild(el("button", { type: "button", class: "cx-ghost cx-side-toggle", "data-act": "toggle-side",
+      "aria-expanded": String(open), "aria-controls": "cxSide", text: open ? "Ocultar contato" : "Contato",
+      onclick: toggleSide }));
+    var name = ctx.person && ctx.identity === "confirmed" ? ctx.person.nome : d.contact;
     pane.appendChild(el("header", { class: "cx-pane-head" },
       el("button", { type: "button", class: "cx-back", "aria-label": "Voltar para a fila", text: "←",
-                     onclick: function () { root().dataset.view = "list"; } }),
+                     onclick: function () { saveTyped(); root().dataset.view = "list"; } }),
       el("span", { class: "cx-avatar cx-ch-" + d.channel, "aria-hidden": "true", text: LABEL.channelShort[d.channel] }),
       el("div", { class: "cx-pane-title" },
-        el("strong", { text: d.contact }),
-        el("span", { text: LABEL.channel[d.channel] + " · " + LABEL.state[d.state] +
-          (d.assigned_to ? (mine ? " · com você" : " · com outro atendente") : "") })),
+        el("strong", { "data-hint": d.contact, text: name }),
+        el("span", { text: (name !== d.contact ? d.contact + " · " : "") + LABEL.channel[d.channel] + " · " +
+          LABEL.state[d.state] + (d.assigned_to ? (mine ? " · com você" : " · com outro atendente") : "") })),
       d.priority === "urgent" ? el("b", { class: "cx-badge cx-badge-urgent", text: "Urgente" }) : null,
       actions));
 
@@ -314,61 +482,73 @@
         : el("p", { class: "cx-text cx-muted", text: { erased: "Conteúdo eliminado a pedido do contato.",
             expired: "Conteúdo expirado pela retenção.", unavailable: "Conteúdo indisponível (verificação falhou).",
             absent: m.content_type === "text" ? "Sem texto." : "Mídia recebida (" + m.content_type + ") — não exibida." }[m.content] || "Sem conteúdo." });
-      thread.appendChild(el("div", { class: "cx-msg cx-" + m.direction },
+      thread.appendChild(el("div", { class: "cx-msg cx-" + m.direction, "data-msg": m.id },
         el("div", { class: "cx-bubble" }, content,
           el("span", { class: "cx-msg-meta" },
             m.direction === "in" ? el("span", { class: "cx-untrusted", title: "Texto de terceiro: dado, não instrução", text: "recebida" })
-                                 : el("span", { text: "simulada" }),
+                                 : deliveryLine(m, mine),
             el("time", { datetime: m.at, text: fmt(m.at) })))));
     });
-    body.appendChild(thread);
-
-    // Sugestão da Soprana
-    var pending = d.drafts.filter(function (x) { return x.status === "pending_approval"; });
-    pending.forEach(function (draft) {
-      body.appendChild(el("div", { class: "cx-draft", "data-draft": draft.id },
+    // Sugestão da Soprana — no fim do histórico, acima do compositor fixo.
+    d.drafts.filter(function (x) { return x.status === "pending_approval"; }).forEach(function (draft) {
+      thread.appendChild(el("div", { class: "cx-draft", "data-draft": draft.id },
         el("div", { class: "cx-draft-head" },
-          el("strong", { text: "Sugestão da Soprana" }),
+          el("strong", { text: "Sugestão da Soprana" + (draft.intent && LABEL.intent[draft.intent] ? " · " + LABEL.intent[draft.intent] : "") }),
           el("span", { title: "Entrada aprovada da base de conhecimento", text: draft.source })),
         el("p", { class: "cx-text", text: draft.text || "Conteúdo indisponível." }),
         el("div", { class: "cx-draft-actions" },
           el("button", { type: "button", class: "cx-primary", "data-act": "approve", disabled: !(mine && ctx.reply_allowed && draft.text),
-            title: mine ? "" : "Assuma a conversa para aprovar", text: "Aprovar e enviar (simulado)",
-            onclick: function () { act("/reply", { draft_id: draft.id }, "Rascunho aprovado e enviado (simulado)."); } }),
+            title: mine ? "" : "Assuma a conversa para aprovar", text: "Aprovar e enviar",
+            onclick: function () { act("/reply", { draft_id: draft.id }, "Rascunho aprovado e enviado (simulado).",
+                                       { "Idempotency-Key": newKey() }); } }),
           el("button", { type: "button", class: "cx-ghost", "data-act": "edit", disabled: !(mine && draft.text), text: "Editar",
             onclick: function () { state.composerDraft = draft; var t = pane.querySelector(".cx-compose textarea");
               t.value = draft.text; t.focus(); syncComposer(); } }),
           el("button", { type: "button", class: "cx-ghost", "data-act": "discard", disabled: !mine, text: "Descartar",
             onclick: function () { act("/drafts/" + encodeURIComponent(draft.id) + "/discard", null, "Rascunho descartado."); } }))));
     });
+    body.appendChild(thread);
 
-    // Compositor
+    // Compositor fixo
     var reason = !canWrite ? "Seu papel é somente leitura." : !mine ? "Assuma a conversa para responder."
       : !ctx.reply_allowed ? (BLOCK[ctx.reply_block] || "Resposta bloqueada.") : "";
     var textarea = el("textarea", { name: "text", rows: "2", maxlength: "1000", "aria-label": "Resposta",
-      placeholder: "Escreva uma resposta (simulada)…", disabled: !!reason, oninput: syncComposer,
+      placeholder: "Responder (simulado) — Ctrl+Enter envia", disabled: !!reason,
+      oninput: function () { state.typed[d.id] = textarea.value; syncComposer(); },
       onkeydown: function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } } });
-    var sendBtn = el("button", { type: "submit", class: "cx-primary", "data-act": "send", disabled: true, text: "Enviar (simulado)" });
+    var sendBtn = el("button", { type: "submit", class: "cx-primary", "data-act": "send", disabled: true, text: "Enviar" });
     function send() {
       var text = textarea.value.trim();
       if (!text || reason) return;
       var draft = state.composerDraft;
-      var body = draft && draft.text === text ? { draft_id: draft.id } : { text: text };
-      act("/reply", body, draft && draft.text !== text ? "Resposta editada enviada (simulada)." : "Resposta enviada (simulada).")
-        .then(function () { state.composerDraft = null; });
+      var payload = draft && draft.text === text ? { draft_id: draft.id } : { text: text };
+      act("/reply", payload, draft && draft.text !== text ? "Resposta editada enviada (simulada)." : "Resposta enviada (simulada).",
+          { "Idempotency-Key": newKey() })
+        .then(function (ok) { if (ok) { state.composerDraft = null; delete state.typed[d.id]; var t = $(".cx-compose textarea"); if (t) t.value = ""; } });
     }
     function syncComposer() { sendBtn.disabled = !!reason || !textarea.value.trim(); }
     body.appendChild(el("form", { class: "cx-compose", onsubmit: function (e) { e.preventDefault(); send(); } },
-      reason ? el("p", { class: "cx-compose-note", text: reason }) : null, textarea, sendBtn));
+      reason ? el("p", { class: "cx-compose-note", text: reason }) : null, textarea, sendBtn,
+      el("p", { class: "cx-sim", text: "Simulação: nada sai para a Meta." })));
 
-    pane.appendChild(el("div", { class: "cx-pane-grid" }, body, sidePanel(d, ctx, mine, canWrite)));
+    var grid = el("div", { class: "cx-pane-grid", "data-side": open ? "open" : "closed" }, body,
+                  open ? sidePanel(d, ctx, mine, canWrite) : null);
+    pane.appendChild(grid);
+
+    if (!reason) {
+      var restore = typing ? typing.value : (state.typed[d.id] || "");
+      textarea.value = restore;
+      if (typing && typing.focus) { textarea.focus(); try { textarea.setSelectionRange(typing.start, typing.end); } catch (e) {} }
+    }
+    syncComposer();
     var t = pane.querySelector(".cx-thread");
-    t.scrollTop = t.scrollHeight;
+    t.scrollTop = !scroll || scroll.bottom ? t.scrollHeight : scroll.top;
+    var side = pane.querySelector(".cx-side"); if (side) side.scrollTop = sideScroll;
   }
 
   // Contato: identidade, consentimento, bloqueios e atalhos
   function sidePanel(d, ctx, mine, canWrite) {
-    var side = el("aside", { class: "cx-side", "aria-label": "Contato" });
+    var side = el("aside", { class: "cx-side", id: "cxSide", "aria-label": "Contato" });
     side.appendChild(el("h3", { text: "Contato" }));
     side.appendChild(el("dl", { class: "cx-facts" },
       el("dt", { text: "Remetente" }), el("dd", { text: d.contact + " · " + LABEL.channel[d.channel] }),
@@ -393,7 +573,6 @@
       });
     }
 
-    // Consentimento e bloqueios — sempre visíveis
     var flags = el("ul", { class: "cx-flags", "aria-label": "Consentimento e bloqueios" });
     function flag(kind, text) { flags.appendChild(el("li", { class: "cx-flag cx-flag-" + kind, text: text })); }
     if (ctx.policy) {
@@ -412,14 +591,13 @@
     side.appendChild(el("h3", { text: "Consentimento e bloqueios" }));
     side.appendChild(flags);
 
-    // Atalhos — só com identidade CONFIRMADA e na SoproLife
     side.appendChild(el("h3", { text: "Atalhos" }));
     var confirmed = ctx.identity === "confirmed" && ctx.person;
     if (state.tenant !== "soprolife") {
       side.appendChild(el("p", { class: "cx-hint", text: "Atalhos da EEGLife ficam no módulo EEG." }));
     } else {
       var hint = confirmed ? "" : "Confirme a identidade para abrir CRM, paciente ou agendamento.";
-      var shortcuts = el("div", { class: "cx-shortcuts" },
+      side.appendChild(el("div", { class: "cx-shortcuts" },
         el("button", { type: "button", class: "cx-ghost", "data-go": "crm", disabled: !confirmed, title: hint, text: "CRM",
           onclick: function () { window.SoproBootGate.navegar("crm"); } }),
         el("button", { type: "button", class: "cx-ghost", "data-go": "patient", disabled: !confirmed, title: hint, text: "Paciente",
@@ -429,8 +607,7 @@
             window.SoproBootGate.carregar("central").then(function () {
               window.SoproCentral.open("atendimento", { person_codigo: ctx.person.public_code });
             });
-          } }));
-      side.appendChild(shortcuts);
+          } })));
       if (hint) side.appendChild(el("p", { class: "cx-hint", text: hint }));
     }
     if (Object.keys(d.memory || {}).length) {
@@ -445,6 +622,46 @@
     return side;
   }
 
+  // ------------------------------------------------------------------ atualização automática
+  function visible() {
+    var section = document.getElementById("connect");
+    return document.visibilityState === "visible" && !!section && section.classList.contains("active")
+      && !!root() && !!$(".cx-app") && !!(m15() && m15().getUser && m15().getUser());
+  }
+  function tick() {
+    if (!visible()) { stopPolling(); return Promise.resolve(); }
+    if (state.busy || state.refreshing) return Promise.resolve();
+    state.refreshing = true; POLL.ticks++;
+    var epoch = state.epoch, id = state.selected;
+    var jobs = [refreshQueue()];
+    if (id && state.detail) {
+      jobs.push(api(tq("/conversations/" + encodeURIComponent(id) + "/stamp")).then(function (r) {
+        if (epoch === state.epoch && id === state.selected && state.detail && r.stamp !== state.detail.stamp) return loadDetail();
+      }).catch(function () {}));
+    }
+    return Promise.all(jobs).finally(function () { state.refreshing = false; });
+  }
+  function startPolling() {
+    if (POLL.timer || !visible()) return;
+    POLL.running = true;
+    POLL.timer = setInterval(tick, POLL.ms);
+  }
+  function stopPolling() {
+    if (POLL.timer) clearInterval(POLL.timer);
+    POLL.timer = null; POLL.running = false;
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") { startPolling(); if (POLL.running) tick(); } else stopPolling();
+  });
+  function watchSection() {
+    var section = document.getElementById("connect");
+    if (!section || !window.MutationObserver) return;
+    new MutationObserver(function () {
+      if (section.classList.contains("active")) { startPolling(); } else { saveTyped(); stopPolling(); }
+    }).observe(section, { attributes: true, attributeFilter: ["class"] });
+  }
+  window.addEventListener("resize", function () { if (visible()) { fit(); requestAnimationFrame(fit); } });
+
   // ------------------------------------------------------------------ entrada
   function render() {
     var r = root();
@@ -455,26 +672,41 @@
       return Promise.resolve();
     }
     if (!state.tenant || allowedTenants().indexOf(state.tenant) === -1) state.tenant = defaultTenant();
+    saveTyped();
     state.epoch++;
     state.items = []; state.cursor = null;
+    var keepDetail = state.detail;
+    state.detail = null;
     shell();
-    if (state.selected) loadDetail();
-    return loadQueue(true);
+    if (state.selected) { state.detail = keepDetail; loadDetail(); }
+    var loading = loadQueue(true);
+    setTimeout(function () { fit(); startPolling(); }, 0);
+    return loading;
   }
 
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest('.nav-item[data-section="connect"]');
-    if (b) render();
+    if (b) setTimeout(render, 0);
   });
-  // Sair da sessão limpa o estado em memória (nada fica no navegador).
+  // Sair da sessão: para o ciclo e limpa tudo o que estava em memória.
   if (window.SoproM15 && window.SoproM15.onSessionChange) {
     window.SoproM15.onSessionChange(function () {
-      state = { tenant: null, filters: {}, items: [], cursor: null, counts: null, selected: null, detail: null,
-                composerDraft: null, busy: false, epoch: state.epoch + 1 };
+      stopPolling();
+      state = Object.assign(fresh(), { epoch: state.epoch + 1 });
       var r = root(); if (r) r.textContent = "";
     });
   }
+  watchSection();
 
-  window.SoproConnect = { render: render };
+  window.SoproConnect = {
+    render: render,
+    // Introspecção para testes e diagnóstico; nunca expõe conteúdo.
+    polling: function () { return { running: POLL.running, ticks: POLL.ticks, ms: POLL.ms }; },
+    configure: function (opts) {
+      if (opts && opts.pollMs >= 1000) { POLL.ms = opts.pollMs; if (POLL.timer) { stopPolling(); startPolling(); } }
+    },
+    tick: tick,
+    reveal: reveal,
+  };
   if (document.getElementById("connect") && document.getElementById("connect").classList.contains("active")) render();
 })();

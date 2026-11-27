@@ -9,7 +9,23 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-27 (CONNECT-02-B caixa de entrada do Connect; base `77c8a5f`).
+Última atualização: 2026-11-27 (CONNECT-02-C outbox e atualização automática do Connect; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-02-C) — 27/11/2026
+
+Outbox transacional persistente (`connect_outbox`, migration aditiva
+`c271127obx`, head nova; `connect_read_marks` para não lidas): resposta e
+entrega na mesma transação, `Idempotency-Key` obrigatória (428), envio fora
+da transação sob lease, backoff, recuperação após reinício e resultado
+incerto reconciliado por consulta ao provedor — sem resposta, decisão humana,
+nunca reenvio cego. Despachante opcional na API
+(`M15_CONNECT_OUTBOX_WORKER`, padrão false) ou `app.cli connect despachar`.
+Tela sem cabeçalho/seletor próprios, indicadores clicáveis como filtros,
+busca por POST, painel recolhível, compositor fixo, não lidas e atualização
+automática por carimbo (`/stamp`) que preserva digitação, seleção, filtros e
+rolagem e pausa fora da tela. Soprana distingue unidades, horários, valores,
+agendamento e telemedicina sem afirmar fatos não aprovados; urgência vence.
+Contrato §3C em [SoproLife Connect](SOPROLIFE_CONNECT.md).
 
 ## SoproLife Connect (CONNECT-02-B) — 27/11/2026
 
