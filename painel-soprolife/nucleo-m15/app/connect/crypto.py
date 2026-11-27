@@ -32,7 +32,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 AAD_PREFIX = "connect.content.v1"
 NONCE_LEN = 12
 _VERSION = re.compile(r"^v[0-9]{1,4}$")
-KINDS = frozenset({"message", "draft", "preference", "address"})
+KINDS = frozenset({"message", "draft", "preference", "address", "history"})
 
 
 class ContentUnavailable(Exception):

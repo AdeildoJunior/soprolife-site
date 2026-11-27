@@ -478,3 +478,13 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 ### CONNECT-03-AUD
 
 O construtor de transporte Graph verifica a etapa autorizada antes de criar um cliente com rede. Testes locais usam MockTransport. O cabeçalho Bearer aceita somente caracteres ASCII imprimíveis sem espaços.
+
+### CONNECT-03-H — laboratório PostgreSQL
+
+O ensaio executável em `tests/test_connect_history_lab.py` cria banco descartável. O módulo `app/connect/history_lab.py` recebe changes já separados e um escopo confiável (marca e número). O chamador confirma a captura antes de reconhecer a entrada. Um consumidor abre o bloco com AES-GCM e grava seu conteúdo e a baixa da fila na mesma transação. O relatório de progresso distingue blocos pendentes, blocos gravados, percentual informado pela Meta e mensagens únicas. Uma entrega tardia pode chegar após 100%.
+
+A chave de mensagem é derivada do WAMID com HMAC por marca e número. O contato usa BSUID quando disponível. O telefone tem domínio HMAC separado e sua reconciliação com BSUID exige evidência adicional. Remoções têm precedência sobre adições com o mesmo timestamp. A tabela existe somente no banco de laboratório criado explicitamente para o ensaio. O receptor normal segue descartando essas notificações.
+
+Para conhecimento futuro, apenas candidatos anonimizados e revisados por uma pessoa poderão sair do arquivo. HMAC de contato é pseudonimização e continua restrito ao arquivo. O laboratório não exporta conteúdo. A conexão futura a dados reais depende de política aprovada, tratamento das recusas de compartilhamento e mídia separada, expurgo, rotação e correlação com lápides e WAMIDs do fluxo ao vivo.
+
+Referências oficiais da Meta consultadas em 27/11/2026: [history](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/history/) e [smb_app_state_sync](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/smb_app_state_sync/).
