@@ -27,9 +27,12 @@ Invariantes que o motor garante:
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import copy
 from datetime import datetime, timedelta, timezone
 import json
+import re
 from statistics import median
 import uuid
 
@@ -39,7 +42,7 @@ from .contracts import (ChannelAccount, ConversationState as S, DraftStatus, Eve
                         OutboundMessage, ParsedInbound, TRANSITIONS, UntrustedText)
 from .directory import ContactDirectory
 from .soprana import KnowledgeBase, Triage, triage
-from .store import Conversation, Draft, InMemoryStore, Message, TrailEvent
+from .store import Conversation, Draft, InMemoryStore, Message, QueueKey, TrailEvent, queue_sort
 
 __all__ = ["ConnectEngine", "ConnectError", "Conversation", "Draft", "Message", "TrailEvent",
            "InMemoryStore", "MEMORY_KEYS", "serialize"]
@@ -61,6 +64,40 @@ MEMORY_KEYS = frozenset(MEMORY_VALUES)
 BLOCK_CODES = frozenset({"conversation_blocked", "person_archived", "identity_required", "do_not_contact",
                          "consent_revoked", "service_window_closed_template_required", "sender_suppressed"})
 _RETRIES = 3
+PAGE_MAX = 50
+QUEUE_FILTERS = {
+    "channel": frozenset({"whatsapp", "instagram", "webchat"}),
+    "state": frozenset(st.value for st in S),
+    "priority": frozenset({"normal", "urgent"}),
+    "assigned": frozenset({"me", "none"}),
+}
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def encode_cursor(key: QueueKey | None) -> str | None:
+    if key is None:
+        return None
+    u, rank, ts, cid = key
+    raw = json.dumps([u, rank, ts.astimezone(timezone.utc).isoformat(), cid], separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def decode_cursor(value: str | None) -> QueueKey | None:
+    """Cursor opaco e estritamente validado. Só posiciona dentro da fila da marca."""
+    if not value:
+        return None
+    try:
+        if len(value) > 200:
+            raise ValueError
+        raw = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
+        u, rank, ts, cid = raw
+        when = datetime.fromisoformat(ts)
+        if (u not in (0, 1) or not isinstance(rank, int) or not 0 <= rank <= 9 or when.tzinfo is None
+                or not isinstance(cid, str) or not _UUID.fullmatch(cid)):
+            raise ValueError
+        return (u, rank, when, cid)
+    except (ValueError, TypeError, binascii.Error, UnicodeDecodeError, RecursionError):
+        raise ConnectError("connect_cursor_invalid", 400) from None
 
 
 class ConnectError(Exception):
@@ -155,16 +192,64 @@ class ConnectEngine:
 
     def inbox(self, tenant: str) -> list[Conversation]:
         now = self.clock()
-        order = {S.AWAITING_HUMAN: 0, S.TRIAGE: 1, S.NEW: 1, S.HUMAN_ACTIVE: 2, S.BLOCKED: 3, S.RESOLVED: 4}
 
         def op(tx):
             rows = tx.list(tenant)
             for c in rows:
                 self._purge_conversation(c, now)
             return rows
-        rows = self._run(op, readonly=True)
-        return sorted(rows, key=lambda c: (c.priority != "urgent", order[c.state],
-                                           -(c.last_inbound_at or c.created_at).timestamp()))
+        return sorted(self._run(op, readonly=True), key=queue_sort)
+
+    def inbox_page(self, tenant: str, *, user_id: str | None = None, cursor: str | None = None,
+                   limit: int = 30, **filters) -> dict:
+        """Fila paginada por cursor, com filtros fechados e contagens compactas."""
+        clean = {}
+        for key, value in filters.items():
+            if value in (None, ""):
+                continue
+            if key not in QUEUE_FILTERS or value not in QUEUE_FILTERS[key]:
+                raise ConnectError("connect_filter_invalid", 422)
+            clean[key] = value
+        position = decode_cursor(cursor)
+        limit = max(1, min(int(limit), PAGE_MAX))
+        now = self.clock()
+
+        def op(tx):
+            rows, nxt = tx.page(tenant, clean, position, limit, user_id)
+            for c in rows:
+                self._purge_conversation(c, now)
+            return rows, nxt, tx.counts(tenant, user_id)
+        rows, nxt, counts = self._run(op, readonly=True)
+        return {"rows": rows, "next_cursor": encode_cursor(nxt), "counts": counts}
+
+    def contact_context(self, tenant: str, c: Conversation, directory: ContactDirectory,
+                        *, identity_visible: bool = True) -> dict:
+        """O que o atendente precisa ver antes de responder: identidade, consentimento e bloqueios.
+
+        Só IDs técnicos, código público e nome de cadastros ELEGÍVEIS da marca
+        (mesma regra de `directory.exists`), nunca telefone completo.
+        """
+        def op(tx):
+            block = self._outbound_block(tx, c, directory)
+            return block, tx.suppressed(_sender_key(c))
+        block, suppressed = self._run(op, readonly=True)
+        identity = c.identity if identity_visible else IdentityLookup(IdentityStatus.UNKNOWN)
+        person = policy = None
+        candidates: list[dict] = []
+        if identity.person_id and identity.status in (IdentityStatus.CONFIRMED, IdentityStatus.SUGGESTED):
+            found = directory.describe(tenant, [identity.person_id])
+            person = found[0] if found else None
+            if person:
+                p = directory.policy(tenant, identity.person_id)
+                policy = {"consent_whatsapp": p.consent_whatsapp, "do_not_contact": p.do_not_contact,
+                          "archived": p.archived}
+        elif identity.status is IdentityStatus.AMBIGUOUS:
+            candidates = directory.describe(tenant, list(c.observed_identity.candidate_ids))
+        closes = c.last_inbound_at + SERVICE_WINDOW if c.last_inbound_at else None
+        return {"identity": identity.status.value, "person": person, "candidates": candidates,
+                "policy": policy, "suppressed": suppressed, "archived_match": c.observed_identity.archived_match,
+                "reply_allowed": block is None, "reply_block": block,
+                "service_window_closes_at": closes.isoformat() if closes else None}
 
     # ------------------------------------------------------------ entrada
     def receive(self, channel: str, account_id: str, body: bytes, headers: dict[str, str],

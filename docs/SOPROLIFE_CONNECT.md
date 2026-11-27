@@ -1,4 +1,4 @@
-# SoproLife Connect — arquitetura e contrato (CONNECT-01 + CONNECT-02-A)
+# SoproLife Connect — arquitetura e contrato (CONNECT-01, 02-A e 02-B)
 
 Plataforma própria de comunicação omnichannel do Centro de Comando Life,
 integrada ao Núcleo M15, sobre APIs oficiais da Meta. Este documento é o
@@ -122,8 +122,8 @@ rota. Conversa de outra marca devolve 404. Respostas bem-sucedidas usam
 |---|---|---|
 | `GET /status` | admin | contas, adaptadores, base, retenção |
 | `POST /sim/{channel}/{account_id}/inbound` | admin | entrada simulada `connect.sim.v1`, teto de 64 KiB e 5 s de leitura. Verifica `X-Connect-Signature: sha256=…` sobre bytes originais antes do JSON. Devolve `processed`, `duplicates`, `conversations` |
-| `GET /inbox` | operacional | conversas ordenadas: urgente, aguardando, triagem… |
-| `GET /conversations/{id}` | operacional | mensagens (marcadas `untrusted`), rascunhos, memória, sugestão |
+| `GET /inbox` | operacional | fila paginada por cursor opaco (`cursor`, `limit` ≤ 50) com filtros fechados `channel`, `state`, `priority`, `assigned=me\|none`. Ordem: urgente **aberta**, aguardando, triagem/nova, em atendimento, bloqueada, encerrada; dentro do grupo, atividade mais recente. Devolve `itens` (sem texto), `next_cursor` e `counts` (por estado/canal, urgentes abertas, aguardando sem responsável, minhas). Cursor inválido ⇒ 400; filtro inválido ⇒ 422 |
+| `GET /conversations/{id}` | operacional | mensagens (marcadas `untrusted`), rascunhos, memória, sugestão e `contact_context`: identidade, cadastro sugerido/confirmado (código público e nome de cadastro **elegível** da marca), candidatos de telefone compartilhado, consentimento/`nao_contatar`/arquivamento, supressão, `reply_block` e fim da janela de 24 h. Nunca telefone completo |
 | `POST /conversations/{id}/handoff` | operacional | transferir para humano |
 | `POST /conversations/{id}/assign` | operacional | assumir |
 | `POST /conversations/{id}/reply` | operacional | texto próprio ou `draft_id`. Se ambos forem informados, o texto precisa corresponder ao rascunho. `Idempotency-Key` opcional (UUID) reapresenta o recibo para o mesmo autor, conversa e pedido com conteúdo ainda disponível. Reuso divergente devolve 409 |
@@ -146,6 +146,36 @@ chaves HMAC), `M15_CONNECT_CONTENT_KEY_ACTIVE`, `M15_CONNECT_CONTENT_RETENTION_H
 (24), `M15_CONNECT_METADATA_RETENTION_DAYS` (30) e
 `M15_CONNECT_RECEIPT_RETENTION_DAYS` (30, mínimo 14). Chave de conteúdo
 ausente, malformada, repetida entre versões ou igual a uma chave HMAC ⇒ 503.
+
+## 3B. Caixa de entrada (CONNECT-02-B)
+
+Seção `#connect` do Centro de Comando (`js/connect-inbox.js`,
+`css/connect-inbox.css`), carregada sob demanda pelo grupo `connect` do
+`boot-gate.js`. A entrada do menu nasce oculta e só aparece quando
+`GET /connect/inbox` responde para o usuário (papel operacional, flag ligada,
+fora de prod). Duas colunas no desktop (fila + conversa + painel do contato),
+lista/detalhe com “voltar” abaixo de 820 px.
+
+- **Fila:** filtros por canal, estado, prioridade e responsável; “Carregar
+  mais” segue o cursor; indicadores compactos a partir de `counts`; marca pelo
+  seletor (SoproLife/EEGLife conforme `LifeCommandCenter.allowedContexts()`).
+- **Atendimento:** assumir, transferir para a fila, encerrar; sugestão da
+  Soprana com aprovar-e-enviar (rascunho exato), editar (vira texto próprio) e
+  descartar; resposta sempre marcada como simulada com `Idempotency-Key`.
+- **Contato:** identidade sugerida/confirmada, confirmação de candidato,
+  consentimento, opt-out, “não contatar”, arquivamento e motivo do bloqueio
+  sempre visíveis; o compositor explica por que está travado.
+- **Atalhos** (só SoproLife e só com identidade confirmada): CRM, paciente
+  (`SoproCommandCenter.openTarget({tipo:'pessoa'})`, validado no servidor) e
+  agendamento (`SoproCentral.open('atendimento', {person_codigo})`).
+- **Segurança de apresentação:** todo conteúdo de terceiro entra por
+  `textContent`; nada em `localStorage`/`sessionStorage`; sessão encerrada limpa
+  o estado em memória.
+- **Experimentar localmente:** `M15_TEST_PYTHON=<venv>/bin/python bash
+  painel-soprolife/scripts/connect-local-demo.sh` (SQLite descartável, chaves
+  aleatórias 0600, 40 conversas fictícias de `nucleo-m15/scripts/connect_seed_sintetico.py`).
+- **Teste de navegador:** `scripts/test-connect-inbox-browser.cjs` (Chromium +
+  Firefox, `PLAYWRIGHT_MODULE`, `M15_TEST_PYTHON`).
 
 ## 3A. Persistência (CONNECT-02-A)
 
@@ -239,9 +269,8 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 
 - **CONNECT-02-A** (feito): persistência PostgreSQL isolada, cifra, retenção,
   eliminação com lápide, restauração, auditoria canônica.
-- **CONNECT-02-B** interface compacta (fila paginada por cursor, detalhe sob
-  demanda, `textContent`, sem armazenamento no navegador) e agendamento do
-  expurgo (timer systemd) — só após decisão de prazos.
+- **CONNECT-02-B** (feito): caixa de entrada unificada simulada (§3B).
+- Agendamento do expurgo (timer systemd) — só após decisão de prazos.
 - **CONNECT-03** adaptador WhatsApp real **em leitura**: reaproveitar o receptor
   `w141126wa` como fonte (ou adaptador gêmeo com o mesmo HMAC/limites), após
   perfil completo, verificação, número, app publicado e decisão de coexistência.

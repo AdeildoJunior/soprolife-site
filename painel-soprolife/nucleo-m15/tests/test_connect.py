@@ -681,3 +681,36 @@ def test_api_state_survives_process_restart_and_draft_can_be_refused(enabled, cl
     assert stored and all(b"SYNTHETIC_API_BODY" not in (m.content_ct or b"") for m in stored)
     actions = {a.acao for a in db.scalars(select(AuditLog).where(AuditLog.entidade_id == cid))}
     assert {"connect.draft.discarded", "connect.content.viewed"} <= actions
+
+
+def test_api_inbox_cursor_filters_and_contact_context(enabled, client, auth, person):
+    now = datetime.now(timezone.utc)
+    events = [{"id": f"pg-{i}", "from": f"+5521000097{i:02d}", "type": "text", "text": f"Bom dia {i}",
+               "timestamp": int((now - timedelta(minutes=30 - i)).timestamp())} for i in range(7)]
+    events.append({"id": "pg-person", "from": "+" + SYNTH_PHONE_NORM, "type": "text", "text": "Queria agendar",
+                   "timestamp": int(now.timestamp()) - 5})
+    r = api_post(client, auth, "sim-soprolife-wa", {"object": "connect.sim.v1", "account_id": "sim-soprolife-wa",
+                                                     "events": events})
+    assert r.json()["processed"] == 8
+    headers = auth("operacional")
+    first = client.get(BASE + "/inbox", params={"limit": 3}, headers=headers).json()
+    assert len(first["itens"]) == 3 and first["next_cursor"] and first["counts"]["total"] == 8
+    assert all("text" not in item and "messages" not in item for item in first["itens"])
+    seen, cursor = [i["id"] for i in first["itens"]], first["next_cursor"]
+    while cursor:
+        page = client.get(BASE + "/inbox", params={"limit": 3, "cursor": cursor}, headers=headers).json()
+        seen += [i["id"] for i in page["itens"]]
+        cursor = page["next_cursor"]
+    assert len(seen) == len(set(seen)) == 8
+    assert client.get(BASE + "/inbox", params={"cursor": "%%%"}, headers=headers).status_code == 400
+    assert client.get(BASE + "/inbox", params={"state": "qualquer"}, headers=headers).status_code == 422
+    assert client.get(BASE + "/inbox", params={"limit": 500}, headers=headers).status_code == 422
+    assert client.get(BASE + "/inbox", params={"assigned": "me"}, headers=headers).json()["itens"] == []
+    target = next(i for i in client.get(BASE + "/inbox", params={"limit": 50}, headers=headers).json()["itens"]
+                  if i["identity"] == "suggested")
+    detail = client.get(f"{BASE}/conversations/{target['id']}", headers=headers).json()
+    ctx = detail["contact_context"]
+    assert ctx["person"] == {"id": person["id"], "public_code": person["public_code"], "nome": "Pessoa Teste 001"}
+    assert ctx["policy"]["consent_whatsapp"] == "concedido" and ctx["reply_allowed"] is True
+    assert SYNTH_PHONE_NORM not in json.dumps(detail)
+    assert "melhor_horario" in detail["allowed_memory"]

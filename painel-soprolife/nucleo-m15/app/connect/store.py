@@ -116,6 +116,63 @@ class TrailEvent:
 
 SenderKey = tuple[str, str, str, str]   # tenant, canal, conta, sender_ref
 
+# Ordem da fila (CONNECT-02-B): urgente primeiro, depois estado, depois a
+# atividade mais recente; `id` desempata. É a mesma ordem nos dois repositórios
+# e é a chave do cursor de paginação.
+STATE_RANK = {S.AWAITING_HUMAN: 0, S.TRIAGE: 1, S.NEW: 1, S.HUMAN_ACTIVE: 2, S.BLOCKED: 3, S.RESOLVED: 4}
+QueueKey = tuple[int, int, datetime, str]
+
+
+def queue_key(c: "Conversation") -> QueueKey:
+    # Urgência só antecipa conversa ABERTA: encerrada/bloqueada segue seu estado.
+    urgent_open = c.priority == "urgent" and c.state not in (S.RESOLVED, S.BLOCKED)
+    return (0 if urgent_open else 1, STATE_RANK[c.state], c.last_inbound_at or c.created_at, c.id)
+
+
+def queue_sort(c: "Conversation"):
+    """Chave de ORDENAÇÃO equivalente ao ORDER BY do SQL (atividade mais recente primeiro)."""
+    u, rank, ts, cid = queue_key(c)
+    return (u, rank, -ts.timestamp(), cid)
+
+
+def _after(key: QueueKey, cursor: QueueKey) -> bool:
+    u, s_, ts, cid = key
+    cu, cs, cts, ccid = cursor
+    return (u, s_) > (cu, cs) or ((u, s_) == (cu, cs) and (ts < cts or (ts == cts and cid > ccid)))
+
+
+def _matches(c: "Conversation", filters: dict, user_id: str | None) -> bool:
+    if filters.get("channel") and c.channel != filters["channel"]:
+        return False
+    if filters.get("state") and c.state.value != filters["state"]:
+        return False
+    if filters.get("priority") and c.priority != filters["priority"]:
+        return False
+    assigned = filters.get("assigned")
+    if assigned == "me" and c.assigned_to != user_id:
+        return False
+    if assigned == "none" and c.assigned_to is not None:
+        return False
+    return True
+
+
+def count_rows(rows, user_id: str | None) -> dict:
+    """rows = (estado, prioridade, responsável, canal, n). Só contagens, nada de conteúdo."""
+    out = {"total": 0, "by_state": {st.value: 0 for st in S}, "urgent_open": 0, "unassigned_waiting": 0,
+           "mine_active": 0, "by_channel": {}}
+    closed = (S.RESOLVED.value, S.BLOCKED.value)
+    for state, priority, assigned, channel, n in rows:
+        out["total"] += n
+        out["by_state"][state] += n
+        out["by_channel"][channel] = out["by_channel"].get(channel, 0) + n
+        if priority == "urgent" and state not in closed:
+            out["urgent_open"] += n
+        if state in (S.AWAITING_HUMAN.value, S.TRIAGE.value, S.NEW.value) and assigned is None:
+            out["unassigned_waiting"] += n
+        if state == S.HUMAN_ACTIVE.value and user_id and assigned == user_id:
+            out["mine_active"] += n
+    return out
+
 
 class StoreConflict(Exception):
     """Versão da linha mudou entre leitura e escrita — a operação é refeita."""
@@ -211,6 +268,20 @@ class InMemoryStore:
 
     def list(self, tenant: str, limit: int = 500) -> list[Conversation]:
         return [c for c in self.conversations.values() if c.tenant == tenant][:limit]
+
+    def page(self, tenant: str, filters: dict, cursor: QueueKey | None, limit: int,
+             user_id: str | None) -> tuple[list[Conversation], QueueKey | None]:
+        rows = sorted((c for c in self.conversations.values()
+                       if c.tenant == tenant and _matches(c, filters, user_id)), key=queue_sort)
+        if cursor is not None:
+            rows = [c for c in rows if _after(queue_key(c), cursor)]
+        more = len(rows) > limit
+        rows = rows[:limit]
+        return rows, (queue_key(rows[-1]) if more else None)
+
+    def counts(self, tenant: str, user_id: str | None) -> dict:
+        return count_rows([(c.state.value, c.priority, c.assigned_to, c.channel, 1)
+                           for c in self.conversations.values() if c.tenant == tenant], user_id)
 
     def open_for_sender(self, key: SenderKey, hint: str, now: datetime) -> tuple[Conversation, bool]:
         cid = self.by_sender.get(key)
@@ -466,6 +537,41 @@ class _SqlTx:
         rows = self.s.execute(select(CC).where(CC.tenant == tenant)
                               .order_by(CC.last_inbound_at.desc(), CC.id).limit(limit)).scalars().all()
         return [self._to_conversation(r, content=False) for r in rows]
+
+    def page(self, tenant: str, filters: dict, cursor: QueueKey | None, limit: int,
+             user_id: str | None) -> tuple[list[Conversation], QueueKey | None]:
+        """Fila paginada por cursor (keyset): estável sob inserções concorrentes."""
+        from sqlalchemy import and_, case, func, or_, select
+        from ..models import ConnectConversation as CC
+        u = case((and_(CC.priority == "urgent", CC.state.notin_((S.RESOLVED.value, S.BLOCKED.value))), 0), else_=1)
+        rank = case(*((CC.state == st.value, r) for st, r in STATE_RANK.items()), else_=9)
+        ts = func.coalesce(CC.last_inbound_at, CC.created_at)
+        q = select(CC).where(CC.tenant == tenant)
+        if filters.get("channel"):
+            q = q.where(CC.channel == filters["channel"])
+        if filters.get("state"):
+            q = q.where(CC.state == filters["state"])
+        if filters.get("priority"):
+            q = q.where(CC.priority == filters["priority"])
+        if filters.get("assigned") == "me":
+            q = q.where(CC.assigned_to == user_id)
+        elif filters.get("assigned") == "none":
+            q = q.where(CC.assigned_to.is_(None))
+        if cursor is not None:
+            cu, cs, cts, cid = cursor
+            q = q.where(or_(u > cu, and_(u == cu, rank > cs), and_(u == cu, rank == cs, ts < cts),
+                            and_(u == cu, rank == cs, ts == cts, CC.id > cid)))
+        rows = self.s.execute(q.order_by(u, rank, ts.desc(), CC.id).limit(limit + 1)).scalars().all()
+        more = len(rows) > limit
+        out = [self._to_conversation(r, content=False) for r in rows[:limit]]
+        return out, (queue_key(out[-1]) if more else None)
+
+    def counts(self, tenant: str, user_id: str | None) -> dict:
+        from sqlalchemy import func, select
+        from ..models import ConnectConversation as CC
+        cols = (CC.state, CC.priority, CC.assigned_to, CC.channel)
+        return count_rows(self.s.execute(select(*cols, func.count()).where(CC.tenant == tenant)
+                                         .group_by(*cols)).all(), user_id)
 
     def open_for_sender(self, key: SenderKey, hint: str, now: datetime) -> tuple[Conversation, bool]:
         from sqlalchemy import select

@@ -137,6 +137,13 @@
           Leads e Agendamentos
         </button>
 
+        <!-- CONNECT-02-B: caixa de entrada simulada. Nasce oculta e só aparece
+             quando o servidor responde a fila (flag ligada, fora de prod). -->
+        <button class="nav-item" data-section="connect" data-connect-entry hidden>
+          <svg class="nav-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h12v7.5H7.5L4 15v-3H3z"/><path d="M6 7.5h6M6 9.5h4"/></svg>
+          Connect
+        </button>
+
         <button class="nav-item" data-section="laudos-espirometria" data-report-entry hidden>
           <svg class="nav-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><polyline points="11,2 11,7 16,7"/><path d="M5 11h2l1-2 2 4 1-2h2"/></svg>
           Laudos de espirometria
@@ -398,6 +405,10 @@
 
       <section id="crm" class="section">
         <div id="crmView"></div>
+      </section>
+
+      <section id="connect" class="section" aria-labelledby="connectTitle">
+        <div id="connectRoot" class="cx-root"></div>
       </section>
 
       <section id="leads" class="section">
@@ -1019,6 +1030,11 @@
   <script type="application/x-soprolife-module" data-cc-groups="central" src="./js/central-cadastros.js?v=2026112401"></script>
   <script type="application/x-soprolife-module" data-cc-groups="leads" src="./js/whatsapp-panel.js?v=2026111402"></script>
   <script type="application/x-soprolife-module" data-cc-groups="leads" src="./js/funnel-panel.js?v=2026111903"></script>
+  <!-- CONNECT-02-B: caixa de entrada do SoproLife Connect (simulação). Usa
+       window.SoproM15 (sessão/CSRF) e as rotas /connect/*; conteúdo de
+       terceiro só entra por textContent. -->
+  <link rel="stylesheet" href="./css/connect-inbox.css?v=2026112701">
+  <script type="application/x-soprolife-module" data-cc-groups="connect" src="./js/connect-inbox.js?v=2026112701"></script>
   <!-- M22: fechamento mensal da Pastore. O exame permanece não monetário;
        o módulo cria um único recibo agregado somente após confirmação. -->
   <link rel="stylesheet" href="./css/pastore-settlement.css?v=2026083001">
@@ -1038,6 +1054,6 @@
   <script type="application/x-soprolife-module" data-cc-groups="partnerships" src="./js/partnership-center.js?v=2026112002"></script>
   <script type="application/x-soprolife-module" data-cc-groups="crm" src="./js/crm-workspace.js?v=2026112402"></script>
   <script type="application/x-soprolife-module" data-cc-groups="core" src="./js/command-center.js?v=2026112203"></script>
-  <script src="./js/boot-gate.js?v=2026112101" defer></script>
+  <script src="./js/boot-gate.js?v=2026112701" defer></script>
 </body>
 </html>

@@ -66,6 +66,23 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   Tech Provider/Solution Partner; não presumir elegibilidade.
 - Nunca assinar `history`/`smb_app_state_sync` sem política aprovada.
 
+## Caixa de entrada (CONNECT-02-B)
+- UI: `painel-soprolife/js/connect-inbox.js` + `css/connect-inbox.css` (escopo
+  `#connect .cx-*`), grupo `connect` no `boot-gate.js`. Entrada do menu
+  `[data-connect-entry]` só aparece se `GET /connect/inbox` responde.
+- Conteúdo de terceiro SÓ por `textContent` (helper `el()`); proibido
+  `innerHTML` com dado, `localStorage`/`sessionStorage` e links automáticos.
+- Fila: `engine.inbox_page` (cursor keyset opaco; `store.queue_key` = ordem e
+  `queue_sort` = ordenação em memória — manter iguais ao `ORDER BY` do SQL).
+  Urgência só antecipa conversa aberta.
+- Cargas concorrentes da fila: só vale a mais recente (`queueSeq`); sem isso,
+  trocar filtro rápido somava duas respostas.
+- O proxy local só repassa cabeçalhos da allowlist: a entrada simulada
+  assinada (`X-Connect-Signature`) vai direto à API em loopback nos testes.
+- Mudou UI? `node painel-soprolife/scripts/test-connect-inbox-browser.cjs`
+  (Chromium+Firefox) e trocar o `?v=` dos assets alterados.
+- Demo para o usuário: `bash painel-soprolife/scripts/connect-local-demo.sh`.
+
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por
   `SqlStore.seal`; nunca coluna de texto claro, índice, busca ou cache.

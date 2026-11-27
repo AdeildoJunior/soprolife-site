@@ -30,6 +30,8 @@ class ContactDirectory(Protocol):
     def lookup(self, tenant: str, identity: TransientIdentity) -> IdentityLookup: ...
     def policy(self, tenant: str, person_id: str) -> ContactPolicy: ...
     def exists(self, tenant: str, person_id: str) -> bool: ...
+    # CONNECT-02-B — rótulo para o atendente conferir: só cadastros elegíveis.
+    def describe(self, tenant: str, person_ids: list[str]) -> list[dict]: ...
 
 
 def _classify(ids: list[str]) -> IdentityLookup:
@@ -128,6 +130,17 @@ class CoreDirectory:
         return any(value and SIM_PHONE.fullmatch(value) for value in phones)
 
 
+    def describe(self, tenant: str, person_ids: list[str]) -> list[dict]:
+        from ..models import Person
+        out = []
+        for person_id in person_ids[:10]:
+            if not self.exists(tenant, person_id):
+                continue
+            p = self.db.get(Person, person_id)
+            out.append({"id": p.id, "public_code": p.public_code, "nome": p.nome_completo})
+        return out
+
+
 class FixtureDirectory:
     """Diretório fictício: {tenant: {identificador: [person_id]}} + políticas."""
 
@@ -144,3 +157,6 @@ class FixtureDirectory:
 
     def exists(self, tenant: str, person_id: str) -> bool:
         return any(person_id in ids for ids in self._contacts.get(tenant, {}).values())
+
+    def describe(self, tenant: str, person_ids: list[str]) -> list[dict]:
+        return [{"id": i, "public_code": i, "nome": i} for i in person_ids if self.exists(tenant, i)]

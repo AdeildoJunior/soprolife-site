@@ -214,6 +214,7 @@
     "financeiro": ["legacy","financeiro"], "fiscal": ["fiscal"],
     "parcerias": ["partnerships"],
     "parcerias-pastore": ["legacy","pastore"],
+    "connect": ["connect"],
   };
   gate.carregar = function (group) {
     if (gate.estado !== "ready" || (!gate.administrativo &&
@@ -285,6 +286,16 @@
         gate.estado !== "ready") throw new Error("Interface incompleta");
     if (gate.config.reports_enabled === true && gate.config.reports_mode === "pilot") {
       document.querySelectorAll("[data-report-entry]").forEach(function (el) { el.hidden = false; });
+    }
+    // CONNECT-02-B — o menu do Connect só aparece quando o servidor responde a
+    // fila: com a flag desligada ou em prod a rota devolve 404 antes de
+    // autenticar, e a entrada continua oculta. O backend segue sendo a
+    // autoridade (RBAC, marca e portão).
+    if (gate.can("operacional")) {
+      try {
+        await window.SoproM15.api("/connect/inbox?limit=1");
+        document.querySelectorAll("[data-connect-entry]").forEach(function (el) { el.hidden = false; });
+      } catch (e) { /* Connect indisponível: menu continua oculto */ }
     }
     if (gate.somenteClinico && window.LifeCommandCenter.getContext() === "soprolife") {
       await gate.carregar("clinical");

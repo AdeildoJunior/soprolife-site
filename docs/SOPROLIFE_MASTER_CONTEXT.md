@@ -9,7 +9,18 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-27 (CONNECT-02-A persistência do Connect; base `77c8a5f`).
+Última atualização: 2026-11-27 (CONNECT-02-B caixa de entrada do Connect; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-02-B) — 27/11/2026
+
+Caixa de entrada unificada na seção `#connect` (`js/connect-inbox.js`,
+grupo `connect` do `boot-gate`), estilo WhatsApp Web em navy/teal: fila
+paginada por cursor com filtros e indicadores, histórico, assumir/transferir/
+encerrar, Soprana com aprovar/editar/descartar e resposta **simulada**,
+consentimento e bloqueios visíveis, atalhos CRM/paciente/agendamento só com
+identidade confirmada, SoproLife/EEGLife isoladas. Menu oculto enquanto a
+API do Connect responde 404 (desligado/prod). Demo local:
+`scripts/connect-local-demo.sh`. Contrato §3B.
 
 ## SoproLife Connect (CONNECT-02-A) — 27/11/2026
 

@@ -27,7 +27,7 @@ import threading
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -41,7 +41,7 @@ from ..connect.contracts import HandoffReason
 from ..connect.crypto import KeyringError, keyring_from_settings
 from ..connect.directory import CoreDirectory
 from ..connect.store import SqlStore
-from ..connect.engine import ConnectError, Conversation, MEMORY_KEYS, serialize
+from ..connect.engine import ConnectError, Conversation, MEMORY_KEYS, MEMORY_VALUES, serialize
 from ..db import get_db
 from ..models import User
 from ..security import (ROLE_ADMIN, ROLE_GESTOR, ROLE_OPERACIONAL, can_access_eeg,
@@ -190,13 +190,21 @@ async def sim_inbound(channel: str, account_id: str, request: Request, db: Sessi
 
 @router.get("/inbox")
 def inbox(request: Request, tenant: Tenant = "soprolife",
+          cursor: str | None = Query(default=None, max_length=200),
+          limit: int = Query(default=30, ge=1, le=50),
+          channel: str | None = Query(default=None, max_length=20),
+          state: str | None = Query(default=None, max_length=20),
+          priority: str | None = Query(default=None, max_length=10),
+          assigned: str | None = Query(default=None, max_length=10),
           db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    """Fila paginada por cursor. Itens sem texto; contagens só de metadados."""
     with _locked(request, db) as engine:
         _tenant(tenant, user)
         directory = CoreDirectory(db)
-        return {"tenant": tenant, "itens": [
-            serialize(c, identity_visible=_identity_visible(c, directory)) for c in engine.inbox(tenant)
-        ]}
+        page = engine.inbox_page(tenant, user_id=user.id, cursor=cursor, limit=limit, channel=channel,
+                                 state=state, priority=priority, assigned=assigned)
+        return {"tenant": tenant, "next_cursor": page["next_cursor"], "counts": page["counts"],
+                "itens": [serialize(c, identity_visible=_identity_visible(c, directory)) for c in page["rows"]]}
 
 
 @router.get("/conversations/{conversation_id}")
@@ -204,8 +212,11 @@ def conversation(conversation_id: str, request: Request, tenant: Tenant = "sopro
                  db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
     with _locked(request, db) as engine:
         c, memory = engine.open(_tenant(tenant, user), conversation_id, user.id)
-        visible = _identity_visible(c, CoreDirectory(db))
-        return {**serialize(c, detail=True, identity_visible=visible), "memory": memory}
+        directory = CoreDirectory(db)
+        visible = _identity_visible(c, directory)
+        return {**serialize(c, detail=True, identity_visible=visible), "memory": memory,
+                "contact_context": engine.contact_context(tenant, c, directory, identity_visible=visible),
+                "allowed_memory": {k: sorted(v) for k, v in MEMORY_VALUES.items()}}
 
 
 class Handoff(BaseModel):

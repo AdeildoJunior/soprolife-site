@@ -714,3 +714,129 @@ def test_pg_restore_reapplies_erasures_before_access(pg):
     finally:
         _podman("dropdb", "-U", user, "--force", restored)
         _podman("rm", "-f", "/tmp/connect02a.dump")
+
+
+# ------------------------------------------------------------------ CONNECT-02-B: fila e contexto
+
+def _populate_queue(ce, clock):
+    """12 remetentes fictícios: urgente aberto, urgente encerrado, opt-out e comuns."""
+    uid = None
+    for i in range(12):
+        text_ = {0: "Estou com falta de ar forte, é urgente", 1: "Não quero mais receber mensagens",
+                 2: "Socorro, falta de ar urgente"}.get(i, f"Bom dia {i}")
+        deliver(ce, EMPTY, frm=f"+5521000096{i:02d}", text_=text_, ext=f"q-{i}",
+                stamp=T0 - timedelta(minutes=60 - i * 3))
+    return uid
+
+
+def _hints(rows):
+    return [c.sender_hint for c in rows]
+
+
+def test_queue_cursor_pages_without_gaps_and_matches_memory_order(backend):
+    _, _, Session = backend
+    s = Session()
+    clock = Clock()
+    ce = engine_for(s, clock)
+    uid, = users(s, 1)
+    _populate_queue(ce, clock)
+    urgent_closed = next(c.id for c in ce.inbox("soprolife") if c.sender_hint.endswith("9602"))
+    ce.assign("soprolife", urgent_closed, uid)
+    ce.resolve("soprolife", urgent_closed, uid)
+
+    seen, cursor, pages = [], None, 0
+    while True:
+        page = ce.inbox_page("soprolife", user_id=uid, cursor=cursor, limit=5)
+        seen += page["rows"]
+        pages += 1
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert pages == 3 and len({c.id for c in seen}) == len(seen) == 12
+    assert seen[0].sender_hint.endswith("9600") and seen[0].priority == "urgent"   # urgente aberto primeiro
+    assert seen[-1].sender_hint.endswith("9602")                                   # urgente encerrado no fim
+    assert seen[-2].state is S.BLOCKED
+    # Mesma ordem no repositório em memória e no SQL; atividade mais recente primeiro.
+    memory = build_simulation(SECRET, KEY, clock=clock)
+    _populate_queue(memory, clock)
+    mid = next(c.id for c in memory.inbox("soprolife") if c.sender_hint.endswith("9602"))
+    memory.assign("soprolife", mid, "u1")
+    memory.resolve("soprolife", mid, "u1")
+    mem_pages, cursor = [], None
+    while True:
+        page = memory.inbox_page("soprolife", cursor=cursor, limit=5)
+        mem_pages += page["rows"]
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert _hints(mem_pages) == _hints(seen) == _hints(ce.inbox("soprolife"))
+    commons = [c for c in seen if c.state is S.TRIAGE]
+    assert [c.last_inbound_at for c in commons] == sorted((c.last_inbound_at for c in commons), reverse=True)
+
+
+def test_queue_cursor_is_stable_when_new_conversations_arrive(backend):
+    _, _, Session = backend
+    s = Session()
+    clock = Clock()
+    ce = engine_for(s, clock)
+    _populate_queue(ce, clock)
+    first = ce.inbox_page("soprolife", limit=4)
+    deliver(ce, EMPTY, frm="+552100009699", text_="chegou no meio", ext="q-late")   # mais recente que todas
+    rest, cursor = [], first["next_cursor"]
+    while cursor:
+        page = ce.inbox_page("soprolife", cursor=cursor, limit=4)
+        rest += page["rows"]
+        cursor = page["next_cursor"]
+    ids = [c.id for c in first["rows"] + rest]
+    assert len(ids) == len(set(ids)) == 12          # nada repetido nem pulado; a nova entra no próximo refresh
+    assert ce.inbox_page("soprolife", limit=50)["counts"]["total"] == 13
+
+
+def test_queue_filters_counts_and_validation(backend):
+    _, _, Session = backend
+    s = Session()
+    ce = engine_for(s, Clock())
+    u1, u2 = users(s, 2)
+    _populate_queue(ce, ce.clock)
+    deliver(ce, EMPTY, frm="sim-ig-0007", text_="Oi pelo Instagram", account="sim-soprolife-ig", channel="instagram")
+    target = next(c.id for c in ce.inbox("soprolife") if c.sender_hint.endswith("9605"))
+    ce.assign("soprolife", target, u1)
+    page = lambda **kw: ce.inbox_page("soprolife", user_id=u1, limit=50, **kw)
+    assert {c.state for c in page(state="blocked")["rows"]} == {S.BLOCKED}
+    assert [c.channel for c in page(channel="instagram")["rows"]] == ["instagram"]
+    assert [c.id for c in page(assigned="me")["rows"]] == [target]
+    assert target not in {c.id for c in page(assigned="none")["rows"]}
+    assert {c.priority for c in page(priority="urgent")["rows"]} == {"urgent"}
+    counts = page()["counts"]
+    assert counts["total"] == 13 and counts["mine_active"] == 1 and counts["urgent_open"] == 2
+    assert counts["by_state"]["blocked"] == 1 and counts["by_channel"] == {"whatsapp": 12, "instagram": 1}
+    assert ce.inbox_page("soprolife", user_id=u2, limit=50)["counts"]["mine_active"] == 0
+    assert ce.inbox_page("eeglife", limit=50)["counts"]["total"] == 0               # marca isolada
+    for bad in ({"state": "x"}, {"channel": "sms"}, {"assigned": "outro"}, {"cursor": "%%%"},
+                {"cursor": base64.urlsafe_b64encode(b'[0,1,"2026-11-26T12:00:00+00:00","nao-uuid"]').decode()}):
+        with pytest.raises(ConnectError) as e:
+            ce.inbox_page("soprolife", **bad)
+        assert e.value.status in (400, 422)
+
+
+def test_contact_context_shows_consent_blocks_and_only_eligible_candidates(backend):
+    _, _, Session = backend
+    s = Session()
+    ce = engine_for(s, Clock())
+    pa, pb, pc = person(s), person(s), person(s)
+    policies = {pa: ContactPolicy("concedido"), pb: ContactPolicy("revogado")}
+    directory = FixtureDirectory({"soprolife": {PHONE_A.lstrip("+"): [pa], PHONE_B.lstrip("+"): [pb, pc]}}, policies)
+    a, = deliver(ce, directory, frm=PHONE_A)["conversations"]
+    ctx = ce.contact_context("soprolife", ce.get("soprolife", a), directory)
+    assert ctx["identity"] == "suggested" and ctx["person"]["id"] == pa
+    assert ctx["policy"] == {"consent_whatsapp": "concedido", "do_not_contact": False, "archived": False}
+    assert ctx["reply_allowed"] and ctx["service_window_closes_at"]
+    b, = deliver(ce, directory, frm=PHONE_B)["conversations"]
+    ctx = ce.contact_context("soprolife", ce.get("soprolife", b), directory)
+    assert ctx["identity"] == "ambiguous" and {p["id"] for p in ctx["candidates"]} == {pb, pc}
+    assert ctx["reply_block"] == "identity_required" and ctx["policy"] is None
+    hidden = ce.contact_context("soprolife", ce.get("soprolife", a), directory, identity_visible=False)
+    assert hidden["person"] is None and hidden["policy"] is None
+    o, = deliver(ce, directory, frm="+552100009698", text_="Não quero mais receber mensagens")["conversations"]
+    ctx = ce.contact_context("soprolife", ce.get("soprolife", o), directory)
+    assert ctx["suppressed"] and ctx["reply_block"] == "conversation_blocked"
