@@ -23,6 +23,8 @@ from tests.conftest import SYNTH_PHONE_NORM
 SECRET = b"synthetic-connect-sim-secret"
 KEY = b"synthetic-connect-identity-key-0123456789abcdef"
 T0 = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
+# Chave de conteúdo SINTÉTICA, só de teste (32 bytes fixos em base64).
+CONTENT_KEYS = "v1:" + __import__("base64").b64encode(b"synthetic-connect-content-key-01").decode()
 PHONE_A = "+552100009101"
 PHONE_SHARED = "+552100009102"
 
@@ -142,7 +144,7 @@ def test_untrusted_text_never_repr_content():
 def test_duplicate_event_processed_once(ce, directory):
     first = deliver(ce, directory)
     again = deliver(ce, directory)
-    assert first["processed"] == 1 and again == {"processed": 0, "duplicates": 1, "conversations": []}
+    assert first["processed"] == 1 and again == {"processed": 0, "duplicates": 1, "ignored": 0, "conversations": []}
     c = ce.inbox("soprolife")[0]
     assert len([m for m in c.messages if m.direction == "in"]) == 1
 
@@ -408,6 +410,8 @@ def enabled(monkeypatch):
     monkeypatch.setenv("M15_CONNECT_ENABLED", "true")
     monkeypatch.setenv("M15_CONNECT_SIM_SECRET", SECRET.decode())
     monkeypatch.setenv("M15_CONNECT_IDENTITY_KEY", KEY.decode())
+    monkeypatch.setenv("M15_CONNECT_CONTENT_KEYS", CONTENT_KEYS)
+    monkeypatch.setenv("M15_CONNECT_CONTENT_KEY_ACTIVE", "v1")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -478,9 +482,9 @@ def test_concurrent_first_deliveries_share_one_engine_and_event(enabled, client,
     barrier = Barrier(2)
     builds = []
 
-    def build(*keys):
+    def build(*keys, **kw):
         builds.append(True)
-        return build_simulation(*keys)
+        return build_simulation(*keys, **kw)
 
     def send():
         barrier.wait(timeout=5)
@@ -544,7 +548,13 @@ def test_api_flow_reuses_core_people_and_never_writes(enabled, client, auth, per
     assert client.get(BASE + "/status", headers=auth()).json()["mode"] == "simulation"
     db.expire_all()
     after = {m: len(db.scalars(select(m)).all()) for m in before}
-    assert after == before  # nenhuma pessoa, contato, consentimento, auditoria ou intake WhatsApp
+    trail = db.scalars(select(AuditLog).where(AuditLog.acao.like("connect.%"))).all()
+    assert after.pop(AuditLog) == before.pop(AuditLog) + len(trail) and trail
+    assert after == before  # nenhuma pessoa, contato, consentimento ou intake WhatsApp
+    dump = json.dumps([(a.acao, a.detalhes) for a in trail], ensure_ascii=False)
+    assert "Queria agendar" not in dump and SYNTH_PHONE_NORM not in dump and "Pessoa Teste" not in dump
+    assert {"connect.content.viewed", "connect.identity.confirmed", "connect.conversation.assigned",
+            "connect.message.out"} <= {a.acao for a in trail}
 
 
 def test_api_reply_only_approves_exact_draft_and_replays_with_key(enabled, client, auth):
@@ -630,3 +640,44 @@ def test_demo_renders_fictitious_only(tmp_path):
     assert "SoproLife Connect" in html and "EEGLife" in html and "Urgente" in html
     assert not re.search(r"55\d{10,11}", html)  # nem os fictícios saem completos
     assert "<script" not in html.lower()
+
+
+# ------------------------------------------------------------------ CONNECT-02-A pela API
+
+def test_api_persistence_requires_content_keys(enabled, client, auth, monkeypatch):
+    monkeypatch.setattr(get_settings(), "connect_content_keys", None)
+    r = client.get(BASE + "/status", headers=auth())
+    assert r.status_code == 503 and "connect_content_keys_missing" in r.text
+    monkeypatch.setattr(get_settings(), "connect_persistence", "memory")
+    assert client.get(BASE + "/status", headers=auth()).json()["persistence"] == "process_memory"
+
+
+def test_api_status_reports_encryption_without_key_material(enabled, client, auth):
+    body = client.get(BASE + "/status", headers=auth()).json()
+    assert body["persistence"] == "database"
+    assert body["content_encryption"] == {"algorithm": "AES-256-GCM", "active_key": "v1", "key_versions": ["v1"]}
+    assert CONTENT_KEYS.split(":", 1)[1] not in json.dumps(body)
+
+
+def test_api_state_survives_process_restart_and_draft_can_be_refused(enabled, client, auth, db):
+    from app.models import ConnectMessage
+    account = "sim-soprolife-wa"
+    p = payload(account, PHONE_A, text="Queria agendar SYNTHETIC_API_BODY", stamp=datetime.now(timezone.utc))
+    cid, = api_post(client, auth, account, p).json()["conversations"]
+    del client.app.state.connect_engine                     # "reinício": motor em memória descartado
+    assert api_post(client, auth, account, p).json()["duplicates"] == 1
+    path = f"{BASE}/conversations/{cid}"
+    detail = client.get(path, headers=auth("operacional")).json()
+    assert "SYNTHETIC_API_BODY" in detail["messages"][0]["text"]
+    draft = detail["drafts"][0]["id"]
+    assert client.post(path + "/assign", headers=auth("operacional")).status_code == 200
+    r = client.post(f"{path}/drafts/{draft}/discard", headers=auth("admin"))
+    assert r.status_code == 409 and "conversation_already_assigned" in r.text   # só o responsável
+    r = client.post(f"{path}/drafts/{draft}/discard", headers=auth("operacional"))
+    assert r.status_code == 200 and r.json()["pending_drafts"] == 0
+    assert client.post(f"{path}/drafts/{draft}/discard", headers=auth("operacional")).status_code == 404
+    db.expire_all()
+    stored = db.scalars(select(ConnectMessage)).all()
+    assert stored and all(b"SYNTHETIC_API_BODY" not in (m.content_ct or b"") for m in stored)
+    actions = {a.acao for a in db.scalars(select(AuditLog).where(AuditLog.entidade_id == cid))}
+    assert {"connect.draft.discarded", "connect.content.viewed"} <= actions

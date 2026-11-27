@@ -166,6 +166,12 @@ ALLOWED_KEYS = {
     "base_receita", "entry_code",
     # Structural historical repair: technical IDs only; no financial rewrite.
     "partner_id", "partner_unit_id", "previous_partner_id", "previous_partner_unit_id",
+    # CONNECT-02-A — trilha do SoproLife Connect. `marca` e `estado` são
+    # vocabulários fechados (soprolife|eeglife; estados da conversa); o
+    # Connect valida ação e `contexto` contra catálogo/regex ANTES de chamar
+    # audit() (app/connect/store.py::check_trail). Nunca corpo, telefone,
+    # nome ou identificador bruto do provedor.
+    "marca", "estado",
 }
 
 _MAX_STR = 120

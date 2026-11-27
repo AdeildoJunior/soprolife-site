@@ -1,10 +1,13 @@
-"""SoproLife Connect — fundação omnichannel (CONNECT-01).
+"""SoproLife Connect — fundação omnichannel (CONNECT-01) + persistência (CONNECT-02-A).
 
 Camadas (de fora para dentro):
 
     adapters.py   canal ⇄ contrato canônico (simulado; Meta bloqueado)
     contracts.py  eventos, mensagens, estados, identidade — sem dependências
     engine.py     caixa de entrada, idempotência, handoff, envio aprovado
+    store.py      repositório com unidade de trabalho (memória | SQL)
+    crypto.py     AES-256-GCM do conteúdo persistido, chaves versionadas
+    maintenance.py expurgo, rotação de chave, reaplicação de eliminações
     soprana.py    triagem determinística + base de conhecimento aprovada
     directory.py  porta somente-leitura para pessoas/consentimentos existentes
 
@@ -34,8 +37,12 @@ SIM_ACCOUNTS = (
 
 
 def build_simulation(sim_secret: bytes, identity_key: bytes, *, clock=None,
-                     kb_path: Path = KB_FIXTURE) -> ConnectEngine:
+                     kb_path: Path = KB_FIXTURE, store=None, retention=None) -> ConnectEngine:
     sim = SimulatedAdapter(sim_secret, identity_key, clock=clock)
     kwargs = {"clock": clock} if clock else {}
+    if store is not None:
+        kwargs["store"] = store
+    if retention is not None:
+        kwargs["retention"] = retention
     return ConnectEngine(list(SIM_ACCOUNTS), {"simulated": sim, "meta_pending": MetaPendingAdapter()},
                          KnowledgeBase.from_file(kb_path), **kwargs)

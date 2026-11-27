@@ -12,7 +12,10 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 
 ## Antes de mexer
 1. Ler `docs/SOPROLIFE_CONNECT.md` e a seção Connect do contexto mestre.
-2. Rodar `pytest tests/test_connect.py tests/test_whatsapp.py tests/test_funnel.py tests/test_followups.py`.
+2. Rodar `pytest tests/test_connect.py tests/test_connect_persistence.py tests/test_whatsapp.py tests/test_funnel.py tests/test_followups.py`.
+   Para a parte PostgreSQL (concorrência, triggers, dump, restauração), subir um
+   banco DESCARTÁVEL (`podman run --rm -d --tmpfs /var/lib/postgresql/data … postgres:16-alpine`)
+   e exportar `M15_TEST_POSTGRES_URL` e `M15_TEST_PG_CONTAINER`. O schema `public` é recriado.
 3. Confirmar que `M15_CONNECT_ENABLED` continua `false` por padrão e que o modo
    `simulation` segue recusado com `M15_ENV=prod`.
 
@@ -20,8 +23,15 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - `app/connect/contracts.py` — tipos canônicos; `tenant` obrigatório; `UntrustedText`.
 - `app/connect/adapters.py` — `ChannelAdapter` (verify bytes → parse → send);
   `SimulatedAdapter` (só identificadores fictícios); `MetaPendingAdapter` (bloqueado).
-- `app/connect/engine.py` — idempotência, estados, handoff, envio aprovado,
-  retenção, exclusão, memória allowlist, métricas, trilha sem conteúdo.
+- `app/connect/engine.py` — regras: idempotência, estados, handoff, envio
+  aprovado, retenção, exclusão, preferências allowlist, métricas. Sem estado:
+  toda operação pública é `_run(fn)` numa unidade de trabalho do repositório.
+- `app/connect/store.py` — `InMemoryStore` (demo/unidade, rollback por cópia)
+  e `SqlStore` (tabelas `connect_*`, `ON CONFLICT … RETURNING`, `FOR UPDATE`,
+  `version`, retry, auditoria `connect.*` em `audit_logs`).
+- `app/connect/crypto.py` — AES-256-GCM, chaves versionadas, AAD marca|classe|id.
+- `app/connect/maintenance.py` — expurgo em lotes, rotação, livro de eliminações.
+- Migration `c271126cnx` — só tabelas `connect_*` + triggers PG de defesa.
 - `app/connect/soprana.py` — triagem determinística + base versionada aprovada.
 - `app/connect/directory.py` — porta somente-leitura para pessoas/consentimentos.
 - `app/routers/connect.py` — API com RBAC existente e `can_access_eeg`.
@@ -56,7 +66,26 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   Tech Provider/Solution Partner; não presumir elegibilidade.
 - Nunca assinar `history`/`smb_app_state_sync` sem política aprovada.
 
+## Persistência (CONNECT-02-A)
+- Conteúdo (mensagem, rascunho, preferência) só entra no banco por
+  `SqlStore.seal`; nunca coluna de texto claro, índice, busca ou cache.
+- Nova ação de trilha: acrescentar em `store.TRAIL_ACTIONS`; `contexto` precisa
+  casar `^[a-z0-9_.@:-]{1,80}$`. Nada de texto livre em `audit()`.
+- Mudou estado/coluna da conversa? Atualizar `_conv_fields`, `_to_conversation`,
+  model, migration e os CHECKs dos dois lados.
+- Opt-out grava `connect_suppressions` (append-only); eliminação grava
+  `connect_erasures`. Nenhum dos dois é apagado por expurgo.
+- Restaurar backup ⇒ `python -m app.cli connect reaplicar-eliminacoes <livro>`
+  ANTES de reabrir acesso.
+- psycopg 3 devolve `rowcount=-1` em `INSERT … ON CONFLICT`: usar `RETURNING`.
+- Testes PG: fechar toda sessão (sessão "idle in transaction" trava o TRUNCATE
+  do teste seguinte); `audit_logs` é append-only e acumula — medir por delta
+  ou por `entidade_id`.
+
 ## Proibido
 - APIs não oficiais, raspagem, importação de conversas reais, dados de
   pacientes em fixtures/MCP/LLM externo, tokens em Git/argv/log/relatório.
-- Ativar `M15_CONNECT_ENABLED` em produção nesta fase.
+- Ativar `M15_CONNECT_ENABLED` em produção nesta fase (o portão da rota e o
+  `SqlStore` recusam `M15_ENV=prod`).
+- Chave de conteúdo em Git, banco, argv, log ou relatório; reutilizar chave HMAC
+  como chave de conteúdo.

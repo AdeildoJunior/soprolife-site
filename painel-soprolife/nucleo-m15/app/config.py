@@ -87,6 +87,17 @@ class Settings(BaseSettings):
     connect_mode: Literal["simulation"] = "simulation"
     connect_sim_secret: SecretStr | None = None
     connect_identity_key: SecretStr | None = None
+    # CONNECT-02-A — persistência. `database` grava nas tabelas connect_*
+    # (PostgreSQL isolado; SQLite só em teste) com conteúdo cifrado por
+    # AES-256-GCM. `memory` mantém a simulação de processo (demonstração).
+    # As chaves de conteúdo (`v1:<base64 32 bytes>,v2:...`) ficam fora do Git
+    # e do banco, e são independentes das chaves HMAC acima.
+    connect_persistence: Literal["database", "memory"] = "database"
+    connect_content_keys: SecretStr | None = None
+    connect_content_key_active: str | None = None
+    connect_content_retention_hours: int = Field(24, ge=1, le=24 * 30)
+    connect_metadata_retention_days: int = Field(30, ge=1, le=365)
+    connect_receipt_retention_days: int = Field(30, ge=14, le=365)
 
     # Fiscal foundation: only the in-process mock has an implementation.
     nfse_enabled: bool = False

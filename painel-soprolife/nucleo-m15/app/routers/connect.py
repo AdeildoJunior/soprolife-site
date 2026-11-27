@@ -9,14 +9,19 @@ Portões, em ordem, em TODA rota:
    simulada exigem `admin`; métricas exigem `gestor`. Marca `eeglife` usa a
    mesma regra do servidor que protege a Central EEG (`can_access_eeg`).
 
-O estado vive em `app.state.connect_engine` (memória do processo): reiniciar a
-API apaga a simulação. Não existe rota pública, webhook Meta ou envio real.
-O receptor oficial `/integrations/whatsapp/*` não é tocado.
+CONNECT-02-A: com `M15_CONNECT_PERSISTENCE=database` (padrão) o estado vive
+nas tabelas `connect_*`, com conteúdo cifrado e auditoria canônica; cada
+requisição usa um repositório ligado à própria sessão e o PostgreSQL faz a
+concorrência (sem lock global). `memory` mantém a simulação de processo.
+`app.state.connect_engine` guarda só contas, adaptadores e base. Não existe
+rota pública, webhook Meta ou envio real. O receptor oficial
+`/integrations/whatsapp/*` não é tocado.
 """
 from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
+from datetime import timedelta
 import re
 import threading
 from typing import Literal
@@ -33,7 +38,9 @@ from ..config import get_settings
 from ..connect import build_simulation
 from ..connect.adapters import AdapterError
 from ..connect.contracts import HandoffReason
+from ..connect.crypto import KeyringError, keyring_from_settings
 from ..connect.directory import CoreDirectory
+from ..connect.store import SqlStore
 from ..connect.engine import ConnectError, Conversation, MEMORY_KEYS, serialize
 from ..db import get_db
 from ..models import User
@@ -41,8 +48,8 @@ from ..security import (ROLE_ADMIN, ROLE_GESTOR, ROLE_OPERACIONAL, can_access_ee
                         require_role)
 
 Tenant = Literal["soprolife", "eeglife"]
-# Inicialização, mutação e montagem das respostas compartilham o mesmo lock.
-_LOCK = threading.Lock()
+# Inicialização do motor-modelo; no modo `memory`, também as operações.
+_LOCK = threading.RLock()
 _MAX_BODY = 64 * 1024
 
 
@@ -61,6 +68,17 @@ def _simulation_keys() -> tuple[bytes, bytes]:
     return secret_bytes, key_bytes
 
 
+def _content_cipher(keys: tuple[bytes, bytes]):
+    s = get_settings()
+    if s.connect_persistence != "database":
+        return None
+    receiver = s.whatsapp_identity_key.get_secret_value().encode() if s.whatsapp_identity_key else b""
+    try:
+        return keyring_from_settings(s, other_secrets=(*keys, receiver))
+    except KeyringError as exc:
+        raise HTTPException(503, str(exc)) from None
+
+
 class ConnectRoute(APIRoute):
     def get_route_handler(self):
         handle = super().get_route_handler()
@@ -68,6 +86,7 @@ class ConnectRoute(APIRoute):
         async def guarded(request: Request):
             # Antes de autenticar, abrir sessão ou decodificar o corpo.
             request.state.connect_keys = _simulation_keys()
+            request.state.connect_cipher = _content_cipher(request.state.connect_keys)
             response = await handle(request)
             response.headers["Cache-Control"] = "no-store"
             return response
@@ -78,12 +97,21 @@ class ConnectRoute(APIRoute):
 router = APIRouter(prefix="/connect", tags=["connect"], route_class=ConnectRoute)
 
 
-def _engine(request: Request):
-    engine = getattr(request.app.state, "connect_engine", None)
-    if engine is None:
-        engine = build_simulation(*request.state.connect_keys)
-        request.app.state.connect_engine = engine
-    return engine
+def _engine(request: Request, db: Session | None):
+    with _LOCK:
+        engine = getattr(request.app.state, "connect_engine", None)
+        if engine is None:
+            s = get_settings()
+            engine = build_simulation(*request.state.connect_keys,
+                                      retention=timedelta(hours=s.connect_content_retention_hours))
+            request.app.state.connect_engine = engine
+    cipher = request.state.connect_cipher
+    if cipher is None:
+        return engine
+    s = get_settings()
+    return engine.with_store(SqlStore(db, cipher,
+                                      receipt_retention=timedelta(days=s.connect_receipt_retention_days),
+                                      metadata_retention=timedelta(days=s.connect_metadata_retention_days)))
 
 
 def _tenant(tenant: Tenant, user: User) -> str:
@@ -93,10 +121,13 @@ def _tenant(tenant: Tenant, user: User) -> str:
 
 
 @contextmanager
-def _locked(request: Request):
+def _locked(request: Request, db: Session | None = None):
     try:
-        with _LOCK:
-            yield _engine(request)
+        if request.state.connect_cipher is None:   # memória de processo
+            with _LOCK:
+                yield _engine(request, db)
+        else:                                       # transações do banco
+            yield _engine(request, db)
     except (ConnectError, AdapterError) as exc:
         raise HTTPException(exc.status, exc.code) from None
 
@@ -107,11 +138,18 @@ def _identity_visible(c: Conversation, directory: CoreDirectory) -> bool:
 
 
 @router.get("/status")
-def status(request: Request, user: User = Depends(require_role(ROLE_ADMIN))):
-    with _locked(request) as engine:
+def status(request: Request, db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):
+    with _locked(request, db) as engine:
+        cipher = request.state.connect_cipher
+        s = get_settings()
         return {
-            "enabled": True, "mode": "simulation", "persistence": "process_memory",
+            "enabled": True, "mode": "simulation", "persistence": engine.store.persistence,
             "content_retention_hours": engine.retention.total_seconds() / 3600,
+            "metadata_retention_days": s.connect_metadata_retention_days if cipher else None,
+            "receipt_retention_days": s.connect_receipt_retention_days if cipher else None,
+            # Só rótulos de versão — nunca material de chave.
+            "content_encryption": ({"algorithm": "AES-256-GCM", "active_key": cipher.active,
+                                    "key_versions": list(cipher.versions)} if cipher else None),
             "accounts": [{"tenant": a.tenant, "channel": a.channel.value, "account_id": a.account_id,
                           "adapter": a.adapter} for a in engine.accounts.values()],
             "adapters": {n: {"can_send": a.can_send, "blocked_reason": getattr(a, "blocked_reason", None)}
@@ -143,7 +181,7 @@ async def sim_inbound(channel: str, account_id: str, request: Request, db: Sessi
         raise HTTPException(400, "connect_body_incomplete") from None
 
     def receive():
-        with _locked(request) as engine:
+        with _locked(request, db) as engine:
             _tenant(engine.account(channel, account_id).tenant, user)
             return engine.receive(channel, account_id, bytes(body), dict(request.headers), CoreDirectory(db))
 
@@ -153,7 +191,7 @@ async def sim_inbound(channel: str, account_id: str, request: Request, db: Sessi
 @router.get("/inbox")
 def inbox(request: Request, tenant: Tenant = "soprolife",
           db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
-    with _locked(request) as engine:
+    with _locked(request, db) as engine:
         _tenant(tenant, user)
         directory = CoreDirectory(db)
         return {"tenant": tenant, "itens": [
@@ -164,10 +202,10 @@ def inbox(request: Request, tenant: Tenant = "soprolife",
 @router.get("/conversations/{conversation_id}")
 def conversation(conversation_id: str, request: Request, tenant: Tenant = "soprolife",
                  db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
-    with _locked(request) as engine:
-        c = engine.get(_tenant(tenant, user), conversation_id)
+    with _locked(request, db) as engine:
+        c, memory = engine.open(_tenant(tenant, user), conversation_id, user.id)
         visible = _identity_visible(c, CoreDirectory(db))
-        return {**serialize(c, detail=True, identity_visible=visible), "memory": engine.recall(tenant, conversation_id)}
+        return {**serialize(c, detail=True, identity_visible=visible), "memory": memory}
 
 
 class Handoff(BaseModel):
@@ -191,36 +229,41 @@ class Memory(BaseModel):
 @router.post("/conversations/{conversation_id}/handoff")
 def handoff(conversation_id: str, payload: Handoff, request: Request, tenant: Tenant = "soprolife",
             db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
-    with _locked(request) as engine:
-        c = engine.get(_tenant(tenant, user), conversation_id)
-        visible = _identity_visible(c, CoreDirectory(db))
-        return serialize(engine.handoff(tenant, c.id, HandoffReason(payload.reason), user.id),
-                         identity_visible=visible)
+    with _locked(request, db) as engine:
+        c = engine.handoff(_tenant(tenant, user), conversation_id, HandoffReason(payload.reason), user.id)
+        return serialize(c, identity_visible=_identity_visible(c, CoreDirectory(db)))
 
 
 @router.post("/conversations/{conversation_id}/assign")
 def assign(conversation_id: str, request: Request, tenant: Tenant = "soprolife",
            db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
-    with _locked(request) as engine:
-        c = engine.get(_tenant(tenant, user), conversation_id)
-        visible = _identity_visible(c, CoreDirectory(db))
-        return serialize(engine.assign(tenant, c.id, user.id), identity_visible=visible)
+    with _locked(request, db) as engine:
+        c = engine.assign(_tenant(tenant, user), conversation_id, user.id)
+        return serialize(c, identity_visible=_identity_visible(c, CoreDirectory(db)))
 
 
 @router.post("/conversations/{conversation_id}/reply")
 def reply(conversation_id: str, payload: Reply, request: Request, tenant: Tenant = "soprolife",
           db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL)),
           idempotency_key: UUID | None = Header(default=None)):
-    with _locked(request) as engine:
+    with _locked(request, db) as engine:
         msg = engine.reply(_tenant(tenant, user), conversation_id, payload.text, user.id,
                            CoreDirectory(db), draft_id=payload.draft_id, reply_key=idempotency_key)
         return {"message_id": msg.id, "provider_ref": msg.provider_ref, "simulated": True}
 
 
+@router.post("/conversations/{conversation_id}/drafts/{draft_id}/discard")
+def discard_draft(conversation_id: str, draft_id: str, request: Request, tenant: Tenant = "soprolife",
+                  db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    with _locked(request, db) as engine:
+        c = engine.discard_draft(_tenant(tenant, user), conversation_id, draft_id[:36], user.id)
+        return serialize(c, identity_visible=_identity_visible(c, CoreDirectory(db)))
+
+
 @router.post("/conversations/{conversation_id}/identity")
 def identity(conversation_id: str, payload: Identity, request: Request, tenant: Tenant = "soprolife",
              db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
-    with _locked(request) as engine:
+    with _locked(request, db) as engine:
         # O motor acaba de validar o mesmo cadastro e recorte.
         return serialize(engine.confirm_identity(_tenant(tenant, user), conversation_id, payload.person_id,
                                                  user.id, CoreDirectory(db)))
@@ -228,8 +271,8 @@ def identity(conversation_id: str, payload: Identity, request: Request, tenant: 
 
 @router.post("/conversations/{conversation_id}/memory")
 def memory(conversation_id: str, payload: Memory, request: Request, tenant: Tenant = "soprolife",
-           user: User = Depends(require_role(ROLE_OPERACIONAL))):
-    with _locked(request) as engine:
+           db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    with _locked(request, db) as engine:
         engine.remember(_tenant(tenant, user), conversation_id, payload.key, payload.value, user.id)
         return {"memory": engine.recall(tenant, conversation_id), "allowed_keys": sorted(MEMORY_KEYS)}
 
@@ -237,22 +280,21 @@ def memory(conversation_id: str, payload: Memory, request: Request, tenant: Tena
 @router.post("/conversations/{conversation_id}/resolve")
 def resolve(conversation_id: str, request: Request, tenant: Tenant = "soprolife",
             db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
-    with _locked(request) as engine:
-        c = engine.get(_tenant(tenant, user), conversation_id)
-        visible = _identity_visible(c, CoreDirectory(db))
-        return serialize(engine.resolve(tenant, c.id, user.id), identity_visible=visible)
+    with _locked(request, db) as engine:
+        c = engine.resolve(_tenant(tenant, user), conversation_id, user.id)
+        return serialize(c, identity_visible=_identity_visible(c, CoreDirectory(db)))
 
 
 @router.post("/conversations/{conversation_id}/erase")
 def erase(conversation_id: str, request: Request, tenant: Tenant = "soprolife",
-          user: User = Depends(require_role(ROLE_GESTOR))):
-    with _locked(request) as engine:
+          db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_GESTOR))):
+    with _locked(request, db) as engine:
         engine.erase_contact(_tenant(tenant, user), conversation_id, user.id)
     return {"erased": True}
 
 
 @router.get("/metrics")
 def metrics(request: Request, tenant: Tenant = "soprolife",
-            user: User = Depends(require_role(ROLE_GESTOR))):
-    with _locked(request) as engine:
+            db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_GESTOR))):
+    with _locked(request, db) as engine:
         return engine.metrics(_tenant(tenant, user))

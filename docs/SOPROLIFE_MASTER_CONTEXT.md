@@ -9,7 +9,21 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-27 (auditoria CONNECT-01-A; base `77c8a5f`).
+Última atualização: 2026-11-27 (CONNECT-02-A persistência do Connect; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-02-A) — 27/11/2026
+
+Persistência do Connect em tabelas próprias `connect_*` (migration aditiva
+`c271126cnx`, downgrade recusa evidência): conversas, mensagens, rascunhos,
+preferências, recibos de deduplicação, supressões (opt-out) e lápides de
+eliminação. Unidade de trabalho por operação (`app/connect/store.py`) com
+`ON CONFLICT`, `FOR UPDATE`, `version` e retry; auditoria em `audit_logs`
+(`connect.*`) no mesmo commit. Conteúdo só cifrado (AES-256-GCM, chaves
+`M15_CONNECT_CONTENT_KEYS` versionadas, AAD com marca/classe/id). Expurgo,
+rotação e reaplicação de eliminações após restauração por `app.cli connect`.
+Continua desligado, recusado em prod, sem UI, sem envio externo, sem LLM e
+sem tocar no receptor `w141126wa`. Contrato §3A em
+[SoproLife Connect](SOPROLIFE_CONNECT.md).
 
 ## SoproLife Connect (CONNECT-01) — 26/11/2026
 

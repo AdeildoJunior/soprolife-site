@@ -1,12 +1,14 @@
-# SoproLife Connect — arquitetura e contrato (CONNECT-01)
+# SoproLife Connect — arquitetura e contrato (CONNECT-01 + CONNECT-02-A)
 
 Plataforma própria de comunicação omnichannel do Centro de Comando Life,
 integrada ao Núcleo M15, sobre APIs oficiais da Meta. Este documento é o
 contrato vigente; o relatório da missão fica fora do Git.
 
-**Estado em 2026-11-26:** fundação simulada, desligada por padrão
-(`M15_CONNECT_ENABLED=false`), só memória de processo, recusada com
-`M15_ENV=prod`. Nenhuma tabela, migration, envio, webhook Meta ou dado real.
+**Estado em 2026-11-27 (CONNECT-02-A):** simulação desligada por padrão
+(`M15_CONNECT_ENABLED=false`), recusada com `M15_ENV=prod`, agora com
+**persistência** em tabelas próprias `connect_*` (migration aditiva
+`c271126cnx`), conteúdo cifrado com AES-256-GCM e trilha em `audit_logs`.
+Nenhum envio externo, webhook Meta, LLM ou dado real. Sem interface visual.
 O receptor WhatsApp oficial (`/integrations/whatsapp/*`, `w141126wa`) segue
 **intocado** e continua descartando o conteúdo das mensagens.
 
@@ -26,7 +28,7 @@ O receptor WhatsApp oficial (`/integrations/whatsapp/*`, `w141126wa`) segue
 | RBAC `admin ⊃ gestor ⊃ operacional ⊃ leitura`, `can_access_eeg` | `app/security.py` | Mesmas dependências nas rotas `/connect/*` |
 | Marca no servidor (`soprolife`/`eeglife`), `eeg_enrollments` | `routers/command_center.py`, `models.EegEnrollment` | `tenant` do Connect; recorte EEG por vínculo |
 | Instagram Graph (token longo, host fixo) | `services/instagram_feed.py` | Referência para o adaptador Instagram Messaging |
-| Auditoria append-only de vocabulário fechado | `app/audit.py` | CONNECT-02 grava a trilha do motor nela |
+| Auditoria append-only de vocabulário fechado | `app/audit.py` | Trilha oficial do Connect (`connect.*`), com ação e contexto validados antes de `audit()` |
 
 Implementações históricas: `codex/whatsapp-funil-preparacao-20261114` já está
 integrada na trunk; commits antigos de "WhatsApp" (`c7ee1be`, `9ab56ce`,
@@ -131,12 +133,59 @@ rota. Conversa de outra marca devolve 404. Respostas bem-sucedidas usam
 | `POST /conversations/{id}/erase` | gestor | eliminação: conteúdo, rascunhos, memória |
 | `GET /metrics` | gestor | por estado, urgentes abertas, handoffs por motivo, mediana da 1ª resposta |
 
+`POST /conversations/{id}/drafts/{draft_id}/discard` (operacional,
+responsável quando atribuída) registra a recusa humana de um rascunho.
+`GET /conversations/{id}` registra `connect.content.viewed`.
+
 Configuração (`m15.env`, nunca em Git): `M15_CONNECT_ENABLED` (false),
 `M15_CONNECT_MODE` (`simulation`), `M15_CONNECT_SIM_SECRET` (≥16 bytes),
-`M15_CONNECT_IDENTITY_KEY` (≥32 bytes, distinta de `WHATSAPP_IDENTITY_KEY`).
-Deduplicação e atribuição são serializadas dentro de um processo. Use um
-processo e banco local com fixtures para a simulação. Reiniciar descarta
-conversas, recibos, trilha e opt-outs locais.
+`M15_CONNECT_IDENTITY_KEY` (≥32 bytes, distinta de `WHATSAPP_IDENTITY_KEY`),
+`M15_CONNECT_PERSISTENCE` (`database` padrão | `memory`),
+`M15_CONNECT_CONTENT_KEYS` (`v1:<base64 32 bytes>[,v2:…]`, independentes das
+chaves HMAC), `M15_CONNECT_CONTENT_KEY_ACTIVE`, `M15_CONNECT_CONTENT_RETENTION_HOURS`
+(24), `M15_CONNECT_METADATA_RETENTION_DAYS` (30) e
+`M15_CONNECT_RECEIPT_RETENTION_DAYS` (30, mínimo 14). Chave de conteúdo
+ausente, malformada, repetida entre versões ou igual a uma chave HMAC ⇒ 503.
+
+## 3A. Persistência (CONNECT-02-A)
+
+| Tabela | Conteúdo | Garantias |
+|---|---|---|
+| `connect_conversations` | estado, prioridade, identidade sugerida/confirmada (IDs de `people`), responsável (`users`), motivo, flags, instantes, `version` | única por (marca, canal, conta, `sender_ref`); `UNIQUE(id, tenant)` para FKs compostas; `human_active` exige responsável |
+| `connect_event_receipts` | recibo mínimo por (marca, canal, conta, `event_key`) | deduplicação persistente por `INSERT … ON CONFLICT DO NOTHING RETURNING`; expira em `receipt_retention`; evento com mais de 7 dias é ignorado |
+| `connect_messages` | metadados + `content_ct/nonce/key_version` | FK composta (conversa, marca) com CASCADE; `content_state` present/absent/expired/erased; `UNIQUE(conversa, autor, reply_key)` |
+| `connect_drafts` | `kb_ref` (entrada@versão), decisão humana, conteúdo cifrado | pendente exige conteúdo presente |
+| `connect_preferences` | chave/valor de catálogo, valor cifrado | expira com a retenção de conteúdo |
+| `connect_suppressions` | opt-out por remetente/conta, sem corpo | append-only (trigger PG); sobrevive a eliminação e expurgo; recria o bloqueio em conversa nova |
+| `connect_erasures` | lápide por remetente + instante | conteúdo anterior à lápide nunca reaparece (reentrega atrasada, linha restaurada) |
+
+- **Transação.** Cada operação do motor é uma unidade de trabalho
+  (`store.SqlStore`): recibo, mutação, supressão e auditoria no mesmo commit.
+  A conversa é travada com `SELECT … FOR UPDATE` e a escrita confere
+  `version`; conflito de versão, deadlock e falha de serialização refazem a
+  operação (3 tentativas). Falha em qualquer leitura de política desfaz tudo,
+  inclusive o recibo: a reentrega é processada. Sem lock global no
+  PostgreSQL; SQLite (só testes) serializa no processo.
+- **Cifra.** AES-256-GCM na aplicação, nonce aleatório por operação, AAD =
+  `connect.content.v1|marca|classe|id`. Chave errada, versão ausente ou
+  ciphertext movido entre linhas/marcas ⇒ `content: "unavailable"`, nunca
+  bytes crus; a leitura falha não sobrescreve o conteúdo.
+- **Triggers PG.** Conteúdo removido não volta a `present`; marca/conversa
+  de mensagem e rascunho e escopo da conversa são imutáveis; conversa
+  `blocked` não é desbloqueada pelo Connect; supressão é append-only.
+- **Manutenção** (`python -m app.cli connect …`, recusada em prod):
+  `expurgar` (lotes idempotentes, contagem por classe, conversas `resolved`
+  além de `metadata_retention`), `rotacionar-chaves` (recifra com a ativa;
+  depois a versão antiga sai do keyring), `exportar-eliminacoes` e
+  `reaplicar-eliminacoes` (procedimento de restauração abaixo).
+- **Restauração.** Exportar o livro de eliminações junto de cada backup e
+  fora do banco (0600). Ao restaurar um backup, rodar `reaplicar-eliminacoes`
+  com o livro mais recente **antes** de reabrir o acesso: o backup antigo não
+  conhece eliminações posteriores e traria o conteúdo de volta.
+- **RLS.** Avaliado e adiado: o Núcleo usa um único papel de banco; as
+  consultas são sempre escopadas por marca e as FKs compostas impedem
+  associação cruzada. RLS com `SET LOCAL` por marca fica para quando houver
+  papel separado de expurgo/operação.
 
 Simulação aceita só identificadores fictícios: `+55210000xxxx`,
 `sim-ig-NNNN`, `sim-web-NNNN`. Demonstração estática:
@@ -176,11 +225,11 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 
 | Risco | Mitigação atual | Pendente |
 |---|---|---|
-| Conteúdo de saúde em mensagens (dado sensível, art. 11) | simulação em memória, limite de 2000 caracteres na entrada, expiração aplicada no acesso, exclusão de conteúdo e preferências. Adaptador guarda apenas contador de respostas | política aprovada, cifra autenticada em repouso e expurgo periódico antes de uso real |
+| Conteúdo de saúde em mensagens (dado sensível, art. 11) | limite de 2000 caracteres, AES-256-GCM em repouso, expiração na leitura e expurgo em lotes, eliminação com lápide, dump sem texto claro | política aprovada pelo controlador, prazos de produção, agendamento do expurgo e custódia de chave (KMS/arquivo 0600 fora do Git) antes de uso real |
 | Telefone compartilhado | `ambiguous` transfere e impede saída até confirmação de candidato elegível | validação operacional da relação da pessoa com o número em uso real |
 | Injeção de instruções | `UntrustedText`, regras fixas, flag + handoff | guarda antes/depois do LLM (CONNECT-04) |
 | Resposta automática indevida / diagnóstico | nada sai sem humano; base aprovada | revisão médica da base; logs de aprovação |
-| Opt-out / revogação | bloqueio imediato da conversa e sinal para registrar na marca | supressão persistente do canal e registro humano auditado na fonte canônica da marca |
+| Opt-out / revogação | supressão persistente por remetente/conta (append-only), bloqueio imediato e sinal para registrar na marca | registro humano auditado na fonte canônica da marca |
 | Vazamento entre marcas | `tenant` obrigatório, 404 cruzado, pseudônimo distinto por tenant | RBAC granular por marca |
 | Dados para modelos/MCP externos | nenhum envio; MCP Meta só metadados de conta | DPA/base legal antes de LLM externo |
 | Histórico importado na coexistência | não assinar `history`/`smb_app_state_sync` | decisão formal |
@@ -188,9 +237,11 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 
 ## 6. Roadmap
 
-- **CONNECT-02** persistência: tabelas `connect_conversations`, `connect_messages`
-  (conteúdo cifrado, `expires_at`), `connect_drafts`, `connect_trail`; migration
-  aditiva com downgrade que recusa apagar; trilha em `audit_logs`; job de purga.
+- **CONNECT-02-A** (feito): persistência PostgreSQL isolada, cifra, retenção,
+  eliminação com lápide, restauração, auditoria canônica.
+- **CONNECT-02-B** interface compacta (fila paginada por cursor, detalhe sob
+  demanda, `textContent`, sem armazenamento no navegador) e agendamento do
+  expurgo (timer systemd) — só após decisão de prazos.
 - **CONNECT-03** adaptador WhatsApp real **em leitura**: reaproveitar o receptor
   `w141126wa` como fonte (ou adaptador gêmeo com o mesmo HMAC/limites), após
   perfil completo, verificação, número, app publicado e decisão de coexistência.
