@@ -34,13 +34,16 @@ def test_insercao_cria_pessoa_exame_lancamento_vinculados(db):
     assert entry.spirometry_exam_id == exam.id
 
 
-def test_insercao_cria_followup_seis_meses(db):
-    script.run(commit=True, db=db)
+def test_insercao_cria_followup_semestral_na_segunda_feira(db):
+    assert script.run(commit=True, db=db) == 0
     exam = db.query(SpirometryExam).filter(
         SpirometryExam.legacy_id == script.LEGACY_ID
     ).one()
     fup = db.query(Followup).filter(Followup.origem_id == exam.id).one()
-    assert fup.due_date == date(2027, 1, 15)
+    # Six months after the exam is Friday 15/01. Automatic contact falls on
+    # the first Monday on or after that date, per the CRM contract.
+    assert fup.due_date == date(2027, 1, 18)
+    assert not fup.due_date_manual
     assert fup.status == "pendente"
 
 

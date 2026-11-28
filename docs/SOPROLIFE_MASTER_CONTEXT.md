@@ -9,9 +9,9 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-INTEGRATION-04: SECURITY-01 + SECURITY-02 integradas e homologadas localmente pelo plano 11-A; base `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-RC-01: release candidate local — legado 664298e, monitoramento/alertas 11-A, runbook; base `77c8a5f`).
 
-## SoproLife Connect — estado vigente (28/11/2026, CONNECT-INTEGRATION-04)
+## SoproLife Connect — estado vigente (28/11/2026, CONNECT-RC-01)
 
 Branch de trabalho `claude/connect-integration-02` (Claude 01→05-E integrado
 com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
@@ -107,6 +107,20 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   resposta. Status de webhook que chega com o envio no transporte é estacionado
   sem esperar a trava do portão e reaplicado no `settle` (antes esperava ~15 s). Homologação local 11-A: etapas 0–6 em simulação; 7 (piloto 7192) e
   8 (produção 1775) continuam bloqueadas.
+- **Monitoramento (RC-01):** `app/connect/monitoring.py` — só agregados por
+  marca: disponibilidade (latência do banco), filas (aguardando humano, urgentes,
+  mais antiga sem resposta), falhas do outbox (vencido parado, falha, incerto,
+  lease vencido, status estacionado vencido), consumo LLM × teto e Pix de
+  laboratório (revisão, incerta, exceções, inbox parado, worker). Alertas com
+  severidade, responsável e ação do runbook; API `GET /connect/monitoring`
+  (gestor; EEGLife com `can_access_eeg`), CLI `python -m app.connect.monitor`
+  (0/1/2) e units `soprolife-connect-monitor.{service,timer}` PREPARADAS, não
+  instaladas. Limiares `M15_CONNECT_ALERT_*`.
+- **Runbook do RC:** `docs/CONNECT_RUNBOOK_RC.md` — preflight, backup e restore
+  (com reaplicação do livro de eliminações), implantação gradual, monitoramento,
+  rollback e desligamento emergencial D1–D6 por flag.
+- **Caixa (RC-01):** indicadores atualizados no lugar (recriar no meio do clique
+  perdia o clique no Firefox — a intermitência do teste de navegador).
 - **Pendências para ativação real:** DPA/LGPD, App Review Meta, SDK oficial
   `anthropic`, borda HTTPS/limites distribuídos.
 

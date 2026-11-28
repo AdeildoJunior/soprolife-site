@@ -588,3 +588,18 @@ def metrics(request: Request, tenant: Tenant = "soprolife",
             db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_GESTOR))):
     with _locked(request, db) as engine:
         return engine.metrics(_tenant(tenant, user))
+
+
+@router.get("/monitoring")
+def monitoring(db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_GESTOR))):
+    """CONNECT-RC-01 — saúde, filas, falhas, consumo e pagamentos em revisão (só agregados).
+    Só as marcas que o usuário pode ver; EEGLife exige `can_access_eeg`."""
+    from ..connect.monitoring import collect_core, collect_pix, report
+    s = get_settings()
+    daily = s.connect_soprana_llm_daily_tokens if s.connect_soprana_llm_provider != "off" else None
+    pix = None
+    if s.connect_pix_lab and s.env != "prod" and s.pix_lab_database_url is not None:
+        from .pix_lab_panel import _lab
+        pix = collect_pix(_lab())
+    tenants = ("soprolife", "eeglife") if can_access_eeg(user) else ("soprolife",)
+    return report(collect_core(db, daily_tokens=daily), pix, tenants=tenants)

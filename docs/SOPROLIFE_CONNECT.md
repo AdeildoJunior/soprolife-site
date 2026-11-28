@@ -735,6 +735,26 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
   teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
 
+## 3Q. Release candidate local (CONNECT-RC-01)
+
+- **Legado.** 664298e (Codex) integrado: quatro testes legados alinhados aos
+  contratos atuais (centavos, follow-up semestral, laudo, bootstrap).
+- **Intermitência do Firefox.** `kpis()` recriava os botões a cada releitura
+  automática; se a troca caía entre mousedown e mouseup, o Firefox não disparava
+  `click` (alvo original fora do documento) e o filtro não mudava. Agora os
+  botões são criados uma vez e atualizados no lugar (texto, `aria-pressed`),
+  preservando também o foco. Passo determinístico no teste de navegador
+  (mousedown → releitura completa → mouseup); com o JS antigo falha sempre.
+- **Monitoramento e alertas (11-A §3).** `app/connect/monitoring.py`
+  (`collect_core`, `collect_pix`, `evaluate`, `report`), API
+  `GET /connect/monitoring`, CLI `python -m app.connect.monitor`, units
+  `soprolife-connect-monitor.{service,timer}` (preparadas). Códigos, responsáveis
+  e ações em `docs/CONNECT_RUNBOOK_RC.md` §M. Só pull (timer/journal/API); sem
+  envio de alerta externo nesta fase.
+- **Runbook.** `docs/CONNECT_RUNBOOK_RC.md`: P (preflight), B (backup/restore),
+  I (implantação gradual), M (monitoramento), RB (rollback), D (desligamento
+  emergencial por flag).
+
 ## 3P. Validação conjunta SECURITY-01 × SECURITY-02 e homologação local 11-A (CONNECT-INTEGRATION-04)
 
 - **Integração.** 5457a91 (Claude: portão de transporte, ordem de travas, LLM

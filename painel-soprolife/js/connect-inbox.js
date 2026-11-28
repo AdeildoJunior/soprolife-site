@@ -263,18 +263,35 @@
 
   // ------------------------------------------------------------------ fila
   function kpis(c) {
+    // CONNECT-RC-01 — atualiza NO LUGAR. Recriar os botões a cada releitura automática fazia o
+    // clique se perder quando a troca caía entre o mousedown e o mouseup (o Firefox não dispara
+    // "click" se o alvo original saiu do documento) e tirava o foco do teclado.
     var box = $(".cx-kpis");
-    box.textContent = "";
-    if (!c) return;
+    if (!box) return;
+    if (!c) { box.textContent = ""; return; }
     KPIS.forEach(function (k) {
-      box.appendChild(el("button", { type: "button", class: "cx-kpi cx-kpi-" + k[0], "data-kpi": k[0],
-        "aria-pressed": String(state.kpi === k[0]),
-        onclick: function () { state.kpi = state.kpi === k[0] && k[0] !== "all" ? "all" : k[0]; loadQueue(true); } },
-        el("span", { text: k[1] }), el("strong", { text: String(k[3](c) || 0) })));
+      var b = box.querySelector('button[data-kpi="' + k[0] + '"]');
+      if (!b) {
+        b = el("button", { type: "button", class: "cx-kpi cx-kpi-" + k[0], "data-kpi": k[0],
+          onclick: function () { state.kpi = state.kpi === k[0] && k[0] !== "all" ? "all" : k[0]; loadQueue(true); } },
+          el("span", { text: k[1] }), el("strong"));
+        var att = box.querySelector(".cx-kpi-attention");
+        box.insertBefore(b, att);
+      }
+      b.setAttribute("aria-pressed", String(state.kpi === k[0]));
+      var n = String(k[3](c) || 0), strong = b.querySelector("strong");
+      if (strong.textContent !== n) strong.textContent = n;
     });
+    var attention = box.querySelector(".cx-kpi-attention");
     if (c.delivery_attention) {
-      box.appendChild(el("span", { class: "cx-kpi cx-kpi-attention", title: "Entregas com falha ou resultado incerto" },
-        el("span", { text: "Entregas a revisar" }), el("strong", { text: String(c.delivery_attention) })));
+      if (!attention) {
+        attention = el("span", { class: "cx-kpi cx-kpi-attention", title: "Entregas com falha ou resultado incerto" },
+          el("span", { text: "Entregas a revisar" }), el("strong"));
+        box.appendChild(attention);
+      }
+      attention.querySelector("strong").textContent = String(c.delivery_attention);
+    } else if (attention) {
+      attention.remove();
     }
   }
   function queueBody(cursor, limit) {

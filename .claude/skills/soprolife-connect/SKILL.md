@@ -40,6 +40,11 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   `conversation_try_lock` e estaciona sob `status_lock` se a entrega está em
   `sending`. Qualquer caminho novo que trave a conversa durante o envio precisa
   do mesmo cuidado.
+- `app/connect/monitoring.py` + `monitor.py` — monitoramento só com agregados
+  (nunca conteúdo/telefone/nome); alerta novo = código em `ACTIONS` com
+  responsável e ação do runbook `docs/CONNECT_RUNBOOK_RC.md`, limiar em `DEFAULTS`.
+- UI da caixa: nunca recriar controles clicáveis na releitura automática;
+  atualizar no lugar (clique perdido no Firefox).
 - Validação conjunta de falhas: `tests/test_connect_integration_04.py`
   (timeout, perda de trava, revogação, idempotência, concorrência).
 - `app/connect/contracts.py` — tipos canônicos; `tenant` obrigatório; `UntrustedText`.

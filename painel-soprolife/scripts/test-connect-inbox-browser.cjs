@@ -237,6 +237,27 @@ async function sendText(page, text) {
       const waiting = await kpi(page, "waiting"); assert(waiting > 0);
       assert.equal(await kpi(page, "unread"), SOPROLIFE_TOTAL);
       await kpi(page, "all");
+      // CONNECT-RC-01 — a releitura automática entre o mousedown e o mouseup não perde o clique
+      // (antes os botões eram recriados e o Firefox não disparava "click": intermitência).
+      const urgentBox = await page.locator("#connect [data-kpi=urgent]").boundingBox();
+      await page.mouse.move(urgentBox.x + urgentBox.width / 2, urgentBox.y + urgentBox.height / 2);
+      await page.mouse.down();
+      const ran = await page.evaluate(async () => {       // uma releitura NOSSA, completa, com o botão pressionado
+        for (let i = 0; i < 60; i++) {
+          const t0 = window.SoproConnect.polling().ticks, p = window.SoproConnect.tick();
+          const mine = window.SoproConnect.polling().ticks > t0;
+          await p;
+          if (mine) return true;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        return false;
+      });
+      assert(ran, "a releitura rodou no meio do clique");
+      await page.mouse.up();
+      await page.waitForFunction(() => document.querySelector("#connect [data-kpi=urgent]").getAttribute("aria-pressed") === "true",
+        null, { timeout: 5000 });
+      await items(page, 2);
+      await kpi(page, "all");
       const box = async (v, expected) => {
         const done = page.waitForResponse(r => r.url().includes("/connect/inbox/search"));
         await page.selectOption("#connect .cx-box", v); await done; await items(page, expected);
