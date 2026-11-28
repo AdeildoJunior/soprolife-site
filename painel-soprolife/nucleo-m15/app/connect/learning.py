@@ -1,31 +1,40 @@
-"""CONNECT-05-B — inteligência no atendimento: sugestão ao vivo, aprendizado e métricas.
+"""CONNECT-05-B/05-C — inteligência no atendimento: sugestão ao vivo, aprendizado e métricas.
 
 1. `PublishedKnowledge` — o que o motor do Connect consulta quando
    `M15_CONNECT_SOPRANA_KB_SOURCE=published`. As guardas da Soprana já
    rodaram ANTES (urgência, clínica, opt-out, instrução, pedido de humano):
    aqui só chegam mensagens sem transferência. Devolve o texto PUBLICADO,
-   literal, + fatos verificados renderizados, com referência `kb:slug@vN` e
-   relevância — ou nada (lacuna de conhecimento, registrada).
-2. Propostas de aprendizado — correção humana de um rascunho (ou lacuna, ou
-   ideia manual) → proposta revisada → aprovação por OUTRA pessoa (médico se
-   for orientação clínica/preparo) → NOVA versão `approved` do artigo, que
-   ainda precisa ser publicada. Nada muda sozinho.
-3. Métricas — derivadas da trilha de auditoria (sem conteúdo): sugestões,
-   aprovadas sem mudança, corrigidas, descartadas por artigo/versão,
-   relevância média, lacunas por intenção e decisões do laboratório.
+   literal, + fatos verificados renderizados, com a referência `kb:slug@vN`,
+   as versões EXATAS dos fatos (`slug@vN`) e a relevância — ou nada (lacuna).
+   `revalidate` confere tudo de novo antes de enfileirar e antes de CADA
+   tentativa de despacho (05-C).
+2. Propostas de aprendizado — o atendente escreve DO ZERO uma formulação
+   institucional (o painel nunca pré-preenche com a resposta enviada) → outra
+   pessoa revisa (médico se não for conteúdo operacional estruturado) → NOVA
+   versão `approved`, que ainda precisa ser publicada. O conteúdo da proposta
+   só existe enquanto ela está pendente: decisão ou expiração APAGA título,
+   corpo e nota (o derivado aprovado vive na versão, rastreado por
+   `from_proposal_id`). As guardas de texto são HEURÍSTICAS e não são
+   garantia de anonimização: a garantia vem de não copiar, restringir quem lê,
+   apagar cedo e exigir revisão humana.
+3. Métricas — derivadas da trilha de auditoria (sem conteúdo), filtradas por
+   marca já na consulta.
 """
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import re
 import uuid
 
-from .intelligence import (_STOP, Brain, IntelError, _audit, _clean, _fold, best, compose, guard_text, hints_for,
-                           is_clinical, validate_article)
+from .intelligence import (_STOP, PROPOSAL_REASONS, Brain, IntelError, _audit, _clean, _date, _fold, best,
+                           check_reviewer, closed_choice, compose, guard_text, hints_for, review_route,
+                           validate_article)
 
 KB_REF = re.compile(r"^kb:([a-z0-9][a-z0-9\-]{1,58}[a-z0-9])@([0-9]{1,4})$")
+FACT_REF = re.compile(r"^([a-z0-9][a-z0-9\-]{1,58}[a-z0-9])@([0-9]{1,4})$")
+PROPOSAL_TTL = timedelta(days=14)          # proposta pendente sem decisão: expira e o conteúdo é apagado
 
 
 @dataclass(frozen=True)
@@ -34,6 +43,7 @@ class Suggestion:
     ref: str           # kb:slug@versão
     score: float
     category: str
+    facts: tuple[str, ...] = field(default=())      # versões exatas dos fatos usados: slug@vN
 
 
 class PublishedKnowledge:
@@ -49,16 +59,18 @@ class PublishedKnowledge:
             return None
         doc, score, _ = chosen
         facts = self.brain.render_facts(tenant, doc)
-        return Suggestion(compose(doc.body, facts["lines"]), f"kb:{doc.slug}@{doc.version}", score, doc.category)
+        if facts["missing"]:
+            return None                   # fato ligado ausente/vencido/sem unidade: não sugere texto incompleto
+        return Suggestion(compose(doc.body, facts["lines"]), f"kb:{doc.slug}@{doc.version}", score, doc.category,
+                          tuple(f"{f['slug']}@{f['version']}" for f in facts["facts"]))
 
-    def revalidate(self, tenant: str, ref: str, text: str) -> str | None:
-        """CONNECT-INTEGRATION-01 — conferência no ato do envio de um rascunho da base.
+    def revalidate(self, tenant: str, ref: str, text: str, facts=None) -> str | None:
+        """Conferência antes de enfileirar e antes de cada despacho/reenvio.
 
-        Entre a sugestão e a aprovação humana o artigo pode ter ganho versão nova,
-        vencido ou sido arquivado; um fato (preço, horário, unidade, pagamento)
-        pode ter vencido, mudado ou a unidade ter sido desativada. O texto só sai
-        se a MESMA versão continuar publicada e válida e a renderização de hoje
-        for idêntica ao rascunho. Caso contrário devolve o motivo (sem conteúdo).
+        Sai só se a MESMA versão do artigo continuar publicada e válida, cada
+        fato usado continuar sendo a MESMA versão publicada e válida (quando as
+        versões foram guardadas), nenhum fato ligado faltar e a renderização
+        de agora for idêntica ao texto aprovado. Senão devolve o motivo.
         """
         m = KB_REF.fullmatch(ref or "")
         if not m:
@@ -66,8 +78,10 @@ class PublishedKnowledge:
         doc = next((d for d in self.brain.published_docs(tenant) if d.slug == m.group(1)), None)
         if doc is None or doc.version != int(m.group(2)):
             return "draft_knowledge_stale"
-        facts = self.brain.render_facts(tenant, doc)
-        if facts["missing"] or compose(doc.body, facts["lines"]) != (text or ""):
+        rendered = self.brain.render_facts(tenant, doc)
+        if rendered["missing"] or compose(doc.body, rendered["lines"]) != (text or ""):
+            return "draft_knowledge_stale"
+        if facts is not None and list(facts) != [f"{f['slug']}@{f['version']}" for f in rendered["facts"]]:
             return "draft_knowledge_stale"
         return None
 
@@ -90,15 +104,14 @@ def describe_refs(db, tenant: str, refs) -> dict:
     return out
 
 
-# ------------------------------------------------------------------ propostas de aprendizado
+# ------------------------------------------------------------------ guardas (heurísticas, não anonimização)
 
 ORIGINS = ("draft_correction", "knowledge_gap", "manual")
 
-# CONNECT-INTEGRATION-01 — a base é INSTITUCIONAL. Além da guarda comum (número,
-# contato, link, instrução), a proposta recusa marcadores de dado pessoal e,
-# quando nasce de uma correção, qualquer trecho copiado das mensagens recebidas
-# naquela conversa. A conferência é feita na memória; nada da conversa é gravado
-# na proposta nem na trilha.
+# A base é INSTITUCIONAL. Além da guarda comum (número, contato, link,
+# instrução), recusa marcadores de dado pessoal e, quando a proposta nasce de
+# uma correção, qualquer trecho copiado das mensagens daquela conversa
+# (recebidas E enviadas). Conferência em memória; nada da conversa é gravado.
 _PERSONAL = re.compile(r"\b(?:cpf|rg|cns|cartao do sus|carteirinha|prontuario|matricula|data de nascimento|"
                        r"nascid[oa] em|meu nome|minha mae|meu pai|meu filho|minha filha|meu marido|minha esposa)\b")
 _NAMED = re.compile(r"(?i:\b(?:sr|sra|srta|senhor|senhora|dona|seu|paciente|cliente|filh[oa]|m[aã]e|pai|marido|"
@@ -117,8 +130,8 @@ def _shingles(words: list[str]) -> set[tuple[str, ...]]:
 
 
 def guard_conversation(text: str, received: list[str], code: str) -> None:
-    """Trecho de 5+ palavras igual a uma mensagem recebida, ou nome próprio que só
-    aparece no que o contato escreveu: recusa (é dado do paciente, não da base)."""
+    """Trecho de 5+ palavras igual a uma mensagem da conversa, ou nome próprio que só
+    aparece no que foi escrito ali: recusa (é dado do atendimento, não da base)."""
     words = re.findall(r"\w+", _fold(text))
     mine, vocab = _shingles(words), set(words)
     for msg in received:
@@ -126,7 +139,7 @@ def guard_conversation(text: str, received: list[str], code: str) -> None:
             continue
         if mine & _shingles(re.findall(r"\w+", _fold(msg))):
             raise IntelError(code + "_copies_conversation")
-        for sentence in re.split(r"[.!?\n]+", msg):
+        for sentence in re.split(r"[.!?\n•]+", msg):
             tokens = re.findall(r"\w+", sentence)
             for tok in tokens[1:]:     # maiúscula no meio da frase ≈ nome próprio
                 low = _fold(tok)
@@ -134,11 +147,16 @@ def guard_conversation(text: str, received: list[str], code: str) -> None:
                     raise IntelError(code + "_contains_personal_data")
 
 
-def _pdict(p) -> dict:
-    return {"id": p.id, "article_id": p.article_id, "base_version": p.base_version, "category": p.category,
-            "slug": p.slug, "origin": p.origin, "origin_ref": p.origin_ref, "title": p.title, "body": p.body,
-            "note": p.note, "status": p.status, "created_by": p.created_by, "created_at": p.created_at.isoformat(),
-            "reviewed_by": p.reviewed_by, "resulting_version_id": p.resulting_version_id}
+# ------------------------------------------------------------------ propostas de aprendizado
+
+def _pdict(p, *, content: bool) -> dict:
+    out = {"id": p.id, "article_id": p.article_id, "base_version": p.base_version, "category": p.category,
+           "slug": p.slug, "origin": p.origin, "origin_ref": p.origin_ref, "status": p.status,
+           "created_by": p.created_by, "created_at": p.created_at.isoformat(), "reviewed_by": p.reviewed_by,
+           "resulting_version_id": p.resulting_version_id, "redacted": p.redacted_at is not None}
+    if content:
+        out.update(title=p.title, body=p.body, note=p.note)
+    return out
 
 
 class Learning:
@@ -147,6 +165,10 @@ class Learning:
         self.brain = Brain(db, clock=clock) if clock else Brain(db)
         self.clock = self.brain.clock
 
+    def _published(self, art):
+        versions = self.brain._versions(art.id)
+        return next((v for v in versions if v.state == "published"), None), versions
+
     def propose(self, tenant: str, fields: dict, user_id: str, *, received: list[str] | None = None) -> dict:
         from sqlalchemy import select
         from ..models import SopranaArticle as A, SopranaProposal as P
@@ -154,11 +176,11 @@ class Learning:
         if origin not in ORIGINS:
             raise IntelError("soprana_proposal_origin_invalid")
         if origin == "draft_correction" and received is None:
-            # Correção sempre vem de uma conversa: sem conferir o que o contato
-            # escreveu, não dá para garantir que nada dele foi copiado.
+            # Correção sempre vem de uma conversa: sem conferir o que foi escrito
+            # ali, não dá para garantir que nada foi copiado.
             raise IntelError("soprana_proposal_conversation_required")
         ref = fields.get("origin_ref") or None
-        art = None
+        art, base = None, None
         if ref:
             m = KB_REF.fullmatch(ref)
             if not m:
@@ -166,8 +188,17 @@ class Learning:
             art = self.db.execute(select(A).where(A.tenant == tenant, A.slug == m.group(1))).scalar_one_or_none()
             if art is None:
                 raise IntelError("soprana_article_not_found", 404)
+            published, versions = self._published(art)
+            if not any(v.version == int(m.group(2)) for v in versions):
+                raise IntelError("soprana_proposal_version_not_found", 404)
+            # A correção vale para a versão EXATA que o atendente viu; superada, não.
+            if published is None or published.version != int(m.group(2)):
+                raise IntelError("soprana_proposal_base_superseded", 409)
+            base = published.version
         elif fields.get("article_id"):
             art = self.brain._article(tenant, str(fields["article_id"])[:36])
+            published, versions = self._published(art)
+            base = (published or versions[-1]).version
         category = slug = None
         if art is None:
             category, slug = fields.get("category"), fields.get("slug")
@@ -180,38 +211,47 @@ class Learning:
                 raise IntelError("soprana_slug_taken", 409)
         title = _clean(fields.get("title"), lo=3, hi=120, code="soprana_title_invalid")
         body = _clean(fields.get("body"), lo=20, hi=2000, code="soprana_body_invalid")
-        guard_text(title, "soprana_title")
-        guard_text(body, "soprana_body")          # nada de número, contato, link ou instrução — nem dado de paciente
-        note = fields.get("note") or None
-        note = _clean(note, lo=2, hi=300, code="soprana_note_invalid") if note else None
-        if note:
-            guard_text(note, "soprana_note")
-        for text, code in ((title, "soprana_title"), (body, "soprana_body"), (note, "soprana_note")):
-            if text:
-                guard_personal(text, code)
-                if received:
-                    guard_conversation(text, received, code)
-        base = None
-        if art is not None:
-            versions = self.brain._versions(art.id)
-            base = next((v for v in versions if v.state == "published"), versions[-1]).version
+        note = closed_choice(fields.get("note"), PROPOSAL_REASONS, "soprana_note_invalid")
+        for text, code in ((title, "soprana_title"), (body, "soprana_body")):
+            guard_text(text, code)          # nada de número, contato, link ou instrução
+            guard_personal(text, code)
+            if received:
+                guard_conversation(text, received, code)
         p = P(id=str(uuid.uuid4()), tenant=tenant, article_id=art.id if art else None, base_version=base,
               category=category, slug=slug, origin=origin, origin_ref=ref, title=title, body=body, note=note,
               status="pending", created_by=user_id, created_at=self.clock())
         self.db.add(p)
         self.db.flush()
         _audit(self.db, "proposal.created", "soprana_proposal", p.id, user_id, marca=tenant, contexto=origin)
-        return _pdict(p)
+        return _pdict(p, content=True)
 
-    def list(self, tenant: str, status: str | None = None) -> list[dict]:
+    def _route(self, tenant: str, p) -> str:
+        art = self.brain._article(tenant, p.article_id) if p.article_id else None
+        return review_route(art.category if art else p.category, p.title or "", p.body or "")
+
+    def list(self, tenant: str, status: str | None = None, *, content: bool = False,
+             route: str | None = None) -> list[dict]:
+        """Conteúdo só para quem revisa; `route='medico'` = só o que exige médico."""
         from sqlalchemy import select
         from ..models import SopranaProposal as P
         q = select(P).where(P.tenant == tenant)
         if status:
             q = q.where(P.status == status)
-        return [_pdict(p) for p in self.db.execute(q.order_by(P.created_at.desc()).limit(100)).scalars()]
+        out = []
+        for p in self.db.execute(q.order_by(P.created_at.desc()).limit(100)).scalars():
+            r = self._route(tenant, p) if p.status == "pending" else None
+            if route and r != route:
+                continue
+            out.append({**_pdict(p, content=content and p.status == "pending"), "route": r})
+        return out
 
-    def review(self, tenant: str, proposal_id: str, decision: str, user_id: str, roles: set[str]) -> dict:
+    @staticmethod
+    def _redact(p, now) -> None:
+        p.title = p.body = p.note = None
+        p.redacted_at = now
+
+    def review(self, tenant: str, proposal_id: str, decision: str, user_id: str, roles: set[str], *,
+               renew_until=None) -> dict:
         from sqlalchemy import select
         from ..models import SopranaArticle as A, SopranaArticleVersion as V, SopranaProposal as P
         p = self.db.execute(select(P).where(P.id == proposal_id, P.tenant == tenant).with_for_update()
@@ -224,45 +264,98 @@ class Learning:
             raise IntelError("soprana_four_eyes_required", 403)
         if decision not in ("approved", "rejected"):
             raise IntelError("soprana_proposal_decision_invalid")
-        now = self.clock()
+        now, today = self.clock(), self.clock().date()
         if decision == "approved":
             art = self.brain._article(tenant, p.article_id) if p.article_id else None
             category = art.category if art else p.category
-            if is_clinical(category, p.body):
-                if "medico" not in roles:
-                    raise IntelError("soprana_clinical_approval_required", 403)
-            elif "gestor" not in roles:
-                raise IntelError("soprana_content_approval_requires_gestor", 403)
+            base = None
             if art is None:
-                art = A(id=str(uuid.uuid4()), tenant=tenant, category=category, slug=p.slug, created_by=p.created_by,
-                        created_at=now)
-                self.db.add(art)
-                self.db.flush()
-                base, number = None, 1
+                number = 1
             else:
-                versions = self.brain._versions(art.id)
+                published, versions = self._published(art)
                 if any(v.state in ("draft", "approved") for v in versions):
                     raise IntelError("soprana_review_already_open", 409)
-                base = next((v for v in versions if v.state == "published"), versions[-1])
+                base = published or versions[-1]
+                # Base superada (outra versão publicada depois da proposta): nova revisão.
+                if p.base_version is not None and base.version != p.base_version:
+                    raise IntelError("soprana_proposal_base_superseded", 409)
                 number = versions[-1].version + 1
+            valid_from = base.valid_from if base else None
+            valid_until = base.valid_until if base else None
+            renewed = False
+            if renew_until is not None:
+                renew = _date(renew_until)
+                if renew is None or renew < today or (valid_from and renew < valid_from):
+                    raise IntelError("soprana_validity_invalid")
+                valid_until, renewed = renew, True
+            elif valid_until and valid_until < today:
+                # Vigência NUNCA some no aprendizado: vencida, só com decisão explícita de renovação.
+                raise IntelError("soprana_proposal_base_expired", 409)
             fields = {"title": p.title, "body": p.body,
                       "source": (base.source if base else "Aprendizado aprovado por revisão humana"),
                       "keywords": (base.keywords if base else []) or [],
                       "canonical_ref": base.canonical_ref if base else None,
                       "fact_slugs": (base.fact_slugs if base else []) or [],
-                      "change_note": "Proposta de aprendizado aprovada (" + p.origin.replace("_", " ") + ")"}
+                      "valid_from": valid_from, "valid_until": valid_until,
+                      "change_note": "renovacao" if renewed else "aprendizado"}
             clean = self.brain._with_facts(tenant, category, validate_article(fields, category=category))
+            probe = V(article_id=art.id if art else None, version=number, title=clean["title"], body=clean["body"],
+                      source=clean["source"], canonical_ref=clean["canonical_ref"], valid_until=valid_until,
+                      keywords=clean["keywords"], fact_slugs=clean["fact_slugs"], change_note=clean["change_note"])
+            check_reviewer(category, roles, *self.brain.review_texts(tenant, category, probe))
+            if art is None:
+                art = A(id=str(uuid.uuid4()), tenant=tenant, category=category, slug=p.slug, created_by=p.created_by,
+                        created_at=now)
+                self.db.add(art)
+                self.db.flush()
             # Autor = quem propôs; aprovador = quem revisou (quatro olhos também no banco).
             v = V(id=str(uuid.uuid4()), article_id=art.id, tenant=tenant, version=number, state="approved",
-                  author_id=p.created_by, created_at=now, approved_by=user_id, approved_at=now, **clean)
+                  author_id=p.created_by, created_at=now, approved_by=user_id, approved_at=now,
+                  from_proposal_id=p.id, **clean)
             self.db.add(v)
             self.db.flush()
             p.resulting_version_id, p.article_id = v.id, art.id
             _audit(self.db, "version.approved", "soprana_article_version", v.id, user_id, marca=tenant,
                    contexto=category, version=number)
+            if renewed:
+                _audit(self.db, "version.renewed", "soprana_article_version", v.id, user_id, marca=tenant,
+                       version=number)
         p.status, p.reviewed_by, p.reviewed_at = decision, user_id, now
+        self._redact(p, now)      # o conteúdo da proposta não sobrevive à decisão
         _audit(self.db, "proposal." + decision, "soprana_proposal", p.id, user_id, marca=tenant, contexto=p.origin)
-        return _pdict(p)
+        return _pdict(p, content=False)
+
+    def expire(self, now: datetime, *, ttl: timedelta = PROPOSAL_TTL) -> int:
+        """Pendentes sem decisão dentro do prazo: expiram e o conteúdo é apagado."""
+        from sqlalchemy import select
+        from ..models import SopranaProposal as P
+        n = 0
+        for p in self.db.execute(select(P).where(P.status == "pending", P.created_at <= now - ttl)
+                                 .with_for_update()).scalars():
+            p.status = "expired"
+            self._redact(p, now)
+            _audit(self.db, "proposal.expired", "soprana_proposal", p.id, None, marca=p.tenant, contexto=p.origin)
+            n += 1
+        return n
+
+    def clinical_queue(self, tenant: str, user_id: str) -> dict:
+        """Só o que EXIGE médico: versões em rascunho e propostas pendentes de rota médica."""
+        from sqlalchemy import select
+        from ..models import SopranaArticle as A, SopranaArticleVersion as V
+        versions = []
+        for a, v in self.db.execute(select(A, V).join(V, (V.article_id == A.id) & (V.tenant == A.tenant)).where(
+                A.tenant == tenant, V.state == "draft").order_by(V.created_at)).all():
+            texts = self.brain.review_texts(tenant, a.category, v)
+            if review_route(a.category, *texts) != "medico":
+                continue
+            versions.append({"id": v.id, "article_id": a.id, "category": a.category, "slug": a.slug,
+                             "version": v.version, "title": v.title, "body": v.body, "source": v.source,
+                             "facts": texts[4:], "own": v.author_id == user_id,
+                             "valid_from": v.valid_from.isoformat() if v.valid_from else None,
+                             "valid_until": v.valid_until.isoformat() if v.valid_until else None})
+        proposals = [{**x, "own": x["created_by"] == user_id}
+                     for x in self.list(tenant, "pending", content=True, route="medico")]
+        return {"versions": versions, "proposals": proposals}
 
 
 # ------------------------------------------------------------------ métricas (da trilha, sem conteúdo)
@@ -276,14 +369,16 @@ def metrics(db, tenant: str, *, days: int = 30, now: datetime | None = None) -> 
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
     actions = ("connect.draft.suggested", "connect.draft.discarded", "connect.draft.corrected", "connect.message.out",
                "connect.knowledge.gap", "soprana.lab.run")
+    # CONNECT-05-C — filtro de marca NA CONSULTA (não traz trilha de outra marca para a sessão).
     rows = db.execute(select(AuditLog.acao, AuditLog.detalhes).where(
-        AuditLog.acao.in_(actions), AuditLog.ts_utc >= since)).all()
+        AuditLog.acao.in_(actions), AuditLog.ts_utc >= since,
+        AuditLog.detalhes["marca"].as_string() == tenant)).all()
     per = defaultdict(lambda: {"suggested": 0, "approved": 0, "corrected": 0, "discarded": 0, "score_sum": 0.0,
                                "scored": 0})
     gaps, lab = defaultdict(int), defaultdict(int)
     for action, det in rows:
         det = det or {}
-        if det.get("marca") != tenant:
+        if det.get("marca") != tenant:          # defesa em profundidade
             continue
         ctx = det.get("contexto") or ""
         if action == "connect.knowledge.gap":

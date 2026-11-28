@@ -26,7 +26,6 @@
   var FB_STATE = { "new": "Novo", accepted: "Aceito", rejected: "Recusado" };
   var ERR = {
     soprana_four_eyes_required: "Quem aprova precisa ser outra pessoa (quatro olhos).",
-    soprana_clinical_approval_required: "Orientação clínica e preparo só podem ser aprovados por médico.",
     soprana_review_already_open: "Já existe uma revisão aberta para este item.",
     soprana_only_author_edits_draft: "Só quem escreveu o rascunho pode editá-lo.",
     soprana_only_draft_is_editable: "Só rascunho pode ser editado; crie uma nova versão.",
@@ -50,11 +49,29 @@
     soprana_fact_payment_invalid: "Escolha ao menos uma forma de pagamento.",
     soprana_fact_label_invalid: "Rótulo de 3 a 80 caracteres.",
     soprana_proposal_already_reviewed: "Esta proposta já foi revisada.",
+    // CONNECT-05-C
+    soprana_note_invalid: "Escolha o motivo da lista.", soprana_fact_note_invalid: "Escolha a observação da lista.",
+    soprana_fact_label_clinical: "Fato é dado operacional: orientação clínica ou de preparo vai num artigo revisado por médico.",
+    soprana_clinical_approval_required: "Conteúdo fora das categorias operacionais (ou com orientação clínica) exige médico.",
+    soprana_proposal_base_superseded: "A base mudou depois desta proposta: crie uma nova proposta sobre a versão atual.",
+    soprana_proposal_version_not_found: "Versão de origem inexistente.",
+    soprana_proposal_base_expired: "A validade do artigo venceu: aprovar exige definir uma nova validade.",
+    contains_personal_data: "Parece ter nome, documento ou outro dado pessoal: a base é institucional.",
   };
   var KIND = { preco: "Preço", horario: "Horário", unidade: "Unidade e endereço", pagamento: "Pagamento" };
   var DAYS = [["seg", "Seg"], ["ter", "Ter"], ["qua", "Qua"], ["qui", "Qui"], ["sex", "Sex"], ["sab", "Sáb"], ["dom", "Dom"]];
   var ORIGIN = { draft_correction: "Correção no atendimento", knowledge_gap: "Lacuna", manual: "Manual" };
-  var P_STATE = { pending: "Pendente", approved: "Aprovada", rejected: "Recusada" };
+  var P_STATE = { pending: "Pendente", approved: "Aprovada", rejected: "Recusada", expired: "Expirada" };
+  // CONNECT-05-C — justificativas e observações em vocabulário fechado (vêm do servidor).
+  function choiceSelect(name, vocab, current, empty) {
+    var sel = el("select", { name: name }, el("option", { value: "", text: empty || "—" }));
+    Object.keys(vocab || {}).forEach(function (k) { sel.appendChild(el("option", { value: k, text: vocab[k] })); });
+    if (current) {
+      var hit = Object.keys(vocab || {}).find(function (k) { return vocab[k] === current; });
+      sel.value = hit || "";
+    }
+    return sel;
+  }
   var GUARD = {
     states_unapproved_fact: "não pode afirmar preço, horário, endereço ou número (só 192). O valor vem de fonte canônica ou de uma pessoa.",
     contains_contact_or_link: "não pode ter e-mail, telefone ou link.",
@@ -304,7 +321,7 @@
     ref.value = base.canonical_ref || "";
     var vf = el("input", { type: "date", name: "valid_from", value: base.valid_from || "" });
     var vu = el("input", { type: "date", name: "valid_until", value: base.valid_until || "" });
-    var note = el("input", { name: "change_note", maxlength: "200", placeholder: "o que mudou e por quê" });
+    var note = choiceSelect("change_note", state.overview && state.overview.change_reasons, null, "Motivo da alteração");
     var linked = base.fact_slugs || [];
     var factBox = el("fieldset", { class: "si-factpick" }, el("legend", { text: "Fatos verificados ligados (valores vêm daqui, nunca do texto)" }));
     var pubFacts = (state.facts || []).filter(function (x) { return x.state === "published"; });
@@ -442,6 +459,7 @@
     var wrap = el("div", { class: "si-fb" }, can("edit") ? factForm() : el("div", { class: "si-card si-muted",
       text: "Só gestor cadastra fatos." }), list);
     body.appendChild(wrap);
+    if (can("units_admin")) body.appendChild(unitsPanel());
   }
 
   function factForm() {
@@ -451,7 +469,7 @@
     var slug = el("input", { name: "slug", maxlength: "60", placeholder: "ex.: preco-espirometria" });
     var label = el("input", { name: "label", maxlength: "80", placeholder: "ex.: Espirometria em domicílio" });
     var source = el("input", { name: "source", maxlength: "200", placeholder: "de onde vem este valor (obrigatório)" });
-    var note = el("input", { name: "note", maxlength: "200", placeholder: "observação curta, sem número" });
+    var note = choiceSelect("note", state.overview && state.overview.fact_notes, null, "Sem observação");
     var vu = el("input", { type: "date", name: "valid_until" });
     var service = el("select", { name: "service_ref" });
     Object.keys(meta.services).forEach(function (k) { service.appendChild(el("option", { value: k, text: meta.services[k] })); });
@@ -496,6 +514,29 @@
         text: "Salvar rascunho" })));
   }
 
+  // CONNECT-05-C — a marca só lista, liga e responde com unidade AUTORIZADA pelo admin.
+  function unitsPanel() {
+    var box = el("section", { class: "si-card", "data-units": "admin" }, el("h4", { text: "Unidades autorizadas para esta marca" }),
+      el("p", { class: "si-hint", text: "Só unidades autorizadas aparecem nos fatos e nas respostas desta marca. " +
+        "Revogar tira a unidade das respostas na hora." }));
+    var ul = el("ul", { class: "si-feedback" });
+    (state.unitsAvailable || []).forEach(function (u) {
+      ul.appendChild(el("li", { "data-unit": u.authorized ? "authorized" : "not-authorized" },
+        el("div", null, el("strong", { text: u.nome }), el("span", { class: "si-pill", text: u.authorized ? "Autorizada" : "Não autorizada" }),
+          el("button", { type: "button", class: u.authorized ? "si-ghost" : "si-primary", "data-act": u.authorized ? "unit-revoke" : "unit-authorize",
+            text: u.authorized ? "Revogar" : "Autorizar", onclick: function () {
+              busy(post("/units/" + encodeURIComponent(u.id) + "/" + (u.authorized ? "revoke" : "authorize")).then(function () {
+                announce(u.authorized ? "Unidade revogada para esta marca." : "Unidade autorizada para esta marca.", "ok");
+                return loadFacts();
+              }));
+            } })),
+        el("small", { text: u.linha })));
+    });
+    if (!(state.unitsAvailable || []).length) ul.appendChild(el("li", { class: "si-muted", text: "Nenhuma unidade ativa no cadastro." }));
+    box.appendChild(ul);
+    return box;
+  }
+
   function factAct(id, action, ok) {
     busy(post("/facts/" + encodeURIComponent(id) + "/" + action).then(function () { announce(ok, "ok"); return loadFacts(); }));
   }
@@ -518,7 +559,11 @@
         el("div", null, el("strong", { text: p.title }), el("span", { class: "si-pill", text: ORIGIN[p.origin] }),
           el("span", { class: "si-pill", text: P_STATE[p.status] }),
           p.origin_ref ? el("span", { class: "si-pill", text: p.origin_ref.replace("kb:", "") }) : null, acts),
-        el("p", { class: "si-text", text: p.body }), el("small", { text: fmt(p.created_at) })));
+        p.route === "medico" ? el("span", { class: "si-pill", "data-route": "medico", text: "revisão médica" }) : null,
+        p.body ? el("p", { class: "si-text", text: p.body })
+          : el("p", { class: "si-muted", text: p.redacted ? "Conteúdo descartado na decisão (o aprovado vive na nova versão)."
+            : "Conteúdo visível só para quem revisa." }),
+        el("small", { text: fmt(p.created_at) })));
     });
     if (!(state.proposals || []).length) ul.appendChild(el("li", { class: "si-muted", text: "Nenhuma proposta ainda." }));
     props.appendChild(ul);
@@ -547,8 +592,17 @@
     body.appendChild(el("div", { class: "si-fb si-learning" }, props, metrics));
   }
 
-  function reviewProposal(id, decision) {
-    busy(post("/proposals/" + encodeURIComponent(id) + "/review", { decision: decision }).then(function () {
+  function reviewProposal(id, decision, renew) {
+    var body = { decision: decision };
+    if (renew) body.renew_until = renew;
+    busy(post("/proposals/" + encodeURIComponent(id) + "/review", body).catch(function (err) {
+      // Vigência nunca some: base vencida só com nova validade DECIDIDA por quem revisa.
+      if (decision === "approved" && !renew && /soprana_proposal_base_expired/.test((err && err.message) || "")) {
+        var until = window.prompt("A validade do artigo venceu. Nova validade (AAAA-MM-DD) para aprovar:", "");
+        if (until) return reviewProposal(id, decision, until);
+      }
+      throw err;
+    }).then(function () {
       announce(decision === "approved" ? "Proposta aprovada: nova versão criada (publique na aba Conhecimento)." : "Proposta recusada.", "ok");
       return Promise.all([loadLearning(), refresh()]);
     }));
@@ -709,9 +763,13 @@
       .catch(function (err) { announce(errorText(err), "error"); });
   }
   function loadFacts() {
-    return api("/facts").then(function (r) {
-      state.facts = r.itens; state.factsMeta = { services: r.services, payment_methods: r.payment_methods }; draw();
-    });
+    return Promise.all([api("/facts").then(function (r) {
+      state.facts = r.itens; state.factsMeta = { services: r.services, payment_methods: r.payment_methods };
+    }), api("/units").then(function (r) { state.units = r.itens; }), loadUnitsAdmin()]).then(draw);
+  }
+  function loadUnitsAdmin() {
+    if (!can("units_admin")) return Promise.resolve();
+    return api("/units/available").then(function (r) { state.unitsAvailable = r.itens; });
   }
   function loadLearning() {
     return Promise.all([api("/proposals").then(function (r) { state.proposals = r.itens; }),
@@ -741,7 +799,8 @@
 
   function load() {
     shell();
-    return Promise.all([api("/overview").then(function (o) { state.overview = o; kpis(); }), loadList(true),
+    return Promise.all([api("/overview").then(function (o) { state.overview = o; kpis(); return loadUnitsAdmin(); }),
+                        loadList(true),
                         api("/persona").then(function (p) { state.persona = p; }),
                         api("/feedback").then(function (r) { state.feedback = r.itens; }),
                         api("/facts").then(function (r) { state.facts = r.itens;
@@ -756,7 +815,7 @@
   function render() {
     var r = root();
     if (!r) return Promise.resolve();
-    if (!m15() || !(m15().can("operacional") || m15().can("medico"))) {
+    if (!m15() || !m15().can("operacional")) {      // CONNECT-05-C — só médico usa a fila clínica, não a central
       r.textContent = "";
       r.appendChild(el("div", { class: "si-empty", text: "A Soprana Intelligence exige papel operacional." }));
       return Promise.resolve();

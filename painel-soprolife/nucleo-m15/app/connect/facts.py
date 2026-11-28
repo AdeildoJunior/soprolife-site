@@ -23,7 +23,8 @@ from decimal import Decimal, InvalidOperation
 import re
 import uuid
 
-from .intelligence import IntelError, _audit, _clean, _date, guard_text
+from .intelligence import CHANGE_REASONS, ORIENTATION, IntelError, _audit, _clean, _date, _fold, closed_choice, guard_text
+from .soprana import CLINICAL
 
 KINDS = {"preco": "Preço", "horario": "Horário", "unidade": "Unidade e endereço", "pagamento": "Pagamento"}
 # Categoria do artigo → tipos de fato que ele pode ligar.
@@ -44,6 +45,20 @@ def payment_vocabulary() -> tuple[str, ...]:
 
 
 PAYMENT_LABEL = {"Outro": "outras formas (a equipe confirma)"}
+# CONNECT-05-C — a observação que aparece na resposta é de VOCABULÁRIO FECHADO:
+# fato é dado operacional estruturado, sem orientação livre (que exigiria médico).
+FACT_NOTES = {
+    "equipe_confirma": "a equipe confirma antes do agendamento",
+    "sujeito_agenda": "sujeito à disponibilidade da agenda",
+    "por_exame": "valor por exame",
+    "deslocamento": "deslocamento combinado com a equipe",
+    "exceto_feriados": "exceto feriados",
+}
+
+
+def unit_authorized(db, tenant: str, unit_id: str) -> bool:
+    from ..models import SopranaUnitAuthorization as UA
+    return db.get(UA, (tenant, unit_id)) is not None
 
 
 def services(tenant: str) -> dict[str, str]:
@@ -65,15 +80,16 @@ def _brl(value: Decimal) -> str:
 def validate_fact(fields: dict, *, tenant: str, kind: str, db) -> dict:
     if kind not in KINDS:
         raise IntelError("soprana_fact_kind_invalid")
+    from .learning import guard_personal
     label = _clean(fields.get("label"), lo=3, hi=80, code="soprana_fact_label_invalid")
     source = _clean(fields.get("source"), lo=3, hi=200, code="soprana_source_required")
-    note = fields.get("note") or None
-    note = _clean(note, lo=2, hi=200, code="soprana_fact_note_invalid") if note else None
-    change = fields.get("change_note") or None
-    change = _clean(change, lo=1, hi=200, code="soprana_note_invalid") if change else None
-    for text, code in ((label, "soprana_fact_label"), (source, "soprana_source"), (note or "", "soprana_fact_note")):
-        if text:
-            guard_text(text, code)       # rótulo e nota também não carregam número/endereço solto
+    note = closed_choice(fields.get("note"), FACT_NOTES, "soprana_fact_note_invalid")
+    change = closed_choice(fields.get("change_note"), CHANGE_REASONS, "soprana_note_invalid")
+    for text, code in ((label, "soprana_fact_label"), (source, "soprana_source")):
+        guard_text(text, code)           # rótulo e fonte também não carregam número/endereço solto
+        guard_personal(text, code)
+    if CLINICAL.search(_fold(label)) or ORIENTATION.search(_fold(label)):
+        raise IntelError("soprana_fact_label_clinical")     # orientação clínica não é fato operacional
     out = {"label": label, "source": source, "note": note, "change_note": change, "service_ref": None,
            "amount": None, "partner_unit_id": None, "schedule": None, "payment_methods": None,
            "valid_from": _date(fields.get("valid_from")), "valid_until": _date(fields.get("valid_until"))}
@@ -97,8 +113,8 @@ def validate_fact(fields: dict, *, tenant: str, kind: str, db) -> dict:
         if unit_id:
             from ..models import PartnerUnit
             unit = db.get(PartnerUnit, str(unit_id)[:36])
-            if unit is None or not unit.ativo:
-                raise IntelError("soprana_fact_unit_invalid")
+            if unit is None or not unit.ativo or not unit_authorized(db, tenant, unit.id):
+                raise IntelError("soprana_fact_unit_invalid")     # inexistente, inativa ou não autorizada à marca
             out["partner_unit_id"] = unit.id
     if kind == "horario":
         sched = fields.get("schedule")
@@ -144,8 +160,9 @@ def render(fact, db, tenant: str) -> str | None:
     """Linha de resposta a partir dos campos verificados; None se a referência viva sumiu."""
     from ..models import PartnerUnit
     unit = db.get(PartnerUnit, fact.partner_unit_id) if fact.partner_unit_id else None
-    if fact.partner_unit_id and (unit is None or not unit.ativo):
-        return None                                  # unidade desativada: o fato some, nada é inventado
+    if fact.partner_unit_id and (unit is None or not unit.ativo or fact.tenant != tenant
+                                 or not unit_authorized(db, tenant, unit.id)):
+        return None              # unidade desativada ou sem autorização da marca: o fato some, nada é inventado
     if fact.kind == "preco":
         line = f"{fact.label}: {_brl(fact.amount)}"
     elif fact.kind == "horario":
@@ -263,6 +280,18 @@ class FactBook:
             if (f.valid_from is None or f.valid_from <= today) and (f.valid_until is None or f.valid_until >= today)}
         return [rows[s] for s in slugs if s in rows]
 
+    def latest(self, tenant: str, slugs) -> list:
+        """Versão mais recente NÃO arquivada de cada fato (para decidir a rota de revisão)."""
+        from sqlalchemy import select
+        from ..models import SopranaFact as F
+        if not slugs:
+            return []
+        rows = {}
+        for f in self.db.execute(select(F).where(F.tenant == tenant, F.slug.in_(list(slugs)),
+                                                 F.state != "archived").order_by(F.version)).scalars():
+            rows[f.slug] = f
+        return [rows[s] for s in slugs if s in rows]
+
     def check_links(self, tenant: str, category: str, slugs) -> list[str]:
         """Ligar fato a artigo: só fatos existentes da marca e de tipo compatível com a categoria."""
         from sqlalchemy import select
@@ -277,10 +306,34 @@ class FactBook:
                 raise IntelError("soprana_fact_links_invalid")
         return slugs
 
-    def units(self) -> list[dict]:
-        """Unidades ATIVAS do cadastro existente (somente leitura, para escolher no formulário)."""
+    def units(self, tenant: str) -> list[dict]:
+        """Unidades ATIVAS do cadastro existente AUTORIZADAS para a marca (somente leitura)."""
+        from sqlalchemy import select
+        from ..models import PartnerUnit, SopranaUnitAuthorization as UA
+        rows = self.db.execute(select(PartnerUnit).join(UA, (UA.partner_unit_id == PartnerUnit.id) & (UA.tenant == tenant))
+                               .where(PartnerUnit.ativo.is_(True)).order_by(PartnerUnit.nome).limit(200)).scalars()
+        return [{"id": u.id, "nome": u.nome, "linha": unit_line(u)} for u in rows]
+
+    def available_units(self, tenant: str) -> list[dict]:
+        """Para o ADMIN decidir: unidades ativas do cadastro e se já estão autorizadas à marca."""
         from sqlalchemy import select
         from ..models import PartnerUnit
         rows = self.db.execute(select(PartnerUnit).where(PartnerUnit.ativo.is_(True))
                                .order_by(PartnerUnit.nome).limit(200)).scalars()
-        return [{"id": u.id, "nome": u.nome, "linha": unit_line(u)} for u in rows]
+        return [{"id": u.id, "nome": u.nome, "linha": unit_line(u), "authorized": unit_authorized(self.db, tenant, u.id)}
+                for u in rows]
+
+    def authorize_unit(self, tenant: str, unit_id: str, user_id: str, *, allow: bool) -> dict:
+        from ..models import PartnerUnit, SopranaUnitAuthorization as UA
+        unit = self.db.get(PartnerUnit, str(unit_id)[:36])
+        if unit is None or not unit.ativo:
+            raise IntelError("soprana_fact_unit_invalid", 404)
+        row = self.db.get(UA, (tenant, unit.id))
+        if allow and row is None:
+            self.db.add(UA(tenant=tenant, partner_unit_id=unit.id, authorized_by=user_id, authorized_at=self.clock()))
+        elif not allow and row is not None:
+            self.db.delete(row)
+        self.db.flush()
+        _audit(self.db, "unit." + ("authorized" if allow else "revoked"), "partner_unit", unit.id, user_id,
+               marca=tenant)
+        return {"id": unit.id, "authorized": allow}

@@ -30,11 +30,33 @@ def post(client, auth, path, body=None, role="gestor", tenant="soprolife"):
     return client.post(f"{API}{path}?tenant={tenant}", json=body or {}, headers=auth(role))
 
 
-def publish(client, auth, category, slug, fields, *, tenant="soprolife", author="gestor", approver="admin"):
+def medico_headers(db, email="medico-sp@teste.local"):
+    """Médico sintético (papel explícito + operacional). CONNECT-05-C: fora das quatro
+    categorias operacionais estruturadas, só médico aprova."""
+    from app.models import User
+    from app.security import ensure_roles_exist, get_role, hash_password, issue_token
+    u = db.scalar(select(User).where(User.email == email))
+    if u is None:
+        ensure_roles_exist(db)
+        u = User(email=email, nome="Médico Sintético", password_hash=hash_password("senha-teste-123"))
+        u.roles.extend([get_role(db, "medico"), get_role(db, "operacional")])
+        db.add(u)
+        db.commit()
+    return {"Authorization": "Bearer " + issue_token(u.id, u.password_hash)}
+
+
+OPERATIONAL = {"precos", "horarios", "unidades", "pagamentos"}
+
+
+def publish(client, auth, category, slug, fields, *, tenant="soprolife", author="gestor", approver="admin", db=None):
     r = post(client, auth, "/articles", {"category": category, "slug": slug, **fields}, role=author, tenant=tenant)
     assert r.status_code == 200, r.text
     vid = r.json()["versions"][0]["id"]
-    assert post(client, auth, f"/versions/{vid}/approve", role=approver, tenant=tenant).status_code == 200
+    if category in OPERATIONAL:
+        assert post(client, auth, f"/versions/{vid}/approve", role=approver, tenant=tenant).status_code == 200
+    else:
+        assert client.post(f"{API}/versions/{vid}/approve?tenant={tenant}", json={},
+                           headers=medico_headers(db)).status_code == 200
     assert post(client, auth, f"/versions/{vid}/publish", role=approver, tenant=tenant).status_code == 200
     return r.json()["id"], vid
 
@@ -80,7 +102,7 @@ def test_four_eyes_versioning_and_history(enabled, client, auth, db):
     assert post(client, auth, "/articles", {"category": "precos", "slug": "valores", **art()}).status_code == 409
     r = post(client, auth, f"/articles/{aid}/versions", art(body="Os valores mudam conforme o exame. Uma pessoa "
                                                              "da equipe informa o valor atualizado.",
-                                                             change_note="Texto mais curto"))
+                                                             change_note="redacao"))
     v2 = r.json()["versions"][0]["id"]
     assert post(client, auth, f"/articles/{aid}/versions", art()).status_code == 409   # uma revisão por vez
     assert client.put(f"{API}/versions/{v2}?tenant=soprolife", json=art(), headers=auth("admin")).status_code == 403
@@ -184,7 +206,7 @@ def test_lab_answers_only_with_published_valid_text_and_shows_sources(enabled, c
     publish(client, auth, "precos", "valores", art())
     publish(client, auth, "telemedicina", "teleconsulta", art(
         title="Teleconsulta", body="Oferecemos orientação por teleconsulta quando indicado. Uma pessoa da equipe "
-        "verifica a disponibilidade.", keywords=["teleconsulta", "vídeo"]))
+        "verifica a disponibilidade.", keywords=["teleconsulta", "vídeo"]), db=db)
     post(client, auth, "/articles", {"category": "faq", "slug": "rascunho", **art(
         title="Acompanhante", body="Você pode vir com um acompanhante ao exame, sem problema algum.",
         keywords=["acompanhante"])})
@@ -207,7 +229,7 @@ def test_expired_and_archived_versions_are_never_used(db, users):
         title="Estacionamento", body="Há estacionamento conveniado perto da unidade; a equipe confirma os detalhes.",
         keywords=["estacionamento"], valid_until=(date.today() + timedelta(days=1)).isoformat()), g)
     vid = old["versions"][0]["id"]
-    b.approve("soprolife", vid, a, {"admin", "gestor"})
+    b.approve("soprolife", vid, a, {"medico"})        # CONNECT-05-C — FAQ é orientação livre: médico
     b.publish("soprolife", vid, a)
     assert [d.slug for d in b.published_docs("soprolife")] == ["estacionamento"]
     b.clock = lambda: __import__("datetime").datetime.now(__import__("datetime").timezone.utc) + timedelta(days=3)
@@ -228,7 +250,7 @@ def test_canonical_answer_for_eeglife(db, users):
         title="Modalidades de EEG", body="Registramos exames de eletroencefalograma em diferentes modalidades; "
         "uma pessoa da equipe confirma a disponibilidade.", keywords=["eeg", "eletroencefalograma"],
         canonical_ref="eeg_modalidades"), g)
-    b.approve("eeglife", x["versions"][0]["id"], a, {"admin", "gestor"})
+    b.approve("eeglife", x["versions"][0]["id"], a, {"medico"})   # CONNECT-05-C — exames: médico
     b.publish("eeglife", x["versions"][0]["id"], a)
     r = b.lab("eeglife", "quais tipos de eeg vocês fazem?", a)
     assert r["decision"] == "answer" and r["sources"][0]["canonical"]["facts"] == CANONICAL["eeg_modalidades"].facts()
@@ -308,7 +330,8 @@ def test_migration_additive_reversible_and_guarded(tmp_path, monkeypatch, reques
     command.check(cfg)
     assert set(inspect(eng).get_table_names()) - before == {"soprana_articles", "soprana_article_versions",
                                                              "soprana_personas", "soprana_feedback",
-                                                             "soprana_facts", "soprana_proposals"}   # 05-A + 05-B
+                                                             "soprana_facts", "soprana_proposals",
+                                                             "soprana_unit_authorizations"}   # 05-A + 05-B + 05-C
     command.downgrade(cfg, "c271127pst")
     assert set(inspect(eng).get_table_names()) == before
     command.upgrade(cfg, "head")

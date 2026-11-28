@@ -517,6 +517,61 @@ conversa e a trilha não leva texto.
 metadado (`connect_metadata_retention_days`); aprovadas viram versão (histórico
 da base) e pendentes esperam humano.
 
+## 3I. Segurança final da Soprana (CONNECT-05-C)
+
+Resolve os 7 achados da revisão independente CONNECT-05-AUD. Migration aditiva
+`c271127sec` (head única). As guardas de texto são HEURÍSTICAS e **não são
+garantia de anonimização**: a proteção vem de não copiar, restringir quem lê,
+apagar cedo e exigir revisão humana.
+
+1. **Dados pessoais nas propostas.** O painel nunca pré-preenche a proposta
+   (nasce em branco, motivo em lista fechada). O servidor confere em memória
+   contra as mensagens RECEBIDAS E ENVIADAS da conversa (5 palavras ou nome
+   próprio visto ali) e recusa marcadores pessoais. Conteúdo (título, corpo,
+   nota) só existe enquanto `pending`: decisão ou expiração (`PROPOSAL_TTL`,
+   14 dias) apaga, com CHECK no banco (`content_only_while_pending`). A lista
+   mostra conteúdo só a quem revisa (gestor/médico). O derivado aprovado vive
+   na versão (`from_proposal_id`); derivado arquivado sem nunca ser publicado
+   sai com o metadado em `purge_expired`.
+2. **Aprovação médica sem depender de vocabulário.** O gestor aprova SÓ as
+   quatro categorias operacionais estruturadas (preços, horários, unidades,
+   pagamentos). Todo o resto (FAQ, exames, serviços, telemedicina, preparo) é
+   orientação livre ou ambígua → médico. Dentro das operacionais, termo
+   clínico ou de orientação (`CLINICAL` + `ORIENTATION`) em título, corpo,
+   palavras-chave, nota ou linha de fato ESCALA para médico (o vocabulário só
+   aumenta a exigência). Fato não carrega orientação: rótulo clínico recusado,
+   observação em vocabulário fechado.
+3. **Fato que muda entre as etapas.** O rascunho guarda a versão exata do
+   artigo e de cada fato (`connect_drafts.knowledge_facts`, `slug@vN`).
+   `revalidate` roda antes de enfileirar e antes de CADA tentativa de despacho
+   (1ª, retry automático, reenvio humano): mudou, venceu, arquivou, unidade
+   revogada/inativa ⇒ entrega `cancelled` com `draft_knowledge_stale` e nova
+   revisão humana. O despachante (`worker.make_engine`) recebe a base quando
+   a flag está em `published`.
+4. **Vigência no aprendizado.** A nova versão herda `valid_from`/`valid_until`
+   da base. Base vencida na decisão ⇒ `409 soprana_proposal_base_expired`; só
+   aprova com `renew_until` explícito (≥ hoje), auditado `version.renewed`.
+5. **Versão superada.** A proposta com `origin_ref` vale para a versão EXATA
+   publicada (inexistente ⇒ 404; superada ⇒ 409). Publicação concorrente
+   depois da proposta ⇒ revisão recusada (`soprana_proposal_base_superseded`).
+6. **Unidades por marca.** `soprana_unit_authorizations`: o admin autoriza
+   (`POST /units/{id}/authorize|revoke`, `GET /units/available`). Listagem,
+   criação de fato e renderização exigem autorização da marca; revogar tira a
+   unidade das respostas na hora.
+7. **Metadados editoriais.** Justificativa de mudança (artigo, fato, persona)
+   e motivo de proposta em vocabulário fechado (`CHANGE_REASONS`,
+   `PROPOSAL_REASONS`, `FACT_NOTES`); todo campo livre restante (rótulo,
+   fonte, persona, retorno) passa por `guard_text` + `guard_personal`.
+
+**Revisão médica no shell clínico.** Quem é só `medico` não lê a central
+(`READ` = operacional). `GET /clinical-queue` (papel médico) lista só o que
+exige médico; o médico aprova ou devolve (`POST /versions/{id}/return`) e
+revisa propostas. A entrada "Revisão médica da Soprana" é um template inerte
+aninhado no painel autorizado e só é MONTADA pelo `boot-gate` depois que o
+servidor responde a fila clínica (Connect desligado/prod: nunca existe; a poda
+do shell clínico continua `[laudos-espirometria]`). Métricas filtram a marca
+na consulta.
+
 ## 3A. Persistência (CONNECT-02-A)
 
 | Tabela | Conteúdo | Garantias |

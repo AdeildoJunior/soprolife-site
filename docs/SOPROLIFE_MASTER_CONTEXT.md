@@ -9,7 +9,18 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-27 (CONNECT-INTEGRATION-01: 05-B + laboratório de histórico do Codex; base `77c8a5f`).
+Última atualização: 2026-11-27 (CONNECT-05-C: segurança final da Soprana; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-05-C) — 27/11/2026
+
+Os 7 achados da CONNECT-05-AUD fechados (migration `c271127sec`, head única):
+propostas nascem em branco, conteúdo só enquanto pendente e só para quem
+revisa; médico obrigatório fora das quatro categorias operacionais; versões de
+artigo e fatos reconferidas antes de cada despacho/retry do outbox; vigência
+herdada (renovação explícita); proposta presa à versão exata; unidades
+autorizadas por marca; metadados editoriais em vocabulário fechado. Revisão
+médica no shell clínico (`/clinical-queue`), sem abrir a central ao médico.
+Heurística não é anonimização. Contrato §3I em [SoproLife Connect](SOPROLIFE_CONNECT.md).
 
 ## SoproLife Connect (CONNECT-INTEGRATION-01) — 27/11/2026
 

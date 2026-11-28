@@ -26,7 +26,7 @@ from sqlalchemy import select  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.connect.facts import FactBook  # noqa: E402
-from app.connect.intelligence import Brain, is_clinical  # noqa: E402
+from app.connect.intelligence import Brain, requires_medical  # noqa: E402
 from app.db import get_sessionmaker  # noqa: E402
 from app.ids import allocate_public_code  # noqa: E402
 from app.models import Partner, PartnerUnit, User  # noqa: E402
@@ -109,13 +109,15 @@ def main() -> int:
                        cidade="Rio de Janeiro", uf="RJ", ativo=True)
     session.add(unit)
     session.flush()
+    # CONNECT-05-C — a marca só usa unidade AUTORIZADA explicitamente (aqui: só SoproLife).
     book = FactBook(session)
+    book.authorize_unit("soprolife", unit.id, aprovador.id, allow=True)
     fonte_fato = "Valores FICTÍCIOS de demonstração (não usar em atendimento real)"
     facts = [("preco", "preco-espirometria-clinica", {"label": "Espirometria em clínica parceira",
               "service_ref": "espirometria:clinica_parceira", "amount": "150.00"}),
              ("preco", "preco-espirometria-domicilio", {"label": "Espirometria em domicílio",
               "service_ref": "espirometria:residencial", "amount": "220.00",
-              "note": "inclui o deslocamento da equipe"}),
+              "note": "deslocamento"}),       # CONNECT-05-C: observação de vocabulário fechado
              ("horario", "horario-unidade-centro", {"label": "Atendimento", "partner_unit_id": unit.id,
               "schedule": [{"dias": ["seg", "ter", "qua", "qui", "sex"], "abre": "08:00", "fecha": "17:00"},
                            {"dias": ["sab"], "abre": "08:00", "fecha": "12:00"}]}),
@@ -134,7 +136,7 @@ def main() -> int:
         art = brain.create(tenant, cat, slug, {"title": title, "body": body, "keywords": kws, "source": FONTE,
                                                "canonical_ref": ref, "fact_slugs": links.get(slug, [])}, autor.id)
         vid = art["versions"][0]["id"]
-        clinical = is_clinical(cat, body)
+        clinical = requires_medical(cat, title, body, " ".join(kws))   # 05-C: fora do operacional, médico
         brain.approve(tenant, vid, (medico if clinical else aprovador).id, medical if clinical else roles)
         brain.publish(tenant, vid, aprovador.id)
         published += 1

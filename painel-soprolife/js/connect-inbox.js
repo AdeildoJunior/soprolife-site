@@ -83,6 +83,10 @@
     needs_human: "o provedor não confirmou", opt_out_requested: "o contato pediu para não receber",
     erased: "conteúdo eliminado", human_cancel: "cancelada pelo atendente",
     content_unavailable: "conteúdo indisponível", proved_absent: "não chegou; nova tentativa",
+    // CONNECT-05-C — a base mudou entre a aprovação e o despacho: nada saiu; nova revisão humana.
+    draft_knowledge_stale: "a base mudou antes do envio; revise e responda de novo",
+    draft_knowledge_unverifiable: "não foi possível conferir a base; revise e responda de novo",
+    draft_knowledge_ref_invalid: "referência da base inválida",
     // CONNECT-03-A — Cloud API (códigos fechados do adaptador).
     recipient_unavailable: "endereço do contato indisponível", recipient_unreachable: "número sem WhatsApp ou inacessível",
     recipient_not_fictitious: "destinatário fora da simulação", graph_timeout: "a Meta não respondeu a tempo",
@@ -456,22 +460,29 @@
     return box;
   }
 
-  // CONNECT-05-B — correção humana → PROPOSTA de aprendizado (outra pessoa aprova; nada muda sozinho).
+  // CONNECT-05-B/05-C — correção humana → PROPOSTA de aprendizado (outra pessoa aprova; nada muda sozinho).
+  // A proposta começa EM BRANCO: a resposta enviada ao contato é individual e nunca é copiada para cá.
+  var PROPOSAL_REASONS = [["desatualizado", "Informação desatualizada"], ["incompleto", "Resposta incompleta"],
+    ["confuso", "Texto pouco claro"], ["outro", "Outro motivo institucional"]];
   function proposalForm(p) {
-    var ta = el("textarea", { rows: "3", maxlength: "2000", "aria-label": "Texto proposto para a base" });
-    ta.value = p.text;
+    var ta = el("textarea", { rows: "3", maxlength: "2000", "aria-label": "Texto proposto para a base",
+      placeholder: "Escreva do zero, em termos gerais, como a base deveria responder a qualquer pessoa." });
+    var reason = el("select", { name: "note", "aria-label": "Motivo da proposta" });
+    PROPOSAL_REASONS.forEach(function (r) { reason.appendChild(el("option", { value: r[0], text: r[1] })); });
     var form = el("form", { class: "cx-proposal", "aria-label": "Propor melhoria à base",
       onsubmit: function (e) {
         e.preventDefault();
         m15().api(tq("/connect/soprana/proposals"), { method: "POST", body: JSON.stringify({
-          origin: "draft_correction", origin_ref: p.ref, conversation_id: p.cid, title: p.title, body: ta.value }) })
+          origin: "draft_correction", origin_ref: p.ref, conversation_id: p.cid, title: p.title, body: ta.value,
+          note: reason.value }) })
           .then(function () { state.proposal = null; announce("Proposta enviada para revisão. Nada muda na base até outra pessoa aprovar.", "ok"); renderDetail(true); })
           .catch(function (err) { announce(PROPOSAL_ERR(err), "error"); });
       } },
       el("strong", { text: "Você corrigiu a sugestão “" + p.title + "”. Propor esta correção à base da Soprana?" }),
-      el("p", { class: "cx-proposal-warn", text: "Antes de propor, REMOVA nome, telefone, data e qualquer dado do paciente: " +
-        "a base é institucional. Números, contatos e links são recusados." }),
-      ta,
+      el("p", { class: "cx-proposal-warn", text: "Não copie a conversa nem a resposta enviada. Escreva uma orientação " +
+        "geral, sem nome, condição de saúde ou qualquer dado de quem atendeu: a base é institucional. " +
+        "Trechos da conversa, números, contatos e links são recusados." }),
+      reason, ta,
       el("div", { class: "cx-draft-actions" },
         el("button", { type: "submit", class: "cx-primary", "data-act": "propose", text: "Propor à base" }),
         el("button", { type: "button", class: "cx-ghost", "data-act": "skip-proposal", text: "Agora não",
@@ -483,7 +494,9 @@
     if (raw.indexOf("states_unapproved_fact") !== -1 || raw.indexOf("contains_contact") !== -1)
       return "A proposta tem número, contato ou link: remova (dados do paciente nunca vão para a base).";
     if (raw.indexOf("copies_conversation") !== -1)
-      return "A proposta repete o que o contato escreveu: reescreva em termos gerais, sem dados da conversa.";
+      return "A proposta repete trecho da conversa ou da resposta enviada: reescreva do zero, em termos gerais.";
+    if (raw.indexOf("base_superseded") !== -1)
+      return "A base já mudou desde esta sugestão: a correção vale para a versão atual? Veja a Soprana Intelligence.";
     if (raw.indexOf("contains_personal_data") !== -1)
       return "A proposta parece ter nome ou documento de alguém: remova (a base é institucional).";
     if (raw.indexOf("soprana_body_invalid") !== -1) return "Texto da proposta de 20 a 2.000 caracteres.";
@@ -642,7 +655,7 @@
           state.composerDraft = null; delete state.typed[d.id]; var t = $(".cx-compose textarea"); if (t) t.value = "";
           var corr = state.lastResponse && state.lastResponse.corrected;
           if (corr && corr.knowledge) {
-            state.proposal = { cid: d.id, ref: corr.source, title: corr.knowledge.title, text: text };
+            state.proposal = { cid: d.id, ref: corr.source, title: corr.knowledge.title };   // sem o texto enviado
             renderDetail(true);
           }
         });

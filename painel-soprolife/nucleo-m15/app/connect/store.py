@@ -69,6 +69,7 @@ class Draft:
     decided_at: datetime | None = None
     cleared: str | None = None
     unreadable: bool = False
+    facts: tuple[str, ...] | None = None   # CONNECT-05-C — versões exatas dos fatos (`slug@vN`), sem conteúdo
 
 
 def _now() -> datetime:
@@ -679,7 +680,8 @@ class _SqlTx:
                 ConnectDraft.conversation_id == c.id, ConnectDraft.tenant == c.tenant,
         ).order_by(ConnectDraft.created_at, ConnectDraft.id)).scalars():
             draft = Draft(d.id, "", d.kb_ref, _aware(d.expires_at), DraftStatus(d.status), d.decided_by,
-                          _aware(d.created_at), _aware(d.decided_at))
+                          _aware(d.created_at), _aware(d.decided_at),
+                          facts=tuple(d.knowledge_facts) if d.knowledge_facts is not None else None)
             if d.content_state != "present":
                 draft.cleared = d.content_state
             elif erased_at and draft.created_at <= erased_at:
@@ -1058,6 +1060,7 @@ class _SqlTx:
                     touched = True
                     self.s.execute(CD.__table__.insert().values(
                         id=d.id, conversation_id=c.id, tenant=c.tenant, kb_ref=d.source, status=d.status.value,
+                        knowledge_facts=list(d.facts) if d.facts is not None else None,
                         decided_by=d.decided_by, decided_at=d.decided_at, created_at=d.created_at or now,
                         expires_at=d.expires_at, **self._content(d.text, d.cleared, c.tenant, "draft", d.id)))
                     continue

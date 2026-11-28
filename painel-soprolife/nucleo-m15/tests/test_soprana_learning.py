@@ -45,13 +45,21 @@ def team(s):
     return mkuser(s, "gestor"), mkuser(s, "gestor"), mkuser(s, "medico", "operacional"), mkuser(s, "operacional")
 
 
-def unit(s, ativo=True) -> PartnerUnit:
+def unit(s, ativo=True, tenants=("soprolife",)) -> PartnerUnit:
+    """Unidade sintética do cadastro existente. CONNECT-05-C: a marca só usa unidade AUTORIZADA."""
+    from app.models import SopranaUnitAuthorization
     p = Partner(public_code=allocate_public_code(s, "partners"), nome="Clínica Exemplo", tipo="clinica", status="ativo")
     s.add(p)
     s.flush()
     u = PartnerUnit(public_code=allocate_public_code(s, "partner_units"), partner_id=p.id, nome="Unidade Exemplo",
                     logradouro="Rua Sintética, 10", bairro="Centro", cidade="Rio de Janeiro", uf="RJ", ativo=ativo)
     s.add(u)
+    s.flush()
+    if tenants:
+        admin = mkuser(s, "admin")
+        for t in tenants:
+            s.add(SopranaUnitAuthorization(tenant=t, partner_unit_id=u.id, authorized_by=admin.id,
+                                           authorized_at=datetime.now(timezone.utc)))
     s.commit()
     return u
 
@@ -107,8 +115,9 @@ def test_fact_validation_reuses_existing_catalogs_and_vocabularies(db):
         ("pagamento", {**base, "payment_methods": ["bitcoin"]}, "soprana_fact_payment_invalid"),
         ("pagamento", {**base, "label": "Pix custa 10 reais", "payment_methods": ["Pix"]},
          "soprana_fact_label_states_unapproved_fact"),
+        # CONNECT-05-C — observação é vocabulário fechado (nada de texto livre na resposta).
         ("preco", {**base, "note": "ligue 21 0000 9999", "service_ref": "espirometria:cowork", "amount": "10"},
-         "soprana_fact_note_states_unapproved_fact"),
+         "soprana_fact_note_invalid"),
     ]
     for kind, fields, code in cases:
         with pytest.raises(IntelError, match=code):
@@ -191,10 +200,17 @@ def test_clinical_guidance_needs_medical_approval_even_outside_preparo(db):
         with pytest.raises(IntelError, match="soprana_clinical_approval_required"):
             b.approve("soprolife", vid, who.id, user_effective_roles(who))
     b.approve("soprolife", vid, medico.id, user_effective_roles(medico))
+    # CONNECT-05-C — FAQ é orientação livre: médico mesmo sem termo clínico (não depende de vocabulário).
     other = b.create("soprolife", "faq", "estacionamento", {"title": "Estacionamento", "body": "Há opções de "
                      "estacionamento perto da unidade; a equipe confirma.", "source": FONTE}, author.id)
+    with pytest.raises(IntelError, match="soprana_clinical_approval_required"):
+        b.approve("soprolife", other["versions"][0]["id"], reviewer.id, user_effective_roles(reviewer))
+    # Rota administrativa preservada: categoria operacional estruturada sem termo clínico → gestor (não médico).
+    op = b.create("soprolife", "pagamentos", "formas", {"title": "Formas de pagamento", "body": "Aceitamos as formas "
+                  "listadas abaixo; a equipe confirma no agendamento.", "source": FONTE}, author.id)
     with pytest.raises(IntelError, match="soprana_content_approval_requires_gestor"):
-        b.approve("soprolife", other["versions"][0]["id"], medico.id, {"medico"})
+        b.approve("soprolife", op["versions"][0]["id"], medico.id, {"medico"})
+    b.approve("soprolife", op["versions"][0]["id"], reviewer.id, user_effective_roles(reviewer))
 
 
 # ------------------------------------------------------------------ base publicada nos rascunhos (motor)
@@ -370,6 +386,11 @@ def test_api_flag_drafts_correction_and_learning_routes(enabled, client, auth, d
     pr = client.post(f"{API}/soprana/proposals?tenant=soprolife", headers=oper, json={
         "origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores dos exames",
         "conversation_id": cid, "body": "Texto corrigido pelo atendente, sem números."})
+    # CONNECT-05-C — a proposta não pode repetir a resposta individual enviada: formulação nova, do zero.
+    assert pr.status_code == 422 and "copies_conversation" in pr.text
+    pr = client.post(f"{API}/soprana/proposals?tenant=soprolife", headers=oper, json={
+        "origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores dos exames",
+        "conversation_id": cid, "body": "Os valores variam conforme o exame e o local; a equipe confirma."})
     assert pr.status_code == 200
     assert client.post(f"{API}/soprana/proposals/{pr.json()['id']}/review?tenant=soprolife",
                        json={"decision": "approved"}, headers=oper).status_code == 403   # operacional não revisa
@@ -406,8 +427,10 @@ def test_migration_05b_additive_reversible_and_guarded(tmp_path, monkeypatch, re
     cols = {c["name"] for c in inspect(eng).get_columns("soprana_article_versions")}
     command.upgrade(cfg, "head")
     command.check(cfg)
-    assert set(inspect(eng).get_table_names()) - before == {"soprana_facts", "soprana_proposals"}
-    assert {c["name"] for c in inspect(eng).get_columns("soprana_article_versions")} - cols == {"fact_slugs"}
+    assert set(inspect(eng).get_table_names()) - before == {"soprana_facts", "soprana_proposals",
+                                                             "soprana_unit_authorizations"}   # + 05-C
+    assert {c["name"] for c in inspect(eng).get_columns("soprana_article_versions")} - cols == {"fact_slugs",
+                                                                                                "from_proposal_id"}
     command.downgrade(cfg, "c271127spi")
     assert set(inspect(eng).get_table_names()) == before
     command.upgrade(cfg, "head")

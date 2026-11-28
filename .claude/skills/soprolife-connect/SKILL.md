@@ -216,6 +216,24 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - Testes de dump/restauração exigem `M15_TEST_PG_CONTAINER=<contêiner>`
   além de `M15_TEST_POSTGRES_URL`; sem isso são pulados.
 
+## Segurança final da Soprana (CONNECT-05-C)
+- Gestor aprova SÓ `ADMIN_CATEGORIES` (preços, horários, unidades,
+  pagamentos) sem termo clínico/orientação; o resto é médico
+  (`intelligence.check_reviewer`). Nunca usar vocabulário para DISPENSAR médico.
+- Rascunho `kb:` guarda `facts` (`slug@vN`); `_knowledge_block` roda em
+  `_reply` E em `_claim` (cada tentativa). Despachante precisa de
+  `with_knowledge` (ver `worker.make_engine`).
+- Proposta: em branco no painel, conteúdo só `pending` (CHECK no banco),
+  lista com corpo só para gestor/médico, origem na versão EXATA, vigência
+  herdada (`renew_until` explícito). Não reintroduzir pré-preenchimento.
+- `change_note`/`note` são vocabulário fechado (`CHANGE_REASONS`,
+  `PROPOSAL_REASONS`, `FACT_NOTES`); aceitam código ou rótulo, gravam rótulo.
+- Unidade só com `soprana_unit_authorizations` da marca (admin).
+- Médico puro: só `/clinical-queue`, aprovar/devolver versão, revisar
+  proposta. A entrada no shell clínico é template ANINHADO montado só após a
+  fila responder; `report-workflow.css` libera `#soprana-revisao-medica`.
+- Guardas são heurísticas — nunca descrever como anonimização.
+
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por
   `SqlStore.seal`; nunca coluna de texto claro, índice, busca ou cache.

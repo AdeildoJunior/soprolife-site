@@ -45,8 +45,12 @@ def _any(*roles: str):
     return dependency
 
 
-READ = _any(ROLE_OPERACIONAL, ROLE_MEDICO)
+# CONNECT-05-C — a central é administrativa: lê quem tem `operacional` (gestor e
+# admin implicam). Quem é SÓ médico não lê a central; usa a fila clínica
+# (`/clinical-queue`) no shell clínico e decide só o que exige médico.
+READ = _any(ROLE_OPERACIONAL)
 REVIEW = _any(ROLE_GESTOR, ROLE_MEDICO)
+CLINICAL = _any(ROLE_MEDICO)
 
 
 def _tenant(tenant: str, user: User) -> str:
@@ -118,7 +122,10 @@ def overview(tenant: Tenant = "soprolife", db: Session = Depends(get_db),
     roles = user_effective_roles(user)
     out["can"] = {"edit": ROLE_GESTOR in roles, "persona_draft": ROLE_ADMIN in roles,
                   "approve": bool(roles & {ROLE_GESTOR, ROLE_MEDICO}), "clinical_approve": ROLE_MEDICO in roles,
-                  "propose": ROLE_OPERACIONAL in roles}
+                  "propose": ROLE_OPERACIONAL in roles, "units_admin": ROLE_ADMIN in roles}
+    from ..connect.facts import FACT_NOTES
+    from ..connect.intelligence import CHANGE_REASONS, PROPOSAL_REASONS
+    out["change_reasons"], out["fact_notes"], out["proposal_reasons"] = CHANGE_REASONS, FACT_NOTES, PROPOSAL_REASONS
     out["kb_source"] = get_settings().connect_soprana_kb_source
     out["category_labels"] = CATEGORIES
     return out
@@ -177,10 +184,12 @@ def update_draft(version_id: str, payload: ArticleFields, tenant: Tenant = "sopr
 
 
 @router.post("/versions/{version_id}/{action}")
-def transition(version_id: str, action: Literal["approve", "publish", "archive"], tenant: Tenant = "soprolife",
-               db: Session = Depends(get_db), user: User = Depends(REVIEW)):
+def transition(version_id: str, action: Literal["approve", "return", "publish", "archive"],
+               tenant: Tenant = "soprolife", db: Session = Depends(get_db), user: User = Depends(REVIEW)):
     t = _tenant(tenant, user)
     vid = version_id[:36]
+    if action == "return":      # CONNECT-05-C — devolver rascunho (recusa da revisão), pela mesma rota da aprovação
+        return _run(db, lambda b: b.return_draft(t, vid, user.id, user_effective_roles(user)), write=True)
     if action != "approve" and ROLE_GESTOR not in user_effective_roles(user):
         raise HTTPException(403, "Permissão insuficiente.")       # publicar/arquivar: só gestor
     if action == "approve":
@@ -277,9 +286,25 @@ def facts(tenant: Tenant = "soprolife", db: Session = Depends(get_db), user: Use
 
 @router.get("/units")
 def units(tenant: Tenant = "soprolife", db: Session = Depends(get_db), user: User = Depends(READ)):
-    """Unidades ATIVAS do cadastro existente — leitura, para ligar a um fato (nunca copiadas)."""
-    _tenant(tenant, user)
-    return {"itens": _run(db, lambda b: _facts(db).units())}
+    """Unidades ATIVAS do cadastro existente AUTORIZADAS para a marca (nunca copiadas)."""
+    t = _tenant(tenant, user)
+    return {"itens": _run(db, lambda b: _facts(db).units(t))}
+
+
+@router.get("/units/available")
+def units_available(tenant: Tenant = "soprolife", db: Session = Depends(get_db),
+                    user: User = Depends(require_role(ROLE_ADMIN))):
+    """CONNECT-05-C — admin decide quais unidades do cadastro a marca pode usar."""
+    t = _tenant(tenant, user)
+    return {"itens": _run(db, lambda b: _facts(db).available_units(t))}
+
+
+@router.post("/units/{unit_id}/{action}")
+def unit_authorization(unit_id: str, action: Literal["authorize", "revoke"], tenant: Tenant = "soprolife",
+                       db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):
+    t = _tenant(tenant, user)
+    return _run(db, lambda b: _facts(db).authorize_unit(t, unit_id[:36], user.id, allow=action == "authorize"),
+                write=True)
 
 
 @router.post("/facts")
@@ -315,6 +340,8 @@ class ProposalFields(BaseModel):
 
 class ProposalReview(BaseModel):
     decision: Literal["approved", "rejected"]
+    # CONNECT-05-C — base vencida: aprovar exige decisão EXPLÍCITA de nova vigência.
+    renew_until: str | None = Field(default=None, max_length=10)
 
 
 @router.get("/proposals")
@@ -322,7 +349,17 @@ def proposals(tenant: Tenant = "soprolife", status: str | None = Query(default=N
               db: Session = Depends(get_db), user: User = Depends(READ)):
     from ..connect.learning import Learning
     t = _tenant(tenant, user)
-    return {"itens": _run(db, lambda b: Learning(db).list(t, status))}
+    # Conteúdo (título/corpo/nota) só para quem revisa; o atendente vê o andamento.
+    content = bool(user_effective_roles(user) & {ROLE_GESTOR, ROLE_MEDICO})
+    return {"itens": _run(db, lambda b: Learning(db).list(t, status, content=content))}
+
+
+@router.get("/clinical-queue")
+def clinical_queue(tenant: Tenant = "soprolife", db: Session = Depends(get_db), user: User = Depends(CLINICAL)):
+    """CONNECT-05-C — só o que EXIGE médico (versões em rascunho e propostas pendentes)."""
+    from ..connect.learning import Learning
+    t = _tenant(tenant, user)
+    return _run(db, lambda b: Learning(db).clinical_queue(t, user.id))
 
 
 @router.post("/proposals")
@@ -338,8 +375,8 @@ def proposal_create(payload: ProposalFields, request: Request, tenant: Tenant = 
     if payload.conversation_id:
         with _locked(request, db) as engine:     # mesma marca; outra marca == 404
             c = engine.get(t, payload.conversation_id)
-        received = [getattr(m.text, "value", m.text) for m in c.messages
-                    if m.direction == "in" and m.text is not None]
+        # Recebidas E enviadas: a proposta não pode copiar a conversa nem a resposta individual.
+        received = [getattr(m.text, "value", m.text) for m in c.messages if m.text is not None]
     fields = payload.model_dump(exclude={"conversation_id"})
     return _run(db, lambda b: Learning(db).propose(t, fields, user.id, received=received), write=True)
 
@@ -350,7 +387,8 @@ def proposal_review(proposal_id: str, payload: ProposalReview, tenant: Tenant = 
     from ..connect.learning import Learning
     t = _tenant(tenant, user)
     return _run(db, lambda b: Learning(db).review(t, proposal_id[:36], payload.decision, user.id,
-                                                  user_effective_roles(user)), write=True)
+                                                  user_effective_roles(user), renew_until=payload.renew_until),
+                write=True)
 
 
 @router.get("/metrics")

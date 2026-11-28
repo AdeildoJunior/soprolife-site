@@ -58,6 +58,8 @@ async function environment(name) {
   }
   // Médico sintético com acesso operacional (a central exige o shell administrativo).
   run(python, ["-m", "app.cli", "criar-usuario", "--email", "medico@soprana.local", "--nome", "Médico Sintético", "--papel", "medico"], env);
+  // CONNECT-05-C — médico SEM papel administrativo: usa só a revisão médica no shell clínico.
+  run(python, ["-m", "app.cli", "criar-usuario", "--email", "medicoclin@soprana.local", "--nome", "Médica Clínica Sintética", "--papel", "medico"], env);
   run(python, ["-c", "from app.db import get_sessionmaker\nfrom app.models import User\nfrom app.security import get_role\n" +
     "s=get_sessionmaker()()\nu=s.query(User).filter_by(email='medico@soprana.local').one()\nu.roles.append(get_role(s,'operacional'))\ns.commit()"], env);
   assert.match(run(python, ["scripts/soprana_seed_sintetico.py", "--autor", "gestor@soprana.local", "--aprovador", "admin@soprana.local",
@@ -173,11 +175,9 @@ async function ask(page, q) {
       await admin.fill("#soprana .si-search", "estacionamento");
       await admin.waitForFunction(() => document.querySelectorAll("#soprana .si-item").length === 1);
       await admin.click("#soprana .si-item[data-article=estacionamento]");
+      // CONNECT-05-C — FAQ é orientação livre: admin/gestor NÃO aprova, mesmo sem termo clínico.
       await admin.click("#soprana [data-act=approve]");
-      await status(admin, "Versão aprovada");
-      await admin.click("#soprana [data-act=publish]");
-      await status(admin, "Versão publicada");
-      await admin.locator("#soprana .si-version .si-badge[data-state=published]").waitFor();
+      await status(admin, "exige médico");
       await tab(admin, "feedback");
       await admin.click("#soprana [data-act=feedback-accept]");
       await status(admin, "Retorno aceito");
@@ -194,6 +194,23 @@ async function ask(page, q) {
       await admin.locator("#soprana .si-canon").waitFor();
       await shot(admin, `soprana-${name}-1440-eeglife-canonico.png`);
       await admin.context().close();
+      const med0 = await login(browser, base, "medico", errors);
+      await openSoprana(med0);
+      await med0.fill("#soprana .si-search", "estacionamento");
+      await med0.waitForFunction(() => document.querySelectorAll("#soprana .si-item").length === 1);
+      await med0.click("#soprana .si-item[data-article=estacionamento]");
+      await med0.click("#soprana [data-act=approve]");
+      await status(med0, "Versão aprovada");
+      await med0.context().close();
+      const admin2 = await login(browser, base, "admin", errors);
+      await openSoprana(admin2);
+      await admin2.fill("#soprana .si-search", "estacionamento");
+      await admin2.waitForFunction(() => document.querySelectorAll("#soprana .si-item").length === 1);
+      await admin2.click("#soprana .si-item[data-article=estacionamento]");
+      await admin2.click("#soprana [data-act=publish]");
+      await status(admin2, "Versão publicada");
+      await admin2.locator("#soprana .si-version .si-badge[data-state=published]").waitFor();
+      await admin2.context().close();
 
       // Operacional: laboratório (leitura), sem botões de edição.
       const oper = await login(browser, base, "oper", errors);
@@ -261,12 +278,14 @@ async function ask(page, q) {
       await status(a2, "Fato aprovado");
       await a2.click("#soprana .si-facts li[data-fact=pagamento-teleconsulta] [data-act=fact-publish]");
       await status(a2, "Fato publicado");
+      // CONNECT-05-C — unidades autorizadas por marca (admin decide).
+      await a2.locator("#soprana [data-units=admin] li[data-unit=authorized]").first().waitFor();
       await shot(a2, `soprana-${name}-1440-fatos.png`);
       await tab(a2, "kb");
       await a2.fill("#soprana .si-search", "teleconsulta");
       await a2.click("#soprana .si-item[data-article=preparo-teleconsulta]");
       await a2.click("#soprana [data-act=approve]");
-      await status(a2, "aprovados por médico");
+      await status(a2, "exige médico");
       await a2.context().close();
       const med = await login(browser, base, "medico", errors);
       await openSoprana(med);
@@ -294,6 +313,12 @@ async function ask(page, q) {
       await op2.fill("#connect .cx-compose textarea", fixed);
       await op2.click("#connect [data-act=send]");
       await op2.locator("#connect .cx-proposal").waitFor();
+      // CONNECT-05-C — a proposta começa EM BRANCO; copiar a resposta enviada é recusado.
+      assert.equal(await op2.locator("#connect .cx-proposal textarea").inputValue(), "", "proposta nasce vazia");
+      await op2.fill("#connect .cx-proposal textarea", fixed);
+      await op2.click("#connect [data-act=propose]");
+      await op2.waitForFunction(() => (document.querySelector("#connect .cx-status")?.textContent || "").includes("repete trecho"));
+      await op2.fill("#connect .cx-proposal textarea", "Os valores variam com o exame e o local de atendimento; a equipe confirma antes de agendar.");
       await shot2(op2, `soprana-${name}-1440-atendimento-correcao.png`);
       await op2.click("#connect [data-act=propose]");
       await op2.waitForFunction(() => (document.querySelector("#connect .cx-status")?.textContent || "").includes("Proposta enviada"));
@@ -323,6 +348,23 @@ async function ask(page, q) {
       await g3.locator("#soprana .si-version[data-version='2'] .si-badge[data-state=approved]").waitFor();
       await g3.context().close();
 
+      // CONNECT-05-C — médico SEM papel administrativo: só a revisão médica no shell clínico.
+      const clin = await login(browser, base, "medicoclin", errors);
+      await clin.locator('.nav-item[data-section=soprana-revisao-medica]').waitFor({ state: "visible", timeout: 15000 });
+      const navs = await clin.locator(".nav-item").evaluateAll(ns => ns.map(n => n.dataset.section));
+      assert(!navs.includes("soprana") && !navs.includes("connect") && !navs.includes("overview"), "sem central nem atendimento: " + navs);
+      await clin.evaluate(() => window.SoproBootGate.navegar("soprana-revisao-medica"));
+      const card = clin.locator("#soprana-revisao-medica .smr-card[data-kind=version]", { hasText: "acompanhante" });
+      await card.waitFor({ timeout: 15000 });
+      assert.equal(await clin.locator("#soprana-revisao-medica [data-act=publish]").count(), 0, "médico não publica");
+      await card.locator("[data-act=medical-approve]").click();
+      await clin.waitForFunction(() => (document.querySelector("#soprana-revisao-medica .smr-status")?.textContent || "").includes("Aprovado"));
+      await clin.locator("#soprana-revisao-medica .smr-card", { hasText: "acompanhante" }).waitFor({ state: "detached" });
+      assert.equal((await clin.evaluate(async () => (await fetch("/painel-soprolife/api/m15/connect/soprana/overview?tenant=soprolife")).status)), 403,
+                   "médico sem papel administrativo não lê a central");
+      await shot2(clin, `soprana-${name}-1440-revisao-medica.png`);
+      await clin.context().close();
+
       // Leitura: sem menu.
       const reader = await login(browser, base, "leitura", errors);
       await reader.waitForTimeout(600);
@@ -330,7 +372,9 @@ async function ask(page, q) {
       await reader.context().close();
 
       assert.deepEqual(errors, [], "erros de JavaScript");
-      console.log(`${name}: [05-B] fatos verificados (endereço vivo), preparo só médico, sugestão da base publicada com ` +
+      console.log(`${name}: [05-C] FAQ só médico, unidades por marca, proposta em branco e sem cópia, revisão médica no ` +
+                  "shell clínico (sem central); " +
+                  `[05-B] fatos verificados (endereço vivo), preparo só médico, sugestão da base publicada com ` +
                   "fonte/fatos, correção → proposta → nova versão, lacunas e métricas; " +
                   `[05-A] menu/portão, KPIs, categorias, busca, versões/histórico, guarda de preço, quatro olhos, ` +
                   "publicação, laboratório (resposta+fontes, urgência 192, rascunho nunca responde, canônico EEG), persona, " +

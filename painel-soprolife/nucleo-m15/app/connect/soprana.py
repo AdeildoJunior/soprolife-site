@@ -131,6 +131,7 @@ class Triage:
     draft_text: str | None = None
     draft_ref: str | None = None             # "kb_id@versão"
     topics: tuple[str, ...] = ()             # todos os tópicos reconhecidos (o 1º decide)
+    draft_facts: tuple[str, ...] | None = None   # CONNECT-05-C — fatos usados (`slug@vN`), base publicada
 
 
 def triage(text: UntrustedText | None, tenant: str, kb: KnowledgeBase) -> Triage:

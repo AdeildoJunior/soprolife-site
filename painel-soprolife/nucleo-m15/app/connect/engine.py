@@ -422,7 +422,7 @@ class ConnectEngine:
                 and not stale):
             found = self.knowledge.suggest(ev.tenant, ev.text.value, t.topics)
             if found is not None:
-                t = dataclasses.replace(t, draft_text=found.text, draft_ref=found.ref)
+                t = dataclasses.replace(t, draft_text=found.text, draft_ref=found.ref, draft_facts=found.facts)
                 knowledge_score = found.score
             else:
                 t = dataclasses.replace(t, draft_text=None, draft_ref=None)
@@ -602,7 +602,7 @@ class ConnectEngine:
         if c.handoff_reason is HandoffReason.URGENCY and t.handoff is not HandoffReason.URGENCY:
             return
         if allow_draft:
-            c.drafts.append(Draft(_id(), t.draft_text, t.draft_ref, expires_at, created_at=now))
+            c.drafts.append(Draft(_id(), t.draft_text, t.draft_ref, expires_at, created_at=now, facts=t.draft_facts))
             # Fonte e relevância na trilha (métricas sem conteúdo): "kb:valores@2:3.41".
             self._trail(tx, c, "draft.suggested", detail=t.draft_ref + (f":{score:.2f}" if score is not None else ""))
         reason = t.handoff
@@ -809,20 +809,25 @@ class ConnectEngine:
                 raise ConnectError("draft_content_unavailable", 409)
             if text is not None and text.strip() != draft.text:
                 raise ConnectError("draft_text_mismatch", 422)
-            if (draft.source or "").startswith("kb:"):
-                # CONNECT-INTEGRATION-01 — rascunho da base publicada: confere artigo
-                # e fatos NO ATO do envio. Base desligada depois da sugestão também
-                # recusa (não há como verificar). O atendente pode escrever o próprio texto.
-                if self.knowledge is None:
-                    raise ConnectError("draft_knowledge_unverifiable", 409)
-                reason = self.knowledge.revalidate(c.tenant, draft.source, draft.text)
-                if reason:
-                    raise ConnectError(reason, 409)
+            reason = self._knowledge_block(c, draft, draft.text)
+            if reason:
+                # Rascunho da base publicada: artigo e fatos conferidos NO ATO da
+                # aprovação (e de novo antes de cada despacho, em `_claim`).
+                raise ConnectError(reason, 409)
             text = draft.text
         text = (text or "").strip()
         if not text or len(text) > 1000 or any(0xD800 <= ord(char) <= 0xDFFF for char in text):
             raise ConnectError("reply_text_invalid", 422)
         return self._queue_out(tx, c, text, user_id, reply_key, draft_id=draft_id, draft=draft)
+
+    def _knowledge_block(self, c: Conversation, draft, text) -> str | None:
+        """CONNECT-05-C — rascunho da base: mesma versão de artigo e de cada fato, mesmo texto.
+        Base desligada depois da sugestão também recusa (não há como verificar)."""
+        if draft is None or not (draft.source or "").startswith("kb:"):
+            return None
+        if self.knowledge is None:
+            return "draft_knowledge_unverifiable"
+        return self.knowledge.revalidate(c.tenant, draft.source, text, draft.facts)
 
     def _queue_out(self, tx, c: Conversation, text: str, user_id: str, reply_key, *, draft_id=None, draft=None,
                    template_ref: str | None = None) -> Message:
@@ -925,6 +930,12 @@ class ConnectEngine:
         if block is None and (msg is None or msg.cleared or msg.unreadable or not msg.text
                               or (d.template_ref and spec is None)):
             block = "content_unavailable"
+        if block is None and msg is not None and msg.reply_draft_id:
+            # CONNECT-05-C — antes de CADA tentativa (1ª, retry automático ou reenvio
+            # humano): a resposta da base ainda é a mesma? Senão, nova revisão humana.
+            draft = next((x for x in c.drafts if x.id == msg.reply_draft_id), None)
+            if draft is not None:
+                block = self._knowledge_block(c, draft, msg.text)
         acc = self.account(c.channel, c.account_id)
         adapter = self.adapters[acc.adapter]
         recipient = None

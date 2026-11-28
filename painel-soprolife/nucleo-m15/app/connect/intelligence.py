@@ -52,6 +52,66 @@ CLINICAL_CATEGORIES = frozenset({"preparo"})
 
 def is_clinical(category: str, body: str) -> bool:
     return category in CLINICAL_CATEGORIES or bool(CLINICAL.search(_fold(body or "")))
+
+
+# CONNECT-05-C — a rota administrativa (gestor) NÃO depende de vocabulário: só
+# conteúdo OPERACIONAL ESTRUTURADO passa por ela — as quatro categorias cujo
+# valor vem de fato verificado (preço, horário, unidade, pagamento). Qualquer
+# outra categoria (FAQ, exames, serviços, telemedicina, preparo…) é orientação
+# livre ou ambígua e exige médico. Dentro das operacionais, termo clínico em
+# QUALQUER campo (título, corpo, palavras-chave, nota, linha de fato) também
+# escala para médico. O vocabulário só pode AUMENTAR a exigência, nunca reduzir.
+ADMIN_CATEGORIES = VALUE_CATEGORIES
+
+
+# Só ESCALA (nunca dispensa): orientação de preparo, sintoma ou condição de saúde
+# dentro de uma categoria operacional vai para médico mesmo fora de CLINICAL.
+ORIENTATION = re.compile(r"\b(jejum|prepar|suspend|evit|beb[aeo]|com[ae]r\b|aliment|exercic|fum[ao]|cigarr|cafe\b|"
+                         r"cafeina|alcool|sintoma|falta de ar|tosse|asma|dpoc|alergi|gravid|gestant|cirurg|"
+                         r"marcapasso|oxigenio|inalat|broncodilat|crise|doen[cç]a|condi[cç][aã]o de saude)")
+
+
+def requires_medical(category: str, *texts) -> bool:
+    if category not in ADMIN_CATEGORIES or category in CLINICAL_CATEGORIES:
+        return True
+    return any(CLINICAL.search(_fold(t)) or ORIENTATION.search(_fold(t)) for t in texts if t)
+
+
+def review_route(category: str, *texts) -> str:
+    return "medico" if requires_medical(category, *texts) else "gestor"
+
+
+def check_reviewer(category: str, roles: set[str], *texts) -> None:
+    if requires_medical(category, *texts):
+        if "medico" not in roles:
+            raise IntelError("soprana_clinical_approval_required", 403)
+    elif "gestor" not in roles:
+        raise IntelError("soprana_content_approval_requires_gestor", 403)
+
+
+# CONNECT-05-C — metadados editoriais em VOCABULÁRIO FECHADO: justificativa de
+# mudança e motivo de proposta não são texto livre (não carregam nome, condição
+# de saúde ou conversa). Grava-se o rótulo; aceita-se o código ou o rótulo.
+CHANGE_REASONS = {
+    "criacao": "Criação", "correcao": "Correção de informação", "atualizacao": "Atualização de regra ou valor",
+    "renovacao": "Renovação de vigência", "redacao": "Ajuste de redação", "revisao": "Revisão periódica",
+    "aprendizado": "Aprendizado aprovado por revisão humana", "retirada": "Retirada de conteúdo",
+}
+PROPOSAL_REASONS = {
+    "desatualizado": "Informação desatualizada", "incompleto": "Resposta incompleta",
+    "confuso": "Texto pouco claro", "lacuna": "Pergunta sem resposta na base", "outro": "Outro motivo institucional",
+}
+
+
+def closed_choice(value, vocab: dict, code: str) -> str | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, str):
+        if value in vocab:
+            return vocab[value]
+        if value in vocab.values():
+            return value
+    raise IntelError(code)
 MANDATORY_LIMITS = (
     "Não diagnostica, não prescreve e não interpreta exame.",
     "Urgência: orienta ligar 192 (SAMU) e transfere para uma pessoa da equipe.",
@@ -161,8 +221,7 @@ def validate_article(fields: dict, *, category: str) -> dict:
     title = _clean(fields.get("title"), lo=3, hi=120, code="soprana_title_invalid")
     body = _clean(fields.get("body"), lo=20, hi=2000, code="soprana_body_invalid")
     source = _clean(fields.get("source"), lo=3, hi=200, code="soprana_source_required")
-    note = fields.get("change_note")
-    note = _clean(note, lo=1, hi=200, code="soprana_note_invalid") if note else None
+    note = closed_choice(fields.get("change_note"), CHANGE_REASONS, "soprana_note_invalid")
     kws = fields.get("keywords") or []
     if not isinstance(kws, list) or len(kws) > 12:
         raise IntelError("soprana_keywords_invalid")
@@ -175,9 +234,6 @@ def validate_article(fields: dict, *, category: str) -> dict:
                        (source, "soprana_source")):
         guard_text(text, code)
         guard_personal(text, code)
-    if note:
-        guard_text(note, "soprana_note")
-        guard_personal(note, "soprana_note")
     ref = fields.get("canonical_ref") or None
     if ref is not None:
         src = CANONICAL.get(ref)
@@ -221,11 +277,12 @@ def validate_persona(fields: dict) -> dict:
         raise IntelError("soprana_persona_max_invalid") from None
     if not 200 <= max_chars <= 1500:
         raise IntelError("soprana_persona_max_invalid")
+    from .learning import guard_personal
     for text in (name, tone, greeting or "", closing or "", " ".join(limits)):
         if text:
             guard_text(text, "soprana_persona")
-    note = fields.get("change_note")
-    note = _clean(note, lo=1, hi=200, code="soprana_note_invalid") if note else None
+            guard_personal(text, "soprana_persona")
+    note = closed_choice(fields.get("change_note"), CHANGE_REASONS, "soprana_note_invalid")
     return {"display_name": name, "tone": tone, "greeting": greeting, "closing": closing,
             "extra_limits": limits or None, "max_answer_chars": max_chars, "change_note": note}
 
@@ -238,6 +295,10 @@ def validate_feedback(fields: dict) -> dict:
     # Retorno descreve a BASE, nunca um paciente: nada de número longo, e-mail ou link.
     if re.search(r"[0-9]{6,}", re.sub(r"[ .\-/()]", "", note)) or _EMAIL.search(note) or _URL.search(_fold(note)):
         raise IntelError("soprana_feedback_contains_personal_data")
+    from .learning import guard_personal          # CONNECT-05-C — metadado editorial também
+    guard_personal(note, "soprana_feedback")
+    if INJECTION.search(_fold(note)):
+        raise IntelError("soprana_feedback_contains_instruction")
     return {"kind": kind, "note": note}
 
 
@@ -479,6 +540,13 @@ class Brain:
         return [{"action": r.acao, "user_id": r.user_id, "details": r.detalhes,
                  "at": r.ts_utc.isoformat() if r.ts_utc else None} for r in rows]
 
+    def review_texts(self, tenant: str, category: str, v) -> list[str]:
+        """Tudo o que o paciente pode ler ou que descreve a versão: decide a rota de aprovação."""
+        doc = Doc(v.article_id, v.id, "", category, v.version, v.title, v.body, v.source, v.canonical_ref,
+                  v.valid_until, tuple(v.keywords or ()), tuple(v.fact_slugs or ()))
+        lines = self.render_facts(tenant, doc, include_pending=True)["lines"]
+        return [v.title, v.body, " ".join(v.keywords or ()), v.change_note or "", *lines]
+
     def _with_facts(self, tenant: str, category: str, clean: dict) -> dict:
         if clean.get("fact_slugs"):
             from .facts import FactBook
@@ -542,17 +610,27 @@ class Brain:
             raise IntelError("soprana_not_draft", 409)
         if v.author_id == user_id:
             raise IntelError("soprana_four_eyes_required", 403)
-        if is_clinical(art.category, v.body):
-            if "medico" not in roles:
-                raise IntelError("soprana_clinical_approval_required", 403)
-        elif "gestor" not in roles:
-            raise IntelError("soprana_content_approval_requires_gestor", 403)
+        check_reviewer(art.category, roles, *self.review_texts(tenant, art.category, v))
         if v.valid_until and v.valid_until < self.clock().date():
             raise IntelError("soprana_version_expired", 409)
         v.state, v.approved_by, v.approved_at = "approved", user_id, self.clock()
         _audit(self.db, "version.approved", "soprana_article_version", v.id, user_id, marca=tenant,
                contexto=art.category, version=v.version)
         return self.detail(tenant, art.id)
+
+    def return_draft(self, tenant: str, version_id: str, user_id: str, roles: set[str]) -> dict:
+        """Recusa da revisão: o rascunho é arquivado sem publicar. Quem decide é quem poderia aprovar."""
+        v = self._version(tenant, version_id, lock=True)
+        art = self._article(tenant, v.article_id)
+        if v.state != "draft":
+            raise IntelError("soprana_not_draft", 409)
+        if v.author_id == user_id:
+            raise IntelError("soprana_four_eyes_required", 403)
+        check_reviewer(art.category, roles, *self.review_texts(tenant, art.category, v))
+        v.state, v.archived_by, v.archived_at = "archived", user_id, self.clock()
+        _audit(self.db, "version.returned", "soprana_article_version", v.id, user_id, marca=tenant,
+               contexto=art.category, version=v.version)
+        return {"id": v.id, "state": v.state}
 
     def publish(self, tenant: str, version_id: str, user_id: str) -> dict:
         from sqlalchemy import select
@@ -701,10 +779,10 @@ class Brain:
                 for a, v in rows if (v.valid_from is None or v.valid_from <= today)
                 and (v.valid_until is None or v.valid_until >= today)]
 
-    def render_facts(self, tenant: str, doc: "Doc") -> dict:
+    def render_facts(self, tenant: str, doc: "Doc", *, include_pending: bool = False) -> dict:
         from .facts import FactBook, render
         book = FactBook(self.db, self.clock)
-        found = book.published(tenant, doc.fact_slugs)
+        found = book.latest(tenant, doc.fact_slugs) if include_pending else book.published(tenant, doc.fact_slugs)
         lines, facts = [], []
         for f in found:
             line = render(f, self.db, tenant)

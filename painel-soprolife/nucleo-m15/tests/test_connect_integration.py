@@ -192,7 +192,7 @@ def test_correction_proposal_requires_the_conversation_check(backend):
             "body": "O valor depende do exame e do local; a equipe confirma antes do agendamento."}
     with pytest.raises(IntelError, match="soprana_proposal_conversation_required"):
         learn.propose("soprolife", base, oper.id)
-    with pytest.raises(IntelError, match="contains_personal_data"):
+    with pytest.raises(IntelError, match="soprana_note_invalid"):       # 05-C: motivo é vocabulário fechado
         learn.propose("soprolife", {**base, "note": "Pedido da senhora Marta"}, oper.id, received=[])
     ok = learn.propose("soprolife", base, oper.id, received=["Quanto custa a espirometria em casa?"])
     row = s.get(SopranaProposal, ok["id"])
@@ -246,11 +246,14 @@ def test_rejected_proposals_leave_after_metadata_retention(backend):
                                              "body": t}, oper.id) for t in texts)
     learn.review("soprolife", rej["id"], "rejected", reviewer.id, {"gestor"})
     s.commit()
+    # 05-C — a recusa já apaga o conteúdo; a linha (metadado) sai depois do prazo.
+    row = s.get(SopranaProposal, rej["id"])
+    assert (row.title, row.body, row.note) == (None, None, None) and row.redacted_at is not None
     store = SqlStore(s, tp.cipher(), metadata_retention=timedelta(days=30))
-    assert purge_expired(store, T0 + timedelta(days=29))["proposals_rejected"] == 0
-    assert purge_expired(store, T0 + timedelta(days=31))["proposals_rejected"] == 1
+    s.expire_all()
+    assert purge_expired(store, T0 + timedelta(days=13))["proposals_purged"] == 0
     left = {p.id for p in s.scalars(select(SopranaProposal))}
-    assert rej["id"] not in left and keep["id"] in left                 # pendente espera humano
+    assert rej["id"] in left and keep["id"] in left                     # pendente espera humano (até o TTL)
 
 
 # ------------------------------------------------------------------ histórico × base (isolamento)

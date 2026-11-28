@@ -4074,6 +4074,8 @@ class ConnectDraft(Base):
     conversation_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
     tenant: Mapped[str] = mapped_column(String(20), nullable=False)
     kb_ref: Mapped[str] = mapped_column(String(80), nullable=False)   # entrada@versão da base aprovada
+    # CONNECT-05-C — versões exatas dos fatos usados (`slug@vN`), conferidas no envio.
+    knowledge_facts: Mapped[list | None] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     decided_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -4331,6 +4333,7 @@ class SopranaArticleVersion(Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # CONNECT-05-B — fatos verificados ligados (por slug); renderizados por código, nunca copiados.
     fact_slugs: Mapped[list | None] = mapped_column(JSON)
+    from_proposal_id: Mapped[str | None] = mapped_column(String(UUID_LEN))   # CONNECT-05-C — derivado de proposta
 
 
 class SopranaPersona(Base):
@@ -4454,9 +4457,12 @@ class SopranaProposal(Base):
     __table_args__ = (
         CheckConstraint(CONNECT_TENANTS, name="tenant"),
         CheckConstraint("origin IN ('draft_correction','knowledge_gap','manual')", name="origin"),
-        CheckConstraint("status IN ('pending','approved','rejected')", name="status"),
-        CheckConstraint("status = 'pending' OR (reviewed_by IS NOT NULL AND reviewed_by <> created_by)",
+        CheckConstraint("status IN ('pending','approved','rejected','expired')", name="status"),
+        CheckConstraint("status IN ('pending','expired') OR (reviewed_by IS NOT NULL AND reviewed_by <> created_by)",
                         name="reviewed_by_other"),
+        CheckConstraint("(status = 'pending' AND title IS NOT NULL AND body IS NOT NULL AND redacted_at IS NULL) OR "
+                        "(status <> 'pending' AND title IS NULL AND body IS NULL AND note IS NULL "
+                        "AND redacted_at IS NOT NULL)", name="content_only_while_pending"),
         CheckConstraint("article_id IS NOT NULL OR (category IS NOT NULL AND slug IS NOT NULL)", name="target"),
         Index("ix_soprana_proposals_tenant_status", "tenant", "status"),
     )
@@ -4469,8 +4475,9 @@ class SopranaProposal(Base):
     slug: Mapped[str | None] = mapped_column(String(60))
     origin: Mapped[str] = mapped_column(String(20), nullable=False)
     origin_ref: Mapped[str | None] = mapped_column(String(80))      # ex.: "kb:valores@2" — nunca conversa/paciente
-    title: Mapped[str] = mapped_column(String(120), nullable=False)
-    body: Mapped[str] = mapped_column(Text, nullable=False)
+    # CONNECT-05-C — conteúdo só existe enquanto pendente; decisão ou expiração apaga.
+    title: Mapped[str | None] = mapped_column(String(120))
+    body: Mapped[str | None] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(String(300))
     status: Mapped[str] = mapped_column(String(10), nullable=False)
     created_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
@@ -4478,3 +4485,15 @@ class SopranaProposal(Base):
     reviewed_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resulting_version_id: Mapped[str | None] = mapped_column(String(UUID_LEN))
+    redacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SopranaUnitAuthorization(Base):
+    """CONNECT-05-C — unidade do cadastro existente autorizada EXPLICITAMENTE para uma marca."""
+
+    __tablename__ = "soprana_unit_authorizations"
+    __table_args__ = (CheckConstraint(CONNECT_TENANTS, name="tenant"),)
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    partner_unit_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("partner_units.id"), primary_key=True)
+    authorized_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    authorized_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

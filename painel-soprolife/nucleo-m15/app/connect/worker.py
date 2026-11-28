@@ -30,9 +30,14 @@ def make_engine(settings, *, template=None):
     cipher = keyring_from_settings(settings, other_secrets=(*keys, receiver))
 
     def bind(session):
-        return engine.with_store(SqlStore(
+        bound = engine.with_store(SqlStore(
             session, cipher, receipt_retention=timedelta(days=settings.connect_receipt_retention_days),
             metadata_retention=timedelta(days=settings.connect_metadata_retention_days)))
+        if settings.connect_soprana_kb_source == "published":
+            # CONNECT-05-C — o despachante confere a base antes de cada tentativa.
+            from .learning import PublishedKnowledge
+            bound = bound.with_knowledge(PublishedKnowledge(session))
+        return bound
     return engine, bind
 
 

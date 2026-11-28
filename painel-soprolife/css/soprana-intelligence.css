@@ -166,3 +166,26 @@
   #soprana .si-title > div > span { display: none; }
   #soprana .si-actions { margin-left: 0; }
 }
+
+/* CONNECT-05-C — Revisão médica da Soprana (shell clínico). Escopo próprio. */
+#soprana-revisao-medica .smr-app { display: flex; flex-direction: column; gap: 10px; min-width: 0; max-width: 980px; }
+#soprana-revisao-medica .smr-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#soprana-revisao-medica .smr-head h2 { margin: 0; font-size: 1.15rem; color: var(--navy, #0b2545); }
+#soprana-revisao-medica .smr-count { font-size: .85rem; color: #5b6b7f; }
+#soprana-revisao-medica .smr-hint, #soprana-revisao-medica .smr-muted { color: #5b6b7f; font-size: .85rem; margin: 0; }
+#soprana-revisao-medica .smr-status:empty { display: none; }
+#soprana-revisao-medica .smr-status { margin: 0; padding: 8px 10px; border-radius: 8px; background: #eef6f6; font-size: .9rem; }
+#soprana-revisao-medica .smr-status[data-kind="error"] { background: #fdecec; color: #8a1c1c; }
+#soprana-revisao-medica .smr-list { display: flex; flex-direction: column; gap: 10px; }
+#soprana-revisao-medica .smr-card { background: #fff; border: 1px solid #dfe6ee; border-radius: 12px; padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#soprana-revisao-medica .smr-card header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#soprana-revisao-medica .smr-pill { font-size: .75rem; padding: 2px 8px; border-radius: 999px; background: #e7f2f1; color: #0f5e5a; }
+#soprana-revisao-medica .smr-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#soprana-revisao-medica .smr-facts { margin: 0; padding-left: 18px; font-size: .9rem; }
+#soprana-revisao-medica .smr-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+#soprana-revisao-medica .smr-primary, #soprana-revisao-medica .smr-ghost { min-height: 38px; padding: 6px 14px; border-radius: 8px;
+  font: inherit; cursor: pointer; }
+#soprana-revisao-medica .smr-primary { background: #0f5e5a; color: #fff; border: 1px solid #0f5e5a; }
+#soprana-revisao-medica .smr-ghost { background: #fff; color: #0b2545; border: 1px solid #c8d3df; }
+#soprana-revisao-medica .smr-empty { color: #5b6b7f; padding: 16px; background: #fff; border: 1px dashed #c8d3df; border-radius: 12px; }
