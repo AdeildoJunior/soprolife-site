@@ -249,6 +249,18 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - `report-workflow.js` e `.css` sobem de versão JUNTOS, com o pino em
   `test_m25_29e_pos_assinatura_downloads.py`.
 
+## Integração 02 (LLM + Direct/chat + comercial)
+- Decisão editorial: sempre `Brain._article(..., lock=True)` ANTES de ler ou
+  criar versões; base de proposta = versão PUBLICADA (nunca `versions[-1]`).
+- Orçamento LLM só por `Budget.reserve/adjust` (nunca ler-e-depois-gravar).
+- Esquemas `omni_*`/`connect_commercial_*` ficam fora do Alembic; testes que
+  precisam deles instalam no banco descartável (fixture `lab`).
+- Seeds de demo: `connect_seed_omnichannel_sintetico.py` (Direct/chat pelo
+  caminho HTTP real) e `connect_seed_comercial_sintetico.py` (pessoa
+  `seed_demo` + confirmar/lead/agenda). Demo: `connect-unified-demo.sh`.
+- Teste de navegador do Connect tem intermitência no Firefox na paginação
+  ("carregar mais") sob carga: repetir isolado antes de concluir regressão.
+
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por
   `SqlStore.seal`; nunca coluna de texto claro, índice, busca ou cache.

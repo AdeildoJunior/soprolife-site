@@ -623,6 +623,40 @@ ferramenta de ação.
   `soprana.llm.run`/`soprana.llm.fallback` só com códigos.
 - Laboratório: modo "Redação assistida" (provedor `llm`) quando configurado.
 
+## 3K. Integração 05-D × 07-A × 08-A/08-B (CONNECT-INTEGRATION-02)
+
+Branch `claude/connect-integration-02`: CONNECT-05-D (`9cf95a8`, Claude) +
+`codex/connect-07-a` (`503a2fd`, inclui 08-A/08-B e a auditoria 05-C-AUD). Um
+conflito (`routers/connect.py`: compositor LLM + `bind_lab`). Head Alembic
+única `c271127llm`. Os esquemas experimentais seguem ISOLADOS: o laboratório
+omnicanal (`omni_*`) por `schema.sql` e o comercial (`connect_commercial_*`)
+por metadata própria, ambos instalados explicitamente em PostgreSQL
+descartável — nunca no Alembic. Pessoas, leads, funil, exames e follow-ups
+são as tabelas CANÔNICAS.
+
+- **Unificação:** Direct e chat (08-B) passam pela mesma triagem e, com a
+  flag, recebem rascunho assistido fundamentado na base da MARCA da conta.
+  O comercial (07-A) usa a caixa, o CRM e a agenda canônicos; suas mensagens
+  são textos institucionais fixos, revisados (prova ligada à versão da
+  conversa) e enviados pelo outbox por ato humano.
+- **Pendência da 05-C-AUD fechada:** a decisão de uma proposta usa a versão
+  PUBLICADA (`published or versions[-1]` saiu). Publicação arquivada sem
+  substituta ⇒ `409 soprana_proposal_base_withdrawn`; proposta por
+  `article_id` exige base publicada. Concorrência editorial: trava do ARTIGO
+  (`Brain._article(lock=True)`, sempre artigo antes da versão) em aprovar,
+  devolver, publicar, arquivar, nova versão e decidir proposta.
+- **Orçamento LLM concorrente:** `llm.Budget` reserva tokens com um único
+  `UPDATE … WHERE reservado + n <= limite` (PostgreSQL: transação curta e
+  independente; linha técnica `_reserva` por marca/dia), ajusta ao consumo
+  real e devolve em falha antes do consumo.
+- **Agenda concorrente (07-A):** conversa e pessoa travadas (`FOR UPDATE`)
+  antes de agendar; duas reservas simultâneas ⇒ uma vale, a outra 409.
+- **Bloqueios mantidos:** `LLM_AUTHORIZED={"mock"}`, `AUTHORIZED_UP_TO=
+  "simulated"`, laboratório omnicanal recusado em prod, histórico offline,
+  comercial sem disparo periódico.
+- **Demo unificada:** `scripts/connect-unified-demo.sh` (PostgreSQL efêmero em
+  contêiner, removido ao sair) + `scripts/connect-unified-demo-shots.cjs`.
+
 ## 3A. Persistência (CONNECT-02-A)
 
 | Tabela | Conteúdo | Garantias |

@@ -344,6 +344,13 @@ async function ask(page, q) {
       await row.waitFor();
       assert.equal(await row.locator("td").nth(3).textContent(), "1", "correção contada");
       assert(Number(await g3.locator('#soprana [data-kpi=gaps] strong').textContent()) >= 1, "lacunas registradas");
+      await g3.locator("#soprana .si-llm-usage").waitFor();             // INTEGRATION-02 — consumo LLM sem transbordo
+      for (const width of [1440, 800, 390]) {
+        await g3.setViewportSize({ width, height: 950 });
+        await g3.waitForTimeout(150);
+        assert(await g3.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), `aprendizado sem estouro ${name} ${width}`);
+      }
+      await g3.setViewportSize({ width: 1440, height: 950 });
       await shot(g3, `soprana-${name}-1440-aprendizado.png`);
       await tab(g3, "kb");
       await g3.fill("#soprana .si-search", "valores");

@@ -516,9 +516,17 @@ class Brain:
         self.clock = clock
 
     # -- leitura
-    def _article(self, tenant: str, article_id: str):
+    def _article(self, tenant: str, article_id: str, *, lock: bool = False):
+        """`lock=True` — trava EDITORIAL do artigo (INTEGRATION-02): toda decisão que lê o
+        conjunto de versões e cria/aprova/publica/arquiva uma delas serializa aqui, sempre
+        ARTIGO antes de VERSÃO (mesma ordem em todo caminho ⇒ sem impasse)."""
+        from sqlalchemy import select
         from ..models import SopranaArticle as A
-        art = self.db.get(A, article_id)
+        if lock:
+            art = self.db.execute(select(A).where(A.id == article_id).with_for_update()
+                                  .execution_options(populate_existing=True)).scalar_one_or_none()
+        else:
+            art = self.db.get(A, article_id)
         if art is None or art.tenant != tenant:          # outra marca == inexistente
             raise IntelError("soprana_article_not_found", 404)
         return art
@@ -537,7 +545,12 @@ class Brain:
     def _versions(self, article_id: str):
         from sqlalchemy import select
         from ..models import SopranaArticleVersion as V
-        return self.db.execute(select(V).where(V.article_id == article_id).order_by(V.version)).scalars().all()
+        return self.db.execute(select(V).where(V.article_id == article_id).order_by(V.version)
+                               .execution_options(populate_existing=True)).scalars().all()
+
+    def _locked_version(self, tenant: str, version_id: str):
+        art = self._article(tenant, self._version(tenant, version_id).article_id, lock=True)
+        return art, self._version(tenant, version_id, lock=True)
 
     @staticmethod
     def _vdict(v, *, body: bool = True) -> dict:
@@ -637,7 +650,7 @@ class Brain:
 
     def new_version(self, tenant: str, article_id: str, fields: dict, user_id: str) -> dict:
         from ..models import SopranaArticleVersion as V
-        art = self._article(tenant, article_id)
+        art = self._article(tenant, article_id, lock=True)
         versions = self._versions(art.id)
         if any(v.state in ("draft", "approved") for v in versions):
             raise IntelError("soprana_review_already_open", 409)    # uma revisão por vez
@@ -663,8 +676,7 @@ class Brain:
         return self.detail(tenant, art.id)
 
     def approve(self, tenant: str, version_id: str, user_id: str, roles: set[str]) -> dict:
-        v = self._version(tenant, version_id, lock=True)
-        art = self._article(tenant, v.article_id)
+        art, v = self._locked_version(tenant, version_id)
         if v.state != "draft":
             raise IntelError("soprana_not_draft", 409)
         if v.author_id == user_id:
@@ -679,8 +691,7 @@ class Brain:
 
     def return_draft(self, tenant: str, version_id: str, user_id: str, roles: set[str]) -> dict:
         """Recusa da revisão: o rascunho é arquivado sem publicar. Quem decide é quem poderia aprovar."""
-        v = self._version(tenant, version_id, lock=True)
-        art = self._article(tenant, v.article_id)
+        art, v = self._locked_version(tenant, version_id)
         if v.state != "draft":
             raise IntelError("soprana_not_draft", 409)
         if v.author_id == user_id:
@@ -694,8 +705,7 @@ class Brain:
     def publish(self, tenant: str, version_id: str, user_id: str) -> dict:
         from sqlalchemy import select
         from ..models import SopranaArticleVersion as V
-        v = self._version(tenant, version_id, lock=True)
-        art = self._article(tenant, v.article_id)
+        art, v = self._locked_version(tenant, version_id)
         if v.state != "approved":
             raise IntelError("soprana_not_approved", 409)
         today = self.clock().date()
@@ -714,7 +724,7 @@ class Brain:
         return self.detail(tenant, art.id)
 
     def archive(self, tenant: str, version_id: str, user_id: str) -> dict:
-        v = self._version(tenant, version_id, lock=True)
+        _, v = self._locked_version(tenant, version_id)
         if v.state == "archived":
             raise IntelError("soprana_already_archived", 409)
         v.state, v.archived_by, v.archived_at = "archived", user_id, self.clock()

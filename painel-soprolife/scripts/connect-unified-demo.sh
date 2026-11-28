@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# CONNECT-INTEGRATION-02 — demonstração LOCAL UNIFICADA e SINTÉTICA:
+# WhatsApp (simulação + Cloud API simulada), Instagram Direct e chat dos sites
+# (laboratório 08-B), Soprana com base publicada e redação assistida (provedor
+# `mock`), e a aplicação comercial 07-A (CRM, agenda e recuperação) — tudo sobre
+# um PostgreSQL EFÊMERO em contêiner (tmpfs, só loopback). Nada toca VPS, Meta,
+# LLM real, contas reais ou dados reais; produção continua bloqueada.
+#
+#   M15_TEST_PYTHON=/caminho/do/venv/bin/python \
+#     bash painel-soprolife/scripts/connect-unified-demo.sh [pasta-de-trabalho]
+#
+# Portas (loopback): API ${CONNECT_DEMO_API_PORT:-18016}, painel ${CONNECT_DEMO_PANEL_PORT:-18766},
+# comercial ${CONNECT_DEMO_COMMERCIAL_PORT:-18017}, PostgreSQL ${CONNECT_DEMO_PG_PORT:-55450}.
+# Ctrl-C encerra os processos E remove o contêiner do banco.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+ROOT=$PWD
+CORE=$ROOT/painel-soprolife/nucleo-m15
+PY=${M15_TEST_PYTHON:?defina M15_TEST_PYTHON com o python do venv do núcleo}
+WORK=${1:-$(mktemp -d "${TMPDIR:-/tmp}/connect-unified-XXXXXX")}
+mkdir -p "$WORK" && chmod 700 "$WORK"
+API_PORT=${CONNECT_DEMO_API_PORT:-18016}
+PANEL_PORT=${CONNECT_DEMO_PANEL_PORT:-18766}
+COMMERCIAL_PORT=${CONNECT_DEMO_COMMERCIAL_PORT:-18017}
+PG_PORT=${CONNECT_DEMO_PG_PORT:-55450}
+PG_NAME=connect-unified-demo-pg
+SENHA=${CONNECT_DEMO_SENHA:-connect-demo-sintetica-123}
+TOOL=$(command -v podman || command -v docker) || { echo "precisa de podman ou docker"; exit 2; }
+
+umask 077
+ENVFILE=$WORK/connect-demo.env
+if [ ! -f "$ENVFILE" ]; then
+  "$PY" - > "$ENVFILE" <<'EOF'
+import base64, os, secrets
+print("M15_AUTH_SECRET=" + secrets.token_urlsafe(48))
+print("M15_CONNECT_SIM_SECRET=" + secrets.token_urlsafe(32))
+print("M15_CONNECT_IDENTITY_KEY=" + secrets.token_urlsafe(48))
+print("M15_CONNECT_CONTENT_KEYS=v1:" + base64.b64encode(os.urandom(32)).decode())
+print("DEMO_PG_PASSWORD=" + secrets.token_hex(16))
+EOF
+fi
+set -a; . "$ENVFILE"; set +a
+DB_URL="postgresql+psycopg://connect:${DEMO_PG_PASSWORD}@127.0.0.1:${PG_PORT}/connect"
+
+pids=()
+cleanup() {
+  for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+  "$TOOL" rm -f "$PG_NAME" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT INT TERM
+"$TOOL" rm -f "$PG_NAME" >/dev/null 2>&1 || true
+"$TOOL" run -d --name "$PG_NAME" -e POSTGRES_USER=connect -e POSTGRES_DB=connect \
+  -e POSTGRES_PASSWORD="$DEMO_PG_PASSWORD" -p "127.0.0.1:$PG_PORT:5432" \
+  --tmpfs /var/lib/postgresql/data:rw docker.io/library/postgres:16-alpine >/dev/null
+for _ in $(seq 1 60); do "$TOOL" exec "$PG_NAME" pg_isready -U connect >/dev/null 2>&1 && break; sleep 0.5; done
+sleep 1
+
+export M15_ENV=dev M15_CONNECT_ENABLED=true M15_CONNECT_CONTENT_KEY_ACTIVE=v1 \
+       M15_CONNECT_PERSISTENCE=database M15_DATABASE_URL="$DB_URL" \
+       M15_API_HOST=127.0.0.1 M15_API_PORT=$API_PORT \
+       M15_SESSION_COOKIE_PATH=/painel-soprolife PYTHONDONTWRITEBYTECODE=1 \
+       M15_CONNECT_OUTBOX_WORKER=true M15_CONNECT_SOPRANA_KB_SOURCE=published \
+       M15_CONNECT_SOPRANA_LLM_PROVIDER=mock M15_CONNECT_OMNICHANNEL_LAB=true \
+       M15_COMMERCIAL_LAB_DATABASE_URL="$DB_URL"
+
+cd "$CORE"
+"$(dirname "$PY")/alembic" upgrade head >/dev/null
+"$TOOL" exec -i "$PG_NAME" psql -q -U connect -d connect < app/connect/omnichannel_lab/schema.sql
+"$PY" -m app.connect.commercial_lab --install
+for papel in admin gestor operacional medico; do
+  M15_NOVA_SENHA=$SENHA "$PY" -m app.cli criar-usuario --email "$papel@connect.local" \
+    --nome "Atendente Sintético ($papel)" --papel "$papel" >/dev/null
+done
+"$PY" scripts/soprana_seed_sintetico.py --autor gestor@connect.local --aprovador admin@connect.local \
+  --medico medico@connect.local
+"$PY" scripts/connect_seed_sintetico.py
+"$PY" scripts/connect_seed_cloud_sintetico.py
+"$PY" scripts/connect_seed_omnichannel_sintetico.py
+"$PY" scripts/connect_seed_comercial_sintetico.py
+
+"$PY" -m app.serve > "$WORK/api.log" 2>&1 & pids+=($!)
+"$PY" -m app.connect.commercial_lab --port "$COMMERCIAL_PORT" > "$WORK/commercial.log" 2>&1 & pids+=($!)
+cd "$ROOT"
+SOPROLIFE_PANEL_HOST=127.0.0.1 SOPROLIFE_PANEL_PORT=$PANEL_PORT \
+SOPROLIFE_M15_UPSTREAM="http://127.0.0.1:$API_PORT/api/v1" \
+  python3 painel-soprolife/scripts/command-center-local-server.py > "$WORK/panel.log" 2>&1 & pids+=($!)
+for _ in $(seq 1 100); do
+  curl -fsS "http://127.0.0.1:$PANEL_PORT/painel-soprolife/api/m15/health" >/dev/null 2>&1 && break
+  sleep 0.2
+done
+cat <<EOF
+
+SoproLife Connect — demonstração UNIFICADA, LOCAL e SINTÉTICA
+  Painel:     http://127.0.0.1:$PANEL_PORT/painel-soprolife/   (Connect · Soprana Intelligence)
+  Comercial:  http://127.0.0.1:$COMMERCIAL_PORT/   (API 07-A; exige token de operador)
+  Canais:     WhatsApp (simulado), Instagram Direct e chat dos sites (laboratório 08-B)
+  Soprana:    base publicada + redação assistida (provedor mock; nada externo)
+  Logins:     operacional · gestor · admin · medico  @connect.local (senha: CONNECT_DEMO_SENHA)
+  Banco:      PostgreSQL efêmero $PG_NAME em 127.0.0.1:$PG_PORT (removido ao sair)
+  Pasta:      $WORK
+Respostas e disparos são SIMULADOS. Ctrl-C para encerrar.
+EOF
+wait

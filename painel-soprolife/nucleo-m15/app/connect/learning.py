@@ -242,7 +242,10 @@ class Learning:
         elif fields.get("article_id"):
             art = self.brain._article(tenant, str(fields["article_id"])[:36])
             published, versions = self._published(art)
-            base = (published or versions[-1]).version
+            if published is None:
+                # INTEGRATION-02 — proposta sempre sobre a versão PUBLICADA (sem base viva, nada a corrigir).
+                raise IntelError("soprana_proposal_base_not_published", 409)
+            base = published.version
         category = slug = None
         if art is None:
             category, slug = fields.get("category"), fields.get("slug")
@@ -321,7 +324,7 @@ class Learning:
             _audit(self.db, "proposal.approved", "soprana_proposal", p.id, user_id, marca=tenant, contexto=p.origin)
             return _pdict(p, content=False)
         if decision == "approved":
-            art = self.brain._article(tenant, p.article_id) if p.article_id else None
+            art = self.brain._article(tenant, p.article_id, lock=True) if p.article_id else None
             category = art.category if art else p.category
             base = None
             if art is None:
@@ -330,10 +333,14 @@ class Learning:
                 published, versions = self._published(art)
                 if any(v.state in ("draft", "approved") for v in versions):
                     raise IntelError("soprana_review_already_open", 409)
-                base = published or versions[-1]
-                # Base superada (outra versão publicada depois da proposta): nova revisão.
-                if p.base_version is not None and base.version != p.base_version:
+                # INTEGRATION-02 (pendência da 05-C-AUD): a base é a versão PUBLICADA, nunca
+                # `versions[-1]`. Publicação arquivada sem substituta = base retirada; outra
+                # versão publicada depois da proposta = base superada. Nos dois casos, nova revisão.
+                if published is None:
+                    raise IntelError("soprana_proposal_base_withdrawn", 409)
+                if p.base_version is not None and published.version != p.base_version:
                     raise IntelError("soprana_proposal_base_superseded", 409)
+                base = published
                 number = versions[-1].version + 1
             valid_from = base.valid_from if base else None
             valid_until = base.valid_until if base else None

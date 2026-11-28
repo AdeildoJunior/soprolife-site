@@ -190,6 +190,7 @@
 #soprana-revisao-medica .smr-ghost { background: #fff; color: #0b2545; border: 1px solid #c8d3df; }
 #soprana-revisao-medica .smr-empty { color: #5b6b7f; padding: 16px; background: #fff; border: 1px dashed #c8d3df; border-radius: 12px; }
 /* CONNECT-05-D — consumo da redação assistida e seletor do laboratório. */
-#soprana .si-llm-usage { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+#soprana .si-llm-usage { margin-top: 12px; display: block; min-width: 0; max-width: 100%; }
+#soprana .si-llm-usage > * { margin: 0 0 6px; min-width: 0; }
 #soprana .si-llm-usage h4 { margin: 0; }
 #soprana .si-lab-provider { min-height: 36px; border: 1px solid #c8d3df; border-radius: 8px; padding: 4px 8px; font: inherit; }

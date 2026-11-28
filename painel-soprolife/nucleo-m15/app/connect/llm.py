@@ -382,6 +382,78 @@ class UsageLedger:
         self.db.flush()
 
 
+BUDGET_ROW = "_reserva"     # linha técnica por marca/dia: tokens RESERVADOS (não é provedor)
+
+
+class Budget:
+    """INTEGRATION-02 — orçamento diário por marca com RESERVA ATÔMICA.
+
+    Antes: ler o consumo e depois registrar (duas composições simultâneas podiam
+    passar juntas do limite). Agora: um único `UPDATE … WHERE reservado + n <=
+    limite` decide; no PostgreSQL roda numa transação CURTA e independente (não
+    segura trava durante a chamada ao provedor nem depende do commit do
+    atendimento). Depois da chamada, a reserva é ajustada ao consumo real; falha
+    antes do consumo devolve a reserva. Em SQLite (testes/demo) usa a própria
+    sessão — o banco já serializa escritas."""
+
+    def __init__(self, db, daily: int):
+        self.db, self.daily = db, daily
+
+    def _run(self, fn):
+        bind = self.db.get_bind()
+        if bind.dialect.name != "postgresql":
+            out = fn(self.db)
+            self.db.flush()
+            return out
+        from sqlalchemy.orm import Session
+        with Session(bind=bind) as s:
+            out = fn(s)
+            s.commit()
+            return out
+
+    def _ensure(self, s, tenant: str, day: date) -> None:
+        from ..models import SopranaLLMUsage as U
+        dialect = s.get_bind().dialect.name
+        if dialect == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        s.execute(insert(U).values(tenant=tenant, day=day, provider=BUDGET_ROW, requests=0, input_tokens=0,
+                                   output_tokens=0, fallbacks=0, rejected=0).on_conflict_do_nothing())
+
+    def reserve(self, tenant: str, day: date, tokens: int) -> bool:
+        from sqlalchemy import update
+        from ..models import SopranaLLMUsage as U
+
+        def op(s):
+            self._ensure(s, tenant, day)
+            r = s.execute(update(U).where(U.tenant == tenant, U.day == day, U.provider == BUDGET_ROW,
+                                          U.input_tokens + tokens <= self.daily)
+                          .values(input_tokens=U.input_tokens + tokens, requests=U.requests + 1)
+                          .execution_options(synchronize_session=False))
+            return r.rowcount == 1
+        return self._run(op)
+
+    def adjust(self, tenant: str, day: date, delta: int) -> None:
+        from sqlalchemy import case, update
+        from ..models import SopranaLLMUsage as U
+        if not delta:
+            return
+
+        def op(s):
+            new = U.input_tokens + delta
+            s.execute(update(U).where(U.tenant == tenant, U.day == day, U.provider == BUDGET_ROW)
+                      .values(input_tokens=case((new < 0, 0), else_=new))
+                      .execution_options(synchronize_session=False))
+        self._run(op)
+
+    def used(self, tenant: str, day: date) -> int:
+        from ..models import SopranaLLMUsage as U
+        from sqlalchemy import select
+        return int(self.db.scalar(select(U.input_tokens).where(U.tenant == tenant, U.day == day,
+                                                               U.provider == BUDGET_ROW)) or 0)
+
+
 def usage_summary(db, tenant: str, *, days: int, today: date, daily_budget: int) -> dict:
     from datetime import timedelta
     from sqlalchemy import select
@@ -389,11 +461,13 @@ def usage_summary(db, tenant: str, *, days: int, today: date, daily_budget: int)
     rows = db.execute(select(U).where(U.tenant == tenant, U.day > today - timedelta(days=days))).scalars().all()
     per = {}
     for r in rows:
+        if r.provider.startswith("_"):
+            continue                      # linha técnica de reserva
         acc = per.setdefault(r.provider, {"provider": r.provider, "requests": 0, "input_tokens": 0, "output_tokens": 0,
                                           "fallbacks": 0, "rejected": 0})
         for k in ("requests", "input_tokens", "output_tokens", "fallbacks", "rejected"):
             acc[k] += getattr(r, k)
-    used = UsageLedger(db).used(tenant, today)
+    used = Budget(db, daily_budget).used(tenant, today)
     return {"providers": sorted(per.values(), key=lambda x: x["provider"]), "today_tokens": used,
             "daily_budget": daily_budget, "remaining_today": max(0, daily_budget - used)}
 
@@ -424,6 +498,7 @@ class GroundedComposer:
         self.max_output, self.max_input = max_output_tokens, max_input_tokens
         self.daily, self.turns = daily_tokens, context_turns
         self.ledger = UsageLedger(db)
+        self.budget = Budget(db, daily_tokens)
 
     @classmethod
     def from_settings(cls, db, settings, *, clock=None, transport=None):
@@ -480,15 +555,19 @@ class GroundedComposer:
                                 max_output_tokens=self.max_output)
         except LLMError as exc:
             return fallback(exc.code)
-        if self.ledger.used(tenant, today) + estimate_tokens(req.system + req.user) + self.max_output > self.daily:
+        reserved = estimate_tokens(req.system + req.user) + self.max_output
+        if not self.budget.reserve(tenant, today, reserved):
             return fallback("llm_budget_exhausted")
         try:
             res = self.provider.complete(req)
         except LLMError as exc:
+            self.budget.adjust(tenant, today, -reserved)     # nada consumido: devolve a reserva
             return fallback(exc.code)
         except Exception:                                   # provedor nunca derruba o atendimento
+            self.budget.adjust(tenant, today, -reserved)
             return fallback("llm_provider_error")
         tokens = (res.input_tokens, res.output_tokens)
+        self.budget.adjust(tenant, today, sum(tokens) - reserved)   # reserva → consumo real
         try:
             text, cited = check_grounding(res.text, passages, req.refs,
                                           max_chars=int(persona.get("max_answer_chars") or 700))

@@ -1,0 +1,72 @@
+/* CONNECT-INTEGRATION-02 — capturas da demonstração unificada (dados sintéticos).
+ *
+ *   PLAYWRIGHT_MODULE=/…/playwright node painel-soprolife/scripts/connect-unified-demo-shots.cjs \
+ *     http://127.0.0.1:18766/painel-soprolife/ /pasta/de/saida
+ *
+ * Exige a demo de connect-unified-demo.sh rodando. Só leitura e cliques de
+ * navegação/consulta; nenhuma resposta é enviada.
+ */
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const fs = require("fs");
+const path = require("path");
+const assert = require("assert");
+
+const base = process.argv[2];
+const out = process.argv[3];
+const SENHA = process.env.CONNECT_DEMO_SENHA || "connect-demo-sintetica-123";
+
+async function login(browser, who) {
+  const page = await (await browser.newContext({ locale: "pt-BR", viewport: { width: 1440, height: 950 } })).newPage();
+  await page.goto(base);
+  await page.locator("#loginForm").waitFor();
+  await page.fill("#loginForm [name=email]", `${who}@connect.local`);
+  await page.fill("#loginForm [name=password]", SENHA);
+  await page.click("#loginForm button[type=submit]");
+  await page.waitForFunction(() => document.body.dataset.authPublished === "true", null, { timeout: 30000 });
+  return page;
+}
+const shot = (page, name) => page.screenshot({ path: path.join(out, name) });
+
+(async () => {
+  fs.mkdirSync(out, { recursive: true });
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const op = await login(browser, "operacional");
+    await op.locator(".nav-item[data-section=connect]").waitFor({ state: "visible", timeout: 15000 });
+    await op.evaluate(() => window.SoproBootGate.navegar("connect"));
+    await op.locator("#connect .cx-item").first().waitFor();
+    await shot(op, "01-caixa-unificada-todos-canais.png");
+    const filter = op.locator('#connect select:has(option[value="soprolife|instagram"])');
+    await filter.selectOption("soprolife|instagram");
+    await op.waitForTimeout(600);
+    await op.locator("#connect .cx-item").first().click();
+    await op.locator("#connect .cx-draft-assisted").first().waitFor({ timeout: 15000 });
+    await shot(op, "02-direct-crm-confirmado-rascunho-assistido.png");
+    await filter.selectOption("soprolife|webchat");
+    await op.waitForTimeout(600);
+    await op.locator("#connect .cx-item").first().click();
+    await op.waitForTimeout(800);
+    await shot(op, "03-chat-do-site.png");
+    await op.evaluate(() => window.SoproBootGate.navegar("leads"));
+    await op.waitForTimeout(1500);
+    await shot(op, "04-leads-agenda-canonicos.png");
+
+    const g = await login(browser, "gestor");
+    await g.locator(".nav-item[data-section=soprana]").waitFor({ state: "visible", timeout: 15000 });
+    await g.evaluate(() => window.SoproBootGate.navegar("soprana"));
+    await g.locator("#soprana .si-kpis .si-kpi").first().waitFor();
+    await g.click("#soprana .si-tab[data-tab=lab]");
+    await g.selectOption("#soprana .si-lab-provider", "llm");
+    await g.fill("#soprana .si-lab-q", "Quanto custa a espirometria em clínica?");
+    await g.click("#soprana [data-act=lab-run]");
+    await g.locator("#soprana .si-result [data-llm-mode]").waitFor();
+    await shot(g, "05-laboratorio-redacao-assistida.png");
+    await g.click("#soprana .si-tab[data-tab=learning]");
+    await g.locator("#soprana .si-llm-usage").waitFor();
+    await g.locator("#soprana .si-llm-usage").scrollIntoViewIfNeeded();
+    await shot(g, "06-consumo-llm-e-aprendizado.png");
+    console.log("Capturas: " + out);
+  } finally {
+    await browser.close();
+  }
+})().catch(e => { console.error(e); process.exitCode = 1; });

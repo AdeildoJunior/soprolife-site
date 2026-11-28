@@ -9,7 +9,16 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-27 (CONNECT-05-D: Soprana LLM com provedor simulado; base `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-INTEGRATION-02: LLM + Direct/chat + comercial; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-INTEGRATION-02) — 28/11/2026
+
+Branch `claude/connect-integration-02` = 05-D + Codex 07-A/08-A/08-B. Head
+única `c271127llm`; esquemas de laboratório (`omni_*`, `connect_commercial_*`)
+isolados e instalados à parte. Pendência da 05-C-AUD fechada (base retirada
++ trava editorial do artigo); orçamento LLM com reserva atômica; agenda
+concorrente serializada. Provedores reais, histórico, disparos e produção
+seguem bloqueados. Demo unificada em PostgreSQL efêmero. Contrato §3K.
 
 ## SoproLife Connect (CONNECT-05-D) — 27/11/2026
 
