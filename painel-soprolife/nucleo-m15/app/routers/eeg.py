@@ -545,6 +545,13 @@ def novo_atendimento(payload: EegAtendimentoCreate, request: Request,
             identity.pop(field)
 
     def factory(key, fingerprint):
+        # SECURITY-01 — pessoa EXISTENTE travada antes de qualquer sequência (ordem única da agenda).
+        from ..services import agenda_guard
+        if payload.person_id:
+            agenda_guard.lock_person(db, payload.person_id)
+        elif payload.enrollment_id:
+            agenda_guard.lock_person(db, db.scalar(select(EegEnrollment.person_id).where(
+                EegEnrollment.id == payload.enrollment_id)))
         if payload.nova_pessoa:
             enrollment = _criar_pessoa_vinculo(payload.nova_pessoa, request, db, user)
         elif payload.person_id:

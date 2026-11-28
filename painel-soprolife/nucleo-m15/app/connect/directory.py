@@ -100,6 +100,16 @@ class CoreDirectory:
                 return IdentityLookup(IdentityStatus.UNKNOWN, archived_match=True)
         return _classify(scoped)
 
+    def lock_policy(self, tenant: str, person_id: str) -> None:
+        """SECURITY-01 — trava para LEITURA (FOR SHARE) o que decide a política de contato: a pessoa
+        (arquivamento, não contatar e — por convenção — novo consentimento, cujo gravador trava a pessoa
+        FOR UPDATE) e, na EEGLife, o vínculo ativo (consentimento do vínculo). Segura até o fim do envio."""
+        from ..models import EegEnrollment, Person
+        self.db.execute(select(Person.id).where(Person.id == person_id).with_for_update(read=True)).first()
+        if tenant == "eeglife":
+            self.db.execute(select(EegEnrollment.id).where(EegEnrollment.person_id == person_id)
+                            .with_for_update(read=True)).all()
+
     def policy(self, tenant: str, person_id: str) -> ContactPolicy:
         from ..models import EegEnrollment, Person
         from ..services.followup import whatsapp_consent_status

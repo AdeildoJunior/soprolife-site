@@ -252,7 +252,8 @@ def test_two_sessions_with_budget_for_a_single_call(pg):
 
     def run(_):
         with Session(engine) as work:
-            composer = GroundedComposer(work, Slow(), max_output_tokens=1500, daily_tokens=2000)
+            # SECURITY-01 — a reserva é o TETO (bytes da entrada + saída máxima): cabe uma, não duas.
+            composer = GroundedComposer(work, Slow(), max_output_tokens=2500, daily_tokens=4500)
             barrier.wait()
             out = composer.compose("soprolife", "Quanto custa a espirometria em casa?", ("precos",))
             work.commit()

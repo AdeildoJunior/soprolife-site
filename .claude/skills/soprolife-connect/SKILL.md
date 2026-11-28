@@ -227,6 +227,16 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   (`test_connect_persistence.py`) para o TRUNCATE entre testes.
 - `report-workflow.js` e `.css` sobem de versão JUNTOS (pino em
   `test_m25_29e_pos_assinatura_downloads.py`).
+- Envio: nunca chamar adaptador fora de `_transport_gate`; nunca gravar o
+  resultado (`settle`) com o portão aberto (trava a si mesmo). Gravador novo
+  de política de contato deve travar a linha que o portão lê (pessoa FOR
+  UPDATE, conversa, ou trava consultiva da persona). Limites: 3 s de espera,
+  `TOTAL_TIMEOUT_S`+5 s de retenção.
+- LLM: só identificadores no prompt (`CONTROLLED_TERMS`, refs, categorias,
+  ids/tipos de fato); termo novo entra no vocabulário por código revisado.
+  Reservar o teto (`token_ceiling` + saída máxima); nunca ajustar para cima.
+- Agenda: ordem `agenda_guard.LOCK_ORDER`; sequência de códigos SEMPRE por
+  último (alocar o código depois da guarda e do reaproveitamento).
 - Agenda: toda criação/movimento de reserva pendente passa por
   `services/agenda_guard` (pessoa travada ANTES do lead/exame). Nunca
   duplicar a regra no Connect nem travar em outra ordem (impasse).

@@ -117,6 +117,32 @@ def _lease_covers_transport() -> None:
 _lease_covers_transport()
 
 
+# SECURITY-01 — portão de TRANSPORTE. Entre a autorização (claim) e o envio não pode mudar
+# consentimento, opt-out, eliminação, janela, identidade nem persona. O portão abre uma transação
+# própria, trava conversa (FOR UPDATE) → pessoa/vínculo (FOR SHARE), RECONFERE tudo e segura as
+# travas ATÉ o adaptador voltar; quem revoga/elimina/altera espera o envio terminar.
+# Limites de duração (PostgreSQL): esperar trava por no máximo SEND_LOCK_TIMEOUT_MS (senão o item
+# volta para retry, sem enviar) e a sessão é derrubada pelo servidor se ficar ociosa em transação por
+# mais que SEND_HOLD_LIMIT_S (processo travado nunca segura a trava indefinidamente).
+SEND_LOCK_TIMEOUT_MS = 3000
+
+
+def send_hold_limit_s() -> int:
+    from .cloud_api import TOTAL_TIMEOUT_S
+    return int(TOTAL_TIMEOUT_S) + 5
+
+
+def limit_lock_duration(session) -> None:
+    """Aplica os dois limites na transação corrente (só PostgreSQL)."""
+    from sqlalchemy import text
+    session.execute(text(f"SET LOCAL lock_timeout = '{SEND_LOCK_TIMEOUT_MS}ms'"))
+    session.execute(text(f"SET LOCAL idle_in_transaction_session_timeout = '{send_hold_limit_s()}s'"))
+
+
+def _lock_busy(exc: BaseException) -> bool:
+    return "lock timeout" in str(exc).lower() or "locknotavailable" in type(getattr(exc, "orig", exc)).__name__.lower()
+
+
 def backoff(n: int) -> timedelta:
     """Atraso exponencial determinístico: 5 s, 10 s, 20 s … até 5 min."""
     return min(OUTBOX_BACKOFF_BASE * (2 ** max(n - 1, 0)), OUTBOX_BACKOFF_CAP)
@@ -1002,44 +1028,140 @@ class ConnectEngine:
 
     def dispatch(self, tenant: str, conversation_id: str, delivery_id: str,
                  directory: ContactDirectory) -> str | None:
-        """Uma passada sobre um item: reivindica, envia FORA da transação, grava o resultado."""
+        """Uma passada sobre um item: reivindica, envia FORA da transação do outbox, grava o resultado."""
         claim = self._run(lambda tx: self._claim(tx, tenant, conversation_id, delivery_id, directory))
         if claim is None:
             return None
         settle = lambda *a, **k: self._run(lambda tx: self._settle(tx, tenant, conversation_id, delivery_id,  # noqa: E731
                                                                    *a, **k))
         attempt = claim[1]
-        if claim[0] == "send":
-            _, _, adapter_name, out, guard = claim
-            if guard is not None and hasattr(self.knowledge, "send_guard"):
-                # CONNECT-05-E — a autorização (claim) e o transporte não estão na mesma
-                # transação. O envio acontece DENTRO da guarda: artigos, fatos e unidades
-                # ficam travados para leitura (FOR SHARE) e o conteúdo vivo é reconferido;
-                # publicar/arquivar/alterar espera o envio terminar.
+        if claim[0] != "send":
+            return self._reconcile(tenant, conversation_id, delivery_id, attempt, settle)
+        _, _, adapter_name, out, guard = claim
+        # SECURITY-01 — o envio acontece DENTRO do portão de transporte (contato, consentimento,
+        # eliminação, janela) e, para rascunho da base, também dentro da guarda editorial (05-E:
+        # artigos, fatos, unidades e agora a PERSONA). O resultado só é gravado DEPOIS de soltar as
+        # travas: `settle` trava a conversa noutra sessão e esperaria a si mesmo.
+        with self._transport_gate(tenant, conversation_id, delivery_id, attempt, directory) as gate:
+            if gate == "send_guard_busy":
+                result = ("retry", gate, None, None)
+            elif gate:
+                result = ("cancel", gate, None, None)
+            elif guard is not None and hasattr(self.knowledge, "send_guard"):
                 with self.knowledge.send_guard(*guard) as reason:
-                    if reason:
-                        return settle(attempt, "cancel", reason)
-                    return self._transport(tenant, conversation_id, delivery_id, attempt, adapter_name, out,
-                                           settle)
-            return self._transport(tenant, conversation_id, delivery_id, attempt, adapter_name, out, settle)
-        return self._reconcile(tenant, conversation_id, delivery_id, attempt, settle)
-
-    def _transport(self, tenant, conversation_id, delivery_id, attempt, adapter_name, out, settle) -> str | None:
-        try:
-            res = self.adapters[adapter_name].send(out)
-        except DeliveryUncertain as exc:
-            state = settle(attempt, "uncertain", exc.code)
-        except Exception:              # não se sabe se saiu: nunca presumir que não
-            state = settle(attempt, "uncertain", "send_exception")
-        else:
-            if res.ok:
-                state = settle(attempt, "ok", None, res.provider_ref)
+                    result = (("retry" if reason == "send_guard_busy" else "cancel"), reason, None, None) \
+                        if reason else self._send(adapter_name, out)
             else:
-                state = settle(attempt, "retry" if res.retryable else "fail",
-                               res.blocked_reason or "send_failed", retry_after=res.retry_after)
+                result = self._send(adapter_name, out)
+        outcome, code, ref, retry_after = result
+        state = settle(attempt, outcome, code, ref, retry_after=retry_after)
         if state != "uncertain":
             return state
         return self._reconcile(tenant, conversation_id, delivery_id, attempt, settle)
+
+    def _send(self, adapter_name, out) -> tuple:
+        """Chama o adaptador e devolve (resultado, código, ref, retry_after) — sem gravar nada."""
+        try:
+            res = self.adapters[adapter_name].send(out)
+        except DeliveryUncertain as exc:
+            return ("uncertain", exc.code, None, None)
+        except Exception:              # não se sabe se saiu: nunca presumir que não
+            return ("uncertain", "send_exception", None, None)
+        if res.ok:
+            return ("ok", None, res.provider_ref, None)
+        return ("retry" if res.retryable else "fail", res.blocked_reason or "send_failed", None, res.retry_after)
+
+    def _gate_check(self, tx, tenant, conversation_id, delivery_id, attempt, directory) -> str | None:
+        """Reconfere, sob trava, TUDO que autoriza a saída deste item nesta tentativa."""
+        c = tx.get(tenant, conversation_id)               # SqlStore: FOR UPDATE na conversa
+        if c is None:
+            return "conversation_not_found"
+        d = next((x for x in c.deliveries if x.id == delivery_id), None)
+        if d is None or d.state != "sending" or d.attempts != attempt:
+            return "delivery_superseded"                   # cancelada/eliminada/reivindicada por outro
+        msg = next((m for m in c.messages if m.id == d.message_id), None)
+        if msg is None or msg.cleared or msg.unreadable or not msg.text:
+            return "content_unavailable"
+        person = c.identity.person_id if c.identity else None
+        if person and hasattr(directory, "lock_policy"):
+            directory.lock_policy(tenant, person)          # pessoa/vínculo FOR SHARE (após a conversa)
+        spec = decode_spec(msg.text) if d.template_ref else None
+        block = self._outbound_block(tx, c, directory, template=spec is not None)
+        if block:
+            return block
+        adapter = self.adapters[self.account(c.channel, c.account_id).adapter]
+        if getattr(adapter, "needs_address", False) and tx.address_get(_sender_key(c), self.clock()) is None:
+            return "recipient_unavailable"
+        return None
+
+    def _transport_gate(self, tenant, conversation_id, delivery_id, attempt, directory):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def gate():
+            store = self.store
+            if getattr(store, "persistence", None) != "database" or store.dialect != "postgresql":
+                # Memória/SQLite (testes e demo): reconfere numa transação curta; o processo/arquivo
+                # já serializa as escritas da simulação.
+                yield self._run(lambda tx: self._gate_check(tx, tenant, conversation_id, delivery_id, attempt,
+                                                            directory), readonly=True)
+                return
+            from sqlalchemy import text
+            from sqlalchemy.engine import Connection
+            from sqlalchemy.exc import DBAPIError
+            from sqlalchemy.orm import Session
+            from .directory import CoreDirectory
+            from .store import SqlStore
+            bind = store.session.get_bind()
+            if isinstance(bind, Connection):
+                # Transação EXTERNA do chamador (ex.: aplicação comercial 07-A, que já trava a conversa):
+                # o portão usa a MESMA transação — as travas valem até o commit externo, que acontece
+                # depois do transporte. Limites aplicados só durante o portão e restaurados em seguida.
+                prev = bind.execute(text("SELECT current_setting('lock_timeout'), "
+                                         "current_setting('idle_in_transaction_session_timeout')")).one()
+                limit_lock_duration(bind)
+                gd = CoreDirectory(store.session) if isinstance(directory, CoreDirectory) else directory
+                try:
+                    try:
+                        reason = self._run(lambda tx: self._gate_check(tx, tenant, conversation_id, delivery_id,
+                                                                       attempt, gd))
+                    except DBAPIError as exc:
+                        if not _lock_busy(exc):
+                            raise
+                        reason = "send_guard_busy"
+                    yield reason
+                finally:
+                    bind.execute(text("SELECT set_config('lock_timeout', :a, true), "
+                                      "set_config('idle_in_transaction_session_timeout', :b, true)"),
+                                 {"a": prev[0], "b": prev[1]})
+                return
+            state = {"yielded": False, "body_error": False}
+            with Session(bind=bind) as s:
+                own = SqlStore(s, store.cipher, receipt_retention=store.receipt_retention,
+                               metadata_retention=store.metadata_retention)
+                gd = CoreDirectory(s) if isinstance(directory, CoreDirectory) else directory
+                try:
+                    with own.transaction(now=self.clock(), readonly=True) as tx:
+                        limit_lock_duration(s)
+                        try:
+                            reason = self._gate_check(tx, tenant, conversation_id, delivery_id, attempt, gd)
+                        except DBAPIError as exc:
+                            if not _lock_busy(exc):
+                                raise
+                            reason = "send_guard_busy"   # trava ocupada além do limite: não envia
+                        state["yielded"] = True
+                        try:
+                            yield reason                 # o transporte acontece AQUI, com as travas seguras
+                        except BaseException:
+                            state["body_error"] = True
+                            raise
+                except DBAPIError:
+                    # Sessão derrubada pelo limite de retenção (idle_in_transaction_session_timeout)
+                    # DEPOIS do transporte: o servidor já soltou as travas e o resultado do envio é
+                    # conhecido — gravá-lo vale mais que a falha do encerramento.
+                    if not state["yielded"] or state["body_error"]:
+                        raise
+        return gate()
 
     def _reconcile(self, tenant, conversation_id, delivery_id, attempt, settle) -> str | None:
         """Resultado incerto: pergunta ao provedor pela chave de idempotência. Sem resposta, não reenvia."""

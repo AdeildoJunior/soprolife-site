@@ -111,9 +111,25 @@ class PublishedKnowledge:
                               SopranaUnitAuthorization as UA)
         refs = [ref] + [x for x in (facts or ()) if str(x).startswith("kb:")]
         slugs = [m.group(1) for m in (KB_REF.fullmatch(r) for r in refs) if m]
+        from sqlalchemy.exc import DBAPIError
+        from .engine import _lock_busy, limit_lock_duration
+        from ..models import SopranaPersona as SP
         with Session(bind=bind) as s:
-            arts = s.execute(select(A).where(A.tenant == tenant, A.slug.in_(slugs)).order_by(A.id)
-                             .with_for_update(read=True)).scalars().all()
+            limit_lock_duration(s)               # SECURITY-01 — espera e retenção limitadas
+            try:
+                # SECURITY-01 — a PERSONA entra no conjunto travado: a revalidação re-renderiza com a
+                # saudação atual, e publicar/arquivar persona (trava exclusiva) espera o envio.
+                persona_lock(s, tenant, shared=True)
+                s.execute(select(SP.id).where(SP.tenant == tenant, SP.state == "published")
+                          .with_for_update(read=True)).all()
+                arts = s.execute(select(A).where(A.tenant == tenant, A.slug.in_(slugs)).order_by(A.id)
+                                 .with_for_update(read=True)).scalars().all()
+            except DBAPIError as exc:
+                if not _lock_busy(exc):
+                    raise
+                s.rollback()
+                yield "send_guard_busy"
+                return
             versions = s.execute(select(V).where(V.article_id.in_([a.id for a in arts]), V.state == "published")
                                  .with_for_update(read=True)).scalars().all()
             fact_slugs = sorted({f for v in versions for f in (v.fact_slugs or [])})
@@ -154,6 +170,16 @@ class PublishedKnowledge:
         if render_selection(persona, passages, [p.ref for p in passages], selected) != (text or ""):
             return "draft_knowledge_stale"
         return None
+
+def persona_lock(db, tenant: str, *, shared: bool) -> None:
+    """SECURITY-01 — trava consultiva por marca da persona (cobre também a persona PADRÃO, que não
+    tem linha). Envio: compartilhada; publicar/arquivar persona: exclusiva. Só PostgreSQL."""
+    from sqlalchemy import text
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    fn = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
+    db.execute(text(f"SELECT {fn}(hashtext(:k))"), {"k": "soprana_persona:" + tenant})
+
 
 def describe_refs(db, tenant: str, refs) -> dict:
     """`kb:slug@vN` → título, categoria, fonte e fatos daquela versão (para a tela do atendimento)."""

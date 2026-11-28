@@ -791,6 +791,10 @@ class Brain:
     def persona_transition(self, tenant: str, persona_id: str, action: str, user_id: str) -> dict:
         from sqlalchemy import select
         from ..models import SopranaPersona as P
+        if action in ("publish", "archive"):
+            # SECURITY-01 — mudar a persona VIVA espera os envios em andamento (guarda de transporte).
+            from .learning import persona_lock
+            persona_lock(self.db, tenant, shared=False)
         p = self.db.execute(select(P).where(P.id == persona_id, P.tenant == tenant).with_for_update()
                             ).scalar_one_or_none()
         if p is None:

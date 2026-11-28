@@ -9,9 +9,9 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-INTEGRATION-03: Pix operacional simulado; base `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-SECURITY-01: envio, agenda e LLM da INTEGRATION-03-AUD; base `77c8a5f`).
 
-## SoproLife Connect — estado vigente (28/11/2026, CONNECT-INTEGRATION-03)
+## SoproLife Connect — estado vigente (28/11/2026, CONNECT-SECURITY-01)
 
 Branch de trabalho `claude/connect-integration-02` (Claude 01→05-E integrado
 com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
@@ -67,6 +67,21 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Heurísticas não são garantia:** guardas de PII e de conteúdo são
   defesa em profundidade; a garantia vem da construção (sinal sem texto,
   seleção sem texto livre, revisão humana, provedores reais bloqueados).
+- **Portão de transporte (SECURITY-01):** todo envio reconfere, numa
+  transação própria, conversa (FOR UPDATE) → pessoa/vínculo (FOR SHARE) e, no
+  rascunho da base, artigos/fatos/unidades/persona (FOR SHARE + trava
+  consultiva da persona), e SEGURA as travas até o adaptador voltar.
+  Revogação, opt-out, eliminação, não-contatar e troca de persona feitas antes
+  cancelam; feitas durante ESPERAM e valem para o próximo envio (o que já está
+  no transporte sai). Espera de trava ≤ 3 s (senão retry sem enviar); sessão
+  derrubada pelo servidor após 15 s ocioso em transação. Novo consentimento
+  trava a pessoa FOR UPDATE.
+- **Ordem única de travas da agenda:** conversa → pessoa → lead → exames →
+  sequência de códigos (sempre por último; `agenda_guard.LOCK_ORDER`).
+- **LLM (SECURITY-01):** o provedor recebe só identificadores (ref, categoria,
+  termos do vocabulário fechado `CONTROLLED_TERMS`, id e tipo de fato) e
+  instruções fixas sem persona; reserva = teto verificável (bytes da entrada
+  + saída máxima); consumo acima do teto fecha o dia da marca.
 - **Pix de laboratório (09-C + INTEGRATION-03):** `app/pix_lab/`, banco
   PRÓPRIO `pix_lab_*` em loopback, PSP simulado, QR "NÃO PAGÁVEL", receitas
   `lab_fin_*`. Aprovação por outra pessoa sobre snapshot; txid estável; baixa em

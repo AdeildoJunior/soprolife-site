@@ -17,6 +17,19 @@ Regra (evita duplicata SEM impedir agendamento legítimo):
   cancelada/não comparecida, nem o registro da REALIZAÇÃO (status realizado,
   que reaproveita a reserva por `reuse_scheduled`).
 Em SQLite a trava é inócua (escritas já serializadas); a checagem vale igual.
+
+SECURITY-01 — ORDEM ÚNICA DE TRAVAS (todo caminho de agenda, canônico ou Connect):
+
+    1. conversa do Connect (`connect_conversations`, só no Connect)
+    2. pessoa (`people`, `lock_person`)
+    3. lead (`leads`, `lead_for_update`)
+    4. exames (`spirometry_exams` / `eeg_exams`)
+    5. sequência de códigos públicos (`code_sequences`) — SEMPRE por último
+
+A sequência é global e quente: quem a trava antes da pessoa inverte a ordem de quem trava a
+pessoa e depois aloca código (o funil), e o PostgreSQL aborta um dos dois por impasse. Por isso
+o código público do exame novo é alocado no FIM, depois da guarda e do reaproveitamento.
+O envio do Connect (portão de transporte) trava conversa → pessoa FOR SHARE, na mesma ordem.
 """
 from __future__ import annotations
 
@@ -24,6 +37,7 @@ from datetime import date, datetime
 
 from sqlalchemy import select
 
+LOCK_ORDER = ("connect_conversations", "people", "leads", "exams", "code_sequences")
 SPIRO_PENDING = ("Agendado", "Aguardando", "Remarcado")
 MESSAGE_DAY = "Já existe reserva pendente desse paciente nessa data."
 MESSAGE_TIME = "Já existe reserva pendente desse paciente nesse horário."

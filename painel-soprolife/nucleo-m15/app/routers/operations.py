@@ -245,8 +245,12 @@ def create_exam(
         )
 
     def factory(key, fingerprint):
+        # SECURITY-01 — ordem ÚNICA de travas (agenda_guard.LOCK_ORDER): pessoa → lead → exames →
+        # sequência de códigos. O código público só é alocado no FIM (antes vinha primeiro e
+        # invertia a ordem do funil: impasse no PostgreSQL).
+        from ..services import agenda_guard
+        agenda_guard.lock_person(db, person.id)
         exam = SpirometryExam(
-            public_code=allocate_public_code(db, "spirometry_exams"),
             person_id=person.id,
             modalidade=payload.modalidade,
             local_atendimento=payload.local_atendimento,
@@ -267,8 +271,9 @@ def create_exam(
         _apply_date(exam, "data_exame", payload.data_exame)
         exam = reuse_scheduled(db, exam, payload.lead_id, payload.continuar_sem_rastreamento)
         # CONNECT-07-B — guarda única de agenda (só reserva PENDENTE; realização não é barrada).
-        from ..services import agenda_guard
         agenda_guard.guard_spirometry(db, person.id, exam.data_exame, exam.status, exam.id, _agenda_fail)
+        if not exam.public_code:
+            exam.public_code = allocate_public_code(db, "spirometry_exams")
         db.add(exam)
         db.flush()
         return exam

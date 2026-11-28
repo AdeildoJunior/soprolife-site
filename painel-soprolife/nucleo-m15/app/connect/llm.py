@@ -35,7 +35,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from .intelligence import MANDATORY_LIMITS, Brain, Doc, _audit, _fold, _stem, best, compose, hints_for, rank, _STOP
+from .intelligence import MANDATORY_LIMITS, Brain, Doc, _audit, _fold, best, compose, hints_for, rank
 
 LLM_AUTHORIZED = frozenset({"mock"})
 PROVIDER_IDS = ("mock", "local", "external")
@@ -70,6 +70,45 @@ def estimate_tokens(text: str) -> int:
     return max(1, (len(text or "") + 3) // 4)
 
 
+def token_ceiling(text: str) -> int:
+    """SECURITY-01 — teto VERIFICÁVEL de tokens de entrada: nenhum tokenizador produz mais
+    tokens que bytes UTF-8 (cada token cobre ≥ 1 byte). É o que se reserva — não a estimativa."""
+    return max(1, len((text or "").encode("utf-8")))
+
+
+# SECURITY-01 — vocabulário CONTROLADO da consulta. Fechado, revisado em código. O provedor só
+# recebe estes identificadores (nunca a palavra digitada, nunca texto livre). Cada entrada:
+# identificador → formas de superfície (dobradas: minúsculas e sem acento).
+CONTROLLED_TERMS: dict[str, tuple[str, ...]] = {
+    "valor": ("valor", "valores", "preco", "precos", "custa", "custo", "quanto custa"),
+    "horario": ("horario", "horarios", "funcionamento", "abre", "fecha", "hora"),
+    "unidade": ("unidade", "unidades", "endereco", "onde fica", "local"),
+    "pagamento": ("pagamento", "pagar", "pix", "cartao", "convenio", "dinheiro", "parcelar"),
+    "exame": ("exame", "exames"),
+    "espirometria": ("espirometria", "prova de funcao pulmonar"),
+    "eeg": ("eeg", "eletroencefalograma"),
+    "domicilio": ("domicilio", "domiciliar", "em casa", "residencia"),
+    "clinica": ("clinica", "consultorio"),
+    "teleconsulta": ("teleconsulta", "telemedicina", "online"),
+    "consulta": ("consulta", "consultas"),
+    "laudo": ("laudo", "laudos", "resultado", "resultados"),
+    "preparo": ("preparo", "preparar", "jejum", "antes do exame"),
+    "agendamento": ("agendar", "agendamento", "marcar", "horario disponivel"),
+}
+_SURFACE = sorted(((form, tid) for tid, forms in CONTROLLED_TERMS.items() for form in forms),
+                  key=lambda x: -len(x[0]))
+
+
+def controlled_terms(text: str) -> list[str]:
+    """Identificadores do vocabulário presentes no texto (palavra/expressão inteira, dobrada)."""
+    folded = " " + " ".join(re.findall(r"[a-z]+", _fold(text or ""))) + " "
+    out = []
+    for form, tid in _SURFACE:
+        if f" {form} " in folded and tid not in out:
+            out.append(tid)
+    return out[:MAX_TERMS]
+
+
 def neutralize(text: str) -> str:
     """Conteúdo nunca fecha nem abre bloco do prompt: sinais angulares e controles trocados."""
     text = "".join(ch for ch in (text or "") if ch in "\n\t" or ord(ch) >= 32)
@@ -86,6 +125,8 @@ class Passage:
     lines: tuple[str, ...]     # fatos verificados renderizados (mesma ordem de fact_refs)
     fact_refs: tuple[str, ...]
     category: str
+    terms: tuple[str, ...] = ()        # SECURITY-01 — identificadores do vocabulário (do artigo)
+    fact_kinds: tuple[str, ...] = ()   # SECURITY-01 — tipo fechado de cada fato (preco/horario/…)
 
 
 @dataclass(frozen=True)
@@ -105,35 +146,36 @@ class LLMResult:
     provider: str
 
 
-def query_terms(question: str, passages: list[Passage], topics=()) -> list[str]:
-    """Só palavras da pergunta cujo radical EXISTE no conhecimento fornecido (sem números).
-    Nome, endereço, relato e qualquer coisa fora da base não sai do servidor."""
-    vocab = set()
-    for p in passages:
-        for raw in re.findall(r"[a-z]+", _fold(" ".join([p.title, p.text, *p.lines]))):
-            vocab.add(_stem(raw))
-    out = []
-    for raw in re.findall(r"[a-z]+", _fold(question or "")):
-        if len(raw) < 3 or raw in _STOP or raw in out:
-            continue
-        if _stem(raw) in vocab:
-            out.append(raw)
-    return out[:MAX_TERMS]
+def query_terms(question: str, passages: list[Passage] = (), topics=()) -> list[str]:
+    """SECURITY-01 — a consulta vira IDENTIFICADORES do vocabulário controlado (`CONTROLLED_TERMS`).
+    Antes saíam palavras da pergunta cujo radical coincidia com a base: coincidência de radical deixava
+    passar palavra do paciente. Agora nenhuma palavra digitada sai; só o identificador fechado."""
+    return controlled_terms(question)
 
 
-def instructions(tenant: str, persona: dict) -> str:
-    limits = list(MANDATORY_LIMITS) + list(persona.get("extra_limits") or [])
+def instructions(tenant: str, persona: dict | None = None) -> str:
+    """SECURITY-01 — instruções FIXAS em código: só a marca (código fechado) e os limites
+    obrigatórios. Persona (nome, limites extras) não vai ao provedor; ela só entra na renderização."""
     return "\n".join([
-        f"Você ajuda {persona.get('display_name') or 'Soprana'}, assistente da marca {BRANDS.get(tenant, tenant)}, "
-        "a escolher a resposta de um RASCUNHO que uma pessoa da equipe revisa antes de qualquer envio.",
-        "Sua única tarefa: escolher, entre os trechos e fatos do bloco CONHECIMENTO AUTORIZADO, os que respondem "
-        "à CONSULTA. Você não escreve texto para o paciente: o sistema monta a resposta com os trechos escolhidos.",
+        f"Você ajuda a assistente da marca {BRANDS.get(tenant, 'SoproLife')} a escolher a resposta de um "
+        "RASCUNHO que uma pessoa da equipe revisa antes de qualquer envio.",
+        "Sua única tarefa: escolher, entre os trechos do bloco CONHECIMENTO AUTORIZADO, os que respondem à "
+        "CONSULTA. Trechos e consulta vêm como IDENTIFICADORES (categoria, termos do vocabulário e tipos de "
+        "fato). Você não escreve texto: o sistema monta a resposta com os trechos escolhidos.",
         'Responda SOMENTE com JSON no formato {"trechos": ["kb:..."], "fatos": ["...@..."]}, usando apenas '
         "identificadores que aparecem no conhecimento. Nenhum outro campo, nenhum comentário.",
         "Se nada responder, devolva trechos vazios.",
         "Limites da marca (contexto):",
-        *[f"- {x}" for x in limits],
+        *[f"- {x}" for x in MANDATORY_LIMITS],
     ])
+
+
+_ID = re.compile(r"[a-z0-9_:@.-]{1,96}")
+
+
+def _ids(values) -> str:
+    """Só identificadores no formato fechado entram no prompt; qualquer outra coisa é descartada."""
+    return " ".join(v for v in values if isinstance(v, str) and _ID.fullmatch(v))
 
 
 def build_request(tenant: str, persona: dict, passages: list[Passage], terms: list[str], topics, *,
@@ -141,20 +183,24 @@ def build_request(tenant: str, persona: dict, passages: list[Passage], terms: li
     system = instructions(tenant, persona)
 
     def knowledge(ps):
+        # SECURITY-01 — só identificadores: ref, categoria, termos do vocabulário e tipo de cada fato.
+        # Nenhum título, corpo ou linha de fato (que traz nome/endereço do cadastro VIVO).
         out = ["<conhecimento_autorizado>"]
         for p in ps:
-            facts = "\n".join(f'<fato id="{fid}">{neutralize(line)}</fato>' for fid, line in zip(p.fact_refs, p.lines))
-            out.append(f'<trecho ref="{p.ref}">\n<titulo>{neutralize(p.title)}</titulo>\n'
-                       f"<texto>{neutralize(p.text)}</texto>\n{facts}\n</trecho>")
+            kinds = p.fact_kinds or ("fato",) * len(p.fact_refs)
+            facts = "\n".join(f'<fato id="{_ids([fid])}" tipo="{_ids([k])}"/>' for fid, k in zip(p.fact_refs, kinds))
+            out.append(f'<trecho ref="{_ids([p.ref])}" categoria="{_ids([p.category])}" '
+                       f'termos="{_ids(p.terms)}">\n{facts}\n</trecho>')
         out.append("</conhecimento_autorizado>")
         return "\n".join(out)
 
-    consulta = (f'<consulta topicos="{" ".join(sorted(set(topics or ())))}" '
-                f'termos="{" ".join(terms)}"/>')
+    allowed = set(CONTROLLED_TERMS)
+    consulta = (f'<consulta topicos="{_ids(sorted(set(topics or ())))}" '
+                f'termos="{_ids([t for t in terms if t in allowed])}"/>')
     ps = list(passages[:MAX_PASSAGES])
     while True:
         user = "\n\n".join([knowledge(ps), consulta, "Devolva o JSON de seleção."])
-        if estimate_tokens(system + user) <= max_input_tokens:
+        if token_ceiling(system + user) <= max_input_tokens:
             break
         if len(ps) > 1:
             ps.pop()                        # o trecho menos relevante sai primeiro (o principal nunca)
@@ -231,8 +277,8 @@ class MockLLMProvider(LLMProvider):
         if self.responder:
             text = self.responder(request.system, request.user)
         else:
-            m = re.search(r'<trecho ref="([^"]+)">(.*?)</trecho>', request.user, re.S)
-            text = json.dumps({"trechos": [m.group(1)], "fatos": re.findall(r'<fato id="([^"]+)">', m.group(2))})
+            m = re.search(r'<trecho ref="([^"]+)"[^>]*>(.*?)</trecho>', request.user, re.S)
+            text = json.dumps({"trechos": [m.group(1)], "fatos": re.findall(r'<fato id="([^"]+)"', m.group(2))})
         return LLMResult(text, estimate_tokens(request.system + request.user), estimate_tokens(text), self.id)
 
 
@@ -415,6 +461,34 @@ class Budget:
             return r.rowcount == 1
         return self._run(op)
 
+    def refund(self, tenant: str, day: date, unused: int) -> None:
+        """SECURITY-01 — devolve SÓ o que não foi usado (nunca soma depois do consumo)."""
+        if unused > 0:
+            self.adjust(tenant, day, -unused)
+
+    def close_day(self, tenant: str, day: date) -> None:
+        """SECURITY-01 — consumo acima da reserva (provedor desonesto ou tokenização inesperada):
+        o dia fica ESGOTADO para a marca. Nenhuma chamada a mais até o próximo dia."""
+        from sqlalchemy import update
+        from ..models import SopranaLLMUsage as U
+
+        def op(s):
+            self._ensure(s, tenant, day)
+            s.execute(update(U).where(U.tenant == tenant, U.day == day, U.provider == BUDGET_ROW)
+                      .values(input_tokens=self.daily, rejected=U.rejected + 1)
+                      .execution_options(synchronize_session=False))
+        self._run(op)
+
+    def status(self, tenant: str, day: date) -> dict:
+        """Verificação: reservado ≤ teto SEMPRE (UPDATE condicionado); `overruns` > 0 = dia fechado."""
+        from sqlalchemy import select
+        from ..models import SopranaLLMUsage as U
+        row = self.db.execute(select(U.input_tokens, U.rejected).where(
+            U.tenant == tenant, U.day == day, U.provider == BUDGET_ROW)).first()
+        reserved, overruns = (int(row[0]), int(row[1])) if row else (0, 0)
+        return {"reserved": reserved, "daily": self.daily, "overruns": overruns,
+                "within_ceiling": reserved <= self.daily}
+
     def adjust(self, tenant: str, day: date, delta: int) -> None:
         from sqlalchemy import case, update
         from ..models import SopranaLLMUsage as U
@@ -505,8 +579,10 @@ def passage_for(brain, tenant: str, d: Doc) -> Passage | None:
     r = brain.render_facts(tenant, d)
     if r["missing"]:
         return None
+    terms = tuple(controlled_terms(" ".join(d.keywords or ())))
     return Passage(f"kb:{d.slug}@{d.version}", d.title, d.body, tuple(r["lines"]),
-                   tuple(f"{f['slug']}@{f['version']}" for f in r["facts"]), d.category)
+                   tuple(f"{f['slug']}@{f['version']}" for f in r["facts"]), d.category, terms,
+                   tuple(f["kind"] for f in r["facts"]))
 
 
 def selection_marker(provider_id: str) -> str:
@@ -572,7 +648,10 @@ class GroundedComposer:
                                 max_output_tokens=self.max_output)
         except LLMError as exc:
             return fallback(exc.code)
-        reserved = estimate_tokens(req.system + req.user) + self.max_output
+        # SECURITY-01 — reserva o TETO verificável (bytes da entrada + teto de saída enviado ao
+        # provedor como max_tokens), não a estimativa. O consumo real nunca pode passar disso.
+        ceiling_in = token_ceiling(req.system + req.user)
+        reserved = ceiling_in + self.max_output
         if not self.budget.reserve(tenant, today, reserved):
             return fallback("llm_budget_exhausted")
         try:
@@ -580,9 +659,17 @@ class GroundedComposer:
         except Exception as exc:                            # provedor nunca derruba o atendimento
             # 05-E — a tentativa CONTA e a reserva fica retida: não se sabe se o provedor consumiu.
             code = exc.code if isinstance(exc, LLMError) else "llm_provider_error"
-            return fallback(code, requests=1, input_tokens=estimate_tokens(req.system + req.user))
-        tokens = (res.input_tokens, res.output_tokens)
-        self.budget.adjust(tenant, today, sum(tokens) - reserved)   # reserva → consumo real
+            return fallback(code, requests=1, input_tokens=ceiling_in)
+        tokens = (max(0, int(res.input_tokens)), max(0, int(res.output_tokens)))
+        if tokens[0] > ceiling_in or tokens[1] > self.max_output:
+            # Consumo acima do teto: não se "ajusta para cima" (o teto deixaria de ser verificável).
+            # Registra o real, fecha o dia da marca e descarta a seleção.
+            self.budget.close_day(tenant, today)
+            _audit(self.db, "llm.budget_overrun", "soprana", tenant, None, marca=tenant, provedor=pid,
+                   tokens=sum(tokens))
+            return fallback("llm_budget_overrun", requests=1, rejected=1, input_tokens=tokens[0],
+                            output_tokens=tokens[1])
+        self.budget.refund(tenant, today, reserved - sum(tokens))   # reserva → consumo real (só para baixo)
         try:
             picked, picked_facts = parse_selection(res.text, passages, req.refs)
             text = render_selection(persona, passages, picked, picked_facts)

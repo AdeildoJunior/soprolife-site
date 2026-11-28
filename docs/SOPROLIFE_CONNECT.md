@@ -702,6 +702,39 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
 - Trilha: `atestado`, `provedor` e `tokens` entraram na lista de chaves
   permitidas (`app/audit.py`); antes, os dois últimos eram descartados.
 
+## 3O. Portão de transporte, ordem de travas e LLM por identificadores (CONNECT-SECURITY-01)
+
+- **Envio.** `engine.dispatch`: claim (transação curta) → `_transport_gate`
+  (transação própria; `_gate_check` reconfere entrega ainda `sending` na mesma
+  tentativa, conteúdo, opt-out/supressão, bloqueio, janela, pessoa arquivada,
+  não-contatar, consentimento e endereço) → guarda editorial 05-E (agora com a
+  persona) → adaptador → solta as travas → `settle`. Ordem: conversa (FOR
+  UPDATE) → pessoa e vínculo EEG (FOR SHARE) → base. Escritores: opt-out e
+  eliminação travam a conversa; arquivar/não-contatar/consentimento EEG fazem
+  UPDATE na linha travada; novo consentimento (`POST /pessoas/{id}/consentimentos`)
+  trava a pessoa FOR UPDATE; publicar/arquivar persona usa trava consultiva
+  exclusiva por marca. Transação externa do chamador (aplicação comercial): o
+  portão roda nela e as travas vão até o commit externo.
+- **Limites (PostgreSQL).** `lock_timeout` = 3 s no portão e na guarda editorial
+  (ocupado ⇒ `retry_wait` com `send_guard_busy`, nada enviado);
+  `idle_in_transaction_session_timeout` = `TOTAL_TIMEOUT_S` + 5 s (o servidor
+  derruba a sessão e solta as travas se o processo travar; o resultado do
+  envio já conhecido é gravado mesmo assim). Escritores esperam no máximo esse
+  tempo.
+- **Limites de envios já iniciados.** Mudança que chega com o transporte em
+  andamento NÃO o interrompe: a mensagem sai, a mudança espera e vale para o
+  próximo envio; a trilha registra o envio antes da mudança. Mensagem aceita
+  pelo provedor não pode ser recolhida. Envio incerto segue a reconciliação
+  por consulta (nunca reenvio cego). SQLite/memória só reconferem, sem trava.
+- **Agenda.** `agenda_guard.LOCK_ORDER`: conversa → pessoa → lead → exames →
+  sequência de códigos. Cadastro avulso, atendimento composto e atendimento
+  EEG travam a pessoa primeiro e alocam o código no fim.
+- **LLM.** Contexto só com identificadores (`CONTROLLED_TERMS`, refs,
+  categorias, ids/tipos de fato); nenhum título, corpo, linha de fato
+  (cadastro vivo), persona ou palavra digitada. Reserva = bytes UTF-8 da
+  entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
+  teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
+
 ## 3N. Painel operacional Pix de laboratório (CONNECT-INTEGRATION-03)
 
 - Rotas `/connect/pix-lab/*` (`app/routers/pix_lab_panel.py`), montadas só com
