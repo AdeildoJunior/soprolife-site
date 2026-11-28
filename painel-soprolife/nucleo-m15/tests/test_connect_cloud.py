@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import time
 import uuid
 
 import pytest
@@ -720,8 +721,12 @@ def test_status_webhook_arriving_before_the_http_response_is_not_lost(backend):
         try:
             bound = template.with_store(SqlStore(other, tp.cipher()))
             for pnid, body, headers in cloud(ce).simulated_status_webhooks(upto="delivered"):
+                t = time.monotonic()
                 r = bound.receive("whatsapp", pnid, body, headers, EMPTY)
-                seen["statuses"] = seen.get("statuses", 0) + r.get("statuses", 0)
+                seen["waited"] = max(seen.get("waited", 0), time.monotonic() - t)
+                # INTEGRATION-04 — no PostgreSQL o portão de transporte segura a conversa: o status é
+                # ESTACIONADO na hora (sem esperar) e reaplicado quando o envio é gravado.
+                seen["statuses"] = seen.get("statuses", 0) + r.get("statuses", 0) + r.get("parked", 0)
         finally:
             other.close()
         return resp
@@ -731,6 +736,7 @@ def test_status_webhook_arriving_before_the_http_response_is_not_lost(backend):
     d = last(ce, cid)
     assert seen.get("statuses") == 2
     assert d.state == "sent" and d.provider_status == "delivered" and g.requests == 1
+    assert seen["waited"] < 2                          # o webhook não espera o transporte terminar
 
 
 @pytest.mark.parametrize("db_backend", ["sqlite", "postgresql"])

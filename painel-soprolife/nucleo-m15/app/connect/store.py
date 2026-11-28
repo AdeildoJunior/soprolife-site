@@ -434,6 +434,15 @@ class InMemoryStore:
         self.addresses.pop(key, None)
 
     # -- status antecipados (CONNECT-03-B)
+    def conversation_try_lock(self, tenant: str, conversation_id: str) -> bool:
+        return True                    # memória: transação única, nada fica preso
+
+    def status_lock(self, delivery_id: str) -> None:
+        return None
+
+    def delivery_in_flight(self, delivery_id: str) -> bool:
+        return False
+
     def status_park(self, tenant: str, account_id: str, st, now: datetime, expires_at: datetime) -> bool:
         k = (tenant, account_id, st.provider_ref, st.status)
         if k in self.pending_statuses:
@@ -894,6 +903,32 @@ class _SqlTx:
         self.s.execute(stmt.on_conflict_do_update(index_elements=["tenant", "channel", "account_id", "sender_ref"],
                                                   set_=values))
 
+    def conversation_try_lock(self, tenant: str, conversation_id: str) -> bool:
+        """INTEGRATION-04 — trava a conversa SEM esperar. Falso = alguém a segura (ex.: o portão de
+        transporte durante um envio). SQLite não tem SKIP LOCKED: lá a transação já é exclusiva."""
+        if self.store.dialect != "postgresql":
+            return True
+        from sqlalchemy import select
+        from ..models import ConnectConversation as CC
+        if conversation_id in self.loaded:
+            return True
+        row = self.s.execute(select(CC.id).where(CC.id == conversation_id, CC.tenant == tenant)
+                             .with_for_update(skip_locked=True)).scalar_one_or_none()
+        return row is not None
+
+    def delivery_in_flight(self, delivery_id: str) -> bool:
+        """Leitura SEM trava: a entrega está no transporte (`sending`)?"""
+        from sqlalchemy import select
+        from ..models import ConnectOutbox as CO
+        return self.s.execute(select(CO.state).where(CO.id == delivery_id)).scalar_one_or_none() == "sending"
+
+    def status_lock(self, delivery_id: str) -> None:
+        """Serializa estacionar × aplicar status da MESMA entrega (trava consultiva da transação)."""
+        if self.store.dialect != "postgresql" or not delivery_id:
+            return
+        from sqlalchemy import text
+        self.s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": "connect-status:" + delivery_id})
+
     def status_park(self, tenant: str, account_id: str, st, now: datetime, expires_at: datetime) -> bool:
         from ..models import ConnectPendingStatus as P
         stmt = _insert(self.store.dialect, P.__table__).values(
@@ -916,6 +951,7 @@ class _SqlTx:
             match.append(P.correlation == correlation)
         if not match:
             return []
+        self.status_lock(correlation)      # espera quem estiver estacionando status desta entrega
         where = (P.tenant == tenant, P.account_id == account_id, P.expires_at > now, or_(*match))
         rows = self.s.execute(select(P).where(*where).with_for_update()).scalars().all()
         out = [StatusUpdate(r.provider_ref, r.status, _aware(r.status_at), r.correlation, r.error_code)

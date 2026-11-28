@@ -188,6 +188,10 @@ class SimulatedAdapter:
         if fault in ("timeout_before", "timeout_unknown"):
             if key and fault == "timeout_before":
                 self._absent.add(key)
+            elif key:
+                # INTEGRATION-04 — sem resposta, a prova de ausência de uma tentativa ANTERIOR
+                # (falha transitória) não vale mais: o desfecho desta é desconhecido.
+                self._absent.discard(key)
             raise DeliveryUncertain("send_timeout")
         self.sent_count += 1
         ref = f"sim-out-{self.sent_count:04d}"

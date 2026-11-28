@@ -4,9 +4,11 @@ import multiprocessing
 import os
 import subprocess
 import sys
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
 from uuid import UUID, uuid4
 
 import pytest
@@ -221,6 +223,10 @@ def test_competing_processes_and_outbox_replay(pg):
     second = dict(event, event_id="lab_evt_second_delivery")
     lab.receive_webhook(second, lab.provider.sign(second))
     results = _run_workers(url, "process_inbox", [(), ()])
+    results = [result for result in results if result is not None]
+    if len(results) == 1:
+        # The second worker can skip the locked charge and leave one item to drain.
+        results.append(lab.process_inbox())
     assert sorted(results) == ["duplicate_payment", "paid"]
     assert _count(db, "settlements") == 1
 
@@ -359,9 +365,84 @@ def test_notification_is_suppressed_when_provider_already_has_payment(pg):
     _, db, lab = pg
     charge_id = _active(lab)
     lab.provider.simulate_payment(lab.get(APPROVER, charge_id)["txid"], AMOUNT)
+    assert "qr_svg" not in lab.get(APPROVER, charge_id)
+    assert "copy_paste" not in lab.get(APPROVER, charge_id)
     assert lab.notify_once() == "suppressed"
     assert _count(db, "deliveries") == 0
     assert lab.reconcile(APPROVER, charge_id)["status"] == "paid"
+
+
+def test_issue_waits_for_concurrent_canonical_change_and_suppresses_obsolete_charge(pg, monkeypatch):
+    _, db, lab = pg
+    charge_id = _prepare(lab)
+    _approve(lab, charge_id)
+    reached_provider = Event()
+    issue = lab.provider.issue
+
+    def signal(*args, **kwargs):
+        reached_provider.set()
+        return issue(*args, **kwargs)
+
+    monkeypatch.setattr(lab.provider, "issue", signal)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with db.transaction() as conn:
+            conn.execute(update(FinancialEntry).where(FinancialEntry.id == ENTRY).values(valor=999))
+            delivery = pool.submit(lab.issue_once)
+            assert reached_provider.wait(timeout=5)
+        assert delivery.result(timeout=5) == "obsolete"
+    charge = lab.get(APPROVER, charge_id)
+    assert (charge["status"], charge["reason"]) == ("review", "canonical_obligation_mismatch")
+    assert _count(db, "psp") == 0 and lab.issue_once() is None
+    assert lab.notify_once() is None
+
+
+@pytest.mark.parametrize("change", [{"valor": 999}, {"status": "Cancelado"}, {"moeda": "USD"}])
+def test_qr_is_hidden_when_canonical_obligation_changes(pg, change):
+    _, db, lab = pg
+    charge_id = _active(lab)
+    assert "qr_svg" in lab.get(APPROVER, charge_id)
+    with db.transaction() as conn:
+        conn.execute(update(FinancialEntry).where(FinancialEntry.id == ENTRY).values(**change))
+    charge = lab.get(APPROVER, charge_id)
+    assert "qr_svg" not in charge and "copy_paste" not in charge
+    assert lab.notify_once() == "suppressed"
+
+
+def test_waiting_psp_retry_skips_unready_records_and_settles_once_across_processes(pg):
+    url, db, lab = pg
+    first = _active(lab)
+    second = _prepare(lab, entry="lab_fin_002", key="lab_idem_second")
+    _approve(lab, second)
+    assert lab.issue_once() == "confirmed"
+    events = []
+    for charge_id, suffix in ((first, "older"), (second, "available")):
+        charge = lab.get(APPROVER, charge_id)
+        event = {
+            "event_id": "lab_evt_" + suffix, "txid": charge["txid"], "account": "pix-lab-soprolife",
+            "amount": AMOUNT, "currency": "BRL", "payment_ref": "lab_e2e_" + suffix,
+            "paid_at": lab.clock().isoformat(),
+        }
+        assert lab.receive_webhook(event, lab.provider.sign(event)) == "received"
+        assert lab.process_inbox() == "waiting_provider"
+        events.append(event)
+    assert lab.retry_waiting_once() is None
+    ready = events[1]
+    lab.provider.simulate_payment(ready["txid"], AMOUNT, payment_ref=ready["payment_ref"],
+                                  paid_at=datetime.fromisoformat(ready["paid_at"]))
+    assert set(_run_workers(url, "retry_waiting_once", [(), ()])) == {None, "paid"}
+    assert _count(db, "settlements") == 1
+    assert _entry(db)["status"] == "Pendente"
+    assert _entry(db, "lab_fin_002")["status"] == "Recebido"
+    assert lab.retry_waiting_once() is None
+
+    from app.pix_lab.workers import run_cycle
+
+    delayed = events[0]
+    lab.provider.simulate_payment(delayed["txid"], AMOUNT, payment_ref=delayed["payment_ref"],
+                                  paid_at=datetime.fromisoformat(delayed["paid_at"]))
+    summary = run_cycle(lab, actor="lab_worker_test", budget=1, manual=True)["summary"]
+    assert summary["retry"] == {"paid": 1}
+    assert _entry(db)["status"] == "Recebido"
 
 
 def test_only_disposable_loopback_postgres_is_accepted():

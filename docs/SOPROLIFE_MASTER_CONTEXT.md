@@ -9,9 +9,9 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-SECURITY-01: envio, agenda e LLM da INTEGRATION-03-AUD; base `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-INTEGRATION-04: SECURITY-01 + SECURITY-02 integradas e homologadas localmente pelo plano 11-A; base `77c8a5f`).
 
-## SoproLife Connect — estado vigente (28/11/2026, CONNECT-SECURITY-01)
+## SoproLife Connect — estado vigente (28/11/2026, CONNECT-INTEGRATION-04)
 
 Branch de trabalho `claude/connect-integration-02` (Claude 01→05-E integrado
 com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
@@ -91,8 +91,22 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   item); baixa manual só para valor exato. Workers com um executor por vez
   (advisory lock), interruptor persistido (nasce pausado), orçamento por ciclo e
   CLI `python -m app.pix_lab.worker` (`M15_PIX_LAB_WORKERS`). Nenhum PSP real.
-- **MCP local (10-B):** `app/mcp_local`, stdio, somente leitura (health,
-  métricas agregadas, fatos publicados); não implantado.
+  SECURITY-02: a emissão revalida a receita sob trava até o aceite simulado
+  (`_authorize_issue`, lease conferido); obrigação divergente ⇒ `review`
+  (`canonical_obligation_mismatch`) sem QR, copia e cola ou aviso; o worker
+  retoma eventos `waiting_provider` só quando o PSP já confirmou.
+- **MCP local (10-B + SECURITY-02):** `app/mcp_local`, stdio, somente leitura
+  (health, métricas agregadas, fatos publicados); recusa tenant ausente ou
+  divergente; fato só sai se aprovado no catálogo local (`public_facts.py`,
+  marca + versão + texto exato) E publicado na Soprana. Catálogo começa vazio.
+  Não implantado.
+- **Validação conjunta (INTEGRATION-04):** `tests/test_connect_integration_04.py`
+  combina timeout no transporte, perda de trava (sessão derrubada, lease vencido,
+  queda após o aceite), revogação, idempotência e concorrência nos dois lados;
+  o simulador agora descarta a prova de ausência antiga quando o timeout é sem
+  resposta. Status de webhook que chega com o envio no transporte é estacionado
+  sem esperar a trava do portão e reaplicado no `settle` (antes esperava ~15 s). Homologação local 11-A: etapas 0–6 em simulação; 7 (piloto 7192) e
+  8 (produção 1775) continuam bloqueadas.
 - **Pendências para ativação real:** DPA/LGPD, App Review Meta, SDK oficial
   `anthropic`, borda HTTPS/limites distribuídos.
 

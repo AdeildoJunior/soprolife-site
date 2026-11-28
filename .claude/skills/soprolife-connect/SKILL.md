@@ -30,6 +30,18 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   `accept_late` de valor exato; toda decisão por gestor ≠ preparador, motivo do
   vocabulário fechado; workers nascem pausados e rodam um por vez. Tabela nova
   no `schema.sql` exige entrar nos TRUNCATE dos testes PostgreSQL.
+  Emissão: `_authorize_issue` revalida receita e lease DENTRO da transação do
+  PSP simulado; obrigação divergente vai para `review`, nunca QR/aviso.
+  Banco `pix_lab_*` precisa estar VAZIO por módulo de teste: módulo novo cria o
+  seu (ver `pix_db` em `tests/test_connect_integration_04.py`).
+- `app/mcp_local/` — stdio, só leitura; tenant obrigatório e igual; fato só com
+  aprovação no catálogo `public_facts.py` (marca + versão + texto exato).
+- Webhook de status NUNCA espera o portão de transporte: `_apply_status` usa
+  `conversation_try_lock` e estaciona sob `status_lock` se a entrega está em
+  `sending`. Qualquer caminho novo que trave a conversa durante o envio precisa
+  do mesmo cuidado.
+- Validação conjunta de falhas: `tests/test_connect_integration_04.py`
+  (timeout, perda de trava, revogação, idempotência, concorrência).
 - `app/connect/contracts.py` — tipos canônicos; `tenant` obrigatório; `UntrustedText`.
 - `app/connect/adapters.py` — `ChannelAdapter` (verify bytes → parse → send);
   `SimulatedAdapter` (só identificadores fictícios); `MetaPendingAdapter` (bloqueado).

@@ -514,6 +514,16 @@ class ConnectEngine:
         """Webhook de status: casa por correlação (id da entrega) ou WAMID; fora de ordem e duplicata são inócuos."""
         st = ev.status
         hit = tx.delivery_locate(ev.tenant, ev.account_id, st.correlation, st.provider_ref)
+        if hit and not tx.conversation_try_lock(ev.tenant, hit[0]) and tx.delivery_in_flight(hit[1]):
+            # INTEGRATION-04 — a conversa está presa (portão de transporte: o provedor manda `sent`
+            # antes da resposta HTTP). Esperar seguraria o webhook até o limite de retenção. Estaciona
+            # sob a trava consultiva da entrega; `settle` a toma antes de reaplicar (`status_take`).
+            # Se a conversa soltou enquanto esperávamos a trava consultiva, segue o caminho normal.
+            # Presa por outro motivo (entrega já gravada): espera como antes — ninguém reaplicaria.
+            tx.status_lock(hit[1])
+            if not tx.conversation_try_lock(ev.tenant, hit[0]):
+                tx.status_park(ev.tenant, ev.account_id, st, now, now + STATUS_PARK_TTL)
+                return False
         c = tx.get(ev.tenant, hit[0]) if hit else None
         d = next((x for x in c.deliveries if x.id == hit[1]), None) if c else None
         if d is None or c.account_id != ev.account_id or c.channel != ev.channel.value:

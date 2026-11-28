@@ -735,6 +735,39 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
   teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
 
+## 3P. Validação conjunta SECURITY-01 × SECURITY-02 e homologação local 11-A (CONNECT-INTEGRATION-04)
+
+- **Integração.** 5457a91 (Claude: portão de transporte, ordem de travas, LLM
+  por identificadores) + 7e5c53d (Codex: Pix obsoleto bloqueado, MCP restrito),
+  sem conflito de arquivo.
+- **Casos conjuntos** (`tests/test_connect_integration_04.py`, PostgreSQL):
+  timeout durante o transporte com revogação concorrente (a revogação espera; o
+  incerto fica para humano e o reenvio humano é recusado com `consent_revoked`);
+  sessão do portão derrubada pelo limite de retenção (o escritor passa, uma
+  única saída); queda do processo após o aceite (lease vence, consulta pela
+  chave grava `sent`, sem segunda saída); dois despachantes e a mesma
+  `reply_key` (uma saída); Pix com receita cancelada durante a incerteza do PSP
+  (`review`, sem QR, aviso ou baixa); lease Pix perdido no meio da emissão (uma
+  cobrança no PSP); webhooks Pix repetidos em paralelo (uma baixa); envio retido
+  e ciclo Pix lado a lado (bancos distintos, sem espera cruzada).
+- **Simulador.** `timeout_unknown` descarta a prova de ausência deixada por uma
+  tentativa anterior: sem resposta, o desfecho é desconhecido e a reconciliação
+  não pode concluir "não chegou" (antes, reenviava como `proved_absent`).
+- **Achado da integração (status × portão).** Com o portão do SECURITY-01, um
+  webhook de status da mesma conversa (a Meta manda `sent` antes da resposta
+  HTTP) esperava a trava da conversa até o limite de retenção (~15 s). Agora
+  `_apply_status` tenta a trava sem esperar (`conversation_try_lock`, SKIP
+  LOCKED); com a entrega em `sending`, estaciona o status sob trava consultiva
+  da entrega (`status_lock`), e `status_take` (no `settle`) toma a mesma trava
+  antes de reaplicar — nada se perde nem espera. Conversa presa por outro motivo
+  (entrega já gravada) continua esperando como antes.
+- **Homologação 11-A (local, sintética).** Etapa 0 (build, isolamento,
+  migrations, fail-closed, backup e restauração ensaiados no PostgreSQL efêmero),
+  1 (núcleo comum), 2 (widget 320/1024 px), 3 (Direct simulado), 4 (WhatsApp
+  simulado e Cloud simulada; nenhum número Meta), 5 (Soprana), 6 (CRM e agenda).
+  Etapas 7 (piloto 7192) e 8 (produção 1775) exigem conta real e aprovação
+  formal: continuam bloqueadas.
+
 ## 3N. Painel operacional Pix de laboratório (CONNECT-INTEGRATION-03)
 
 - Rotas `/connect/pix-lab/*` (`app/routers/pix_lab_panel.py`), montadas só com

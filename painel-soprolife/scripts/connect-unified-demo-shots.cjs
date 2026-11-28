@@ -73,7 +73,9 @@ const shot = (page, name) => page.screenshot({ path: path.join(out, name) });
     await g.click("#connect-pix .px-tab[data-tab=charges]");
     await g.click("#connect-pix .px-chip[data-filter=active]");
     await g.locator("#connect-pix .px-chip.is-on[data-filter=active]").waitFor();
-    await g.locator("#connect-pix .px-item").first().click();
+    // INTEGRATION-04 — a ativa SEM pagamento no PSP (lab_fin_003). A lab_fin_009 já tem pagamento
+    // aguardando processamento: a SECURITY-02 esconde o QR dela (correto), então não serve aqui.
+    await g.locator("#connect-pix .px-item", { hasText: "lab_fin_003" }).click();
     await g.locator("#connect-pix .px-qr img").waitFor();
     await shot(g, "08-pix-cobranca-ativa-qr-teste.png");
     const a = await login(browser, "admin");
