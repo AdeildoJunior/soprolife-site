@@ -37,7 +37,8 @@ def make_engine(settings, *, template=None):
             # CONNECT-05-C — o despachante confere a base antes de cada tentativa.
             from .learning import PublishedKnowledge
             bound = bound.with_knowledge(PublishedKnowledge(session))
-        return bound
+        from .omnichannel_lab.database import bind_lab
+        return bind_lab(bound, settings, session)
     return engine, bind
 
 

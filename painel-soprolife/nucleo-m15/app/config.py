@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     # Desligado por padrão; nesta fase só existe o modo `simulation`, em
     # memória de processo e recusado quando env=prod. Independente do
     # receptor WhatsApp acima, que continua com seu próprio portão.
+    connect_omnichannel_lab: bool = False
     connect_enabled: bool = False
     connect_mode: Literal["simulation"] = "simulation"
     connect_sim_secret: SecretStr | None = None
@@ -644,6 +645,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _regras_de_prod(self) -> "Settings":
+        if self.connect_omnichannel_lab and (
+            self.env == "prod" or self.connect_cloud_transport != "simulated"
+            or self.connect_persistence != "database"
+        ):
+            raise ValueError("CONNECT-08 exige simulação local com persistência em banco.")
         if self.env == "prod":
             secret = self.auth_secret or ""
             if len(secret) < MIN_SECRET_LEN or len(set(secret)) < MIN_SECRET_DISTINCT:
