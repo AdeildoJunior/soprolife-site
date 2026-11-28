@@ -9,7 +9,19 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-10-B: MCP local read-only; base `c67a17c`).
+Última atualização de Connect: 2026-11-28 (CONNECT-09-C, Pix persistente simulado).
+
+## SoproLife Connect (CONNECT-09-C) — 28/11/2026
+
+O laboratório independente em `app/pix_lab` usa PostgreSQL descartável e
+uma API ASGI própria. Dois operadores sintéticos da mesma marca preparam e
+aprovam a cobrança por snapshot. A aprovação grava o outbox na mesma
+transação. Workers recuperam emissão interrompida pelo mesmo txid, e a
+conciliação confirma o inbox no PSP simulado. A baixa integral elegível
+atualiza `FinancialEntry` junto com a liquidação e o resultado do inbox.
+Parciais, excedentes, tardios e pagamentos adicionais ficam registrados
+para revisão. A ativação e os testes locais estão no
+[README do Pix Lab](../painel-soprolife/nucleo-m15/app/pix_lab/README.md).
 
 ## SoproLife Connect (CONNECT-10-B) — 28/11/2026
 

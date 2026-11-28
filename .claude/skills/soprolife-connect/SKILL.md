@@ -20,6 +20,11 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
    `simulation` segue recusado com `M15_ENV=prod`.
 
 ## Mapa
+- `app/pix_lab/` — Pix persistente de laboratório. Use PostgreSQL descartável
+  em loopback, com nome `pix_lab_*`, e siga o README do módulo.
+  Preserve aprovação independente por snapshot, txid estável e PSP simulado.
+  A baixa e a liquidação compartilham a transação do inbox e usam
+  `FinancialEntry` como fonte canônica. Preserve divergências para revisão.
 - `app/connect/contracts.py` — tipos canônicos; `tenant` obrigatório; `UntrustedText`.
 - `app/connect/adapters.py` — `ChannelAdapter` (verify bytes → parse → send);
   `SimulatedAdapter` (só identificadores fictícios); `MetaPendingAdapter` (bloqueado).
