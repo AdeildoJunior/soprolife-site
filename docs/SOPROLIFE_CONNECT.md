@@ -808,3 +808,15 @@ O primeiro bloco fixa o prazo da sessão em `connect_content_retention_hours` (2
 **Antes de qualquer dado real.** O controlador deve registrar finalidade específica, necessidade, hipótese do art. 7º e, para dados de saúde, hipótese aplicável do art. 11. Documentar responsabilidades dos operadores, transparência, acesso mínimo, registro do tratamento, prazo de eliminação e exceções legais, alcance em cópias de segurança e atendimento aos direitos dos titulares. Avaliar riscos e necessidade de relatório de impacto. A autorização do estabelecimento para compartilhar histórico cobre uma decisão de plataforma. Qualquer finalidade secundária exige avaliação própria. HMAC continua permitindo vinculação. Para aprendizado, manter o uso bloqueado até avaliação jurídica e contratual, comprovação da anonimização considerando meios razoáveis de reidentificação e aprovação humana registrada. [LGPD, arts. 5º, 6º, 7º, 11, 12, 15–18, 37–38 e 46](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm)
 
 **Condições da Meta.** A coexistência exige parceiro elegível, Embedded Signup e permissão do estabelecimento. A sincronização inicial segue a janela oficial após onboarding. O histórico cobre até 180 dias e exclui grupos. Mídias recentes podem ter identificação complementar em evento separado. Nenhuma dessas permissões concede por si só licença para aprendizado. Antes de avançar, verificar os termos vigentes aplicáveis ao papel contratual, às categorias de dados e ao uso proposto. O texto integral dos termos da plataforma exigiu login nesta consulta. [Onboarding oficial](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users) · [Contrato history](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/history/) · [Termos da plataforma](https://www.whatsapp.com/legal/business-solution-terms)
+
+## MCP local read-only (CONNECT-10-B)
+
+`app/mcp_local` implementa stdio MCP 2025-11-25 como subprocesso local, sem
+integrar o servidor à inicialização do M15. Ferramentas: `/health` sanitizado,
+métricas agregadas (`/connect/metrics`) e fatos publicados/vigentes da Soprana
+(`/connect/soprana/facts`, projetados para fora). Somente GET para uma allowlist
+de rotas loopback; bearer vem do ambiente local e as APIs existentes reaplicam
+RBAC e acesso ao tenant. `soprolife` é o tenant permitido por padrão; sem tools
+de escrita, pacientes, prontuários ou credenciais na saída. Testes sintéticos
+em `tests/test_connect_mcp_local.py`. Não é serviço implantado nem autorização
+para conectar contas/clientes reais.

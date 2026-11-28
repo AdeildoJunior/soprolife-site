@@ -9,7 +9,15 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-INTEGRATION-02: LLM + Direct/chat + comercial; base `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-10-B: MCP local read-only; base `c67a17c`).
+
+## SoproLife Connect (CONNECT-10-B) — 28/11/2026
+
+Protótipo MCP local em `app/mcp_local`, stdio e read-only. Expõe somente health
+sanitizado, métricas agregadas do Connect e fatos Soprana publicados/vigentes;
+chama APIs existentes por GET em loopback, com bearer do usuário e allowlist de
+tenant. Sem pacientes, escrita, dependência MCP adicional ou registro no app.
+RBAC e permissão EEGLife continuam aplicados pelas rotas canônicas.
 
 ## SoproLife Connect (CONNECT-INTEGRATION-02) — 28/11/2026
 
