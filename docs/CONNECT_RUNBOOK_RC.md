@@ -126,9 +126,11 @@ o padrão). Padrões em `monitoring.DEFAULTS`.
 - **R2 Filas.** Reforçar atendentes; urgência sempre por humano. Não afrouxar
   verificações para "esvaziar" a fila.
 - **R3 Entregas.** Despachante parado: health da API, `journalctl -u
-  soprolife-m15-api`, restart. Falha: decisão humana na conversa. Incerto:
-  aguardar a reconciliação; reenviar só por decisão humana com a MESMA chave
-  (botão da conversa). Nunca reenvio cego.
+  soprolife-m15-api`, restart. Falha definitiva: decisão humana na conversa,
+  com a mesma chave de entrega se houver retry. Estado incerto na Graph:
+  aguardar status correlacionado e encaminhar para revisão humana se seguir
+  incerto. O botão de reenvio fica bloqueado pelo backend para Graph real
+  enquanto faltar confirmação do provedor.
 - **R4 LLM.** Teto atingido: Soprana já cai no fallback local; se recusas
   subirem, D4.
 - **R5 Pix (laboratório).** Revisão/exceção: decidir no painel (gestor ≠
@@ -164,6 +166,9 @@ de health, divergência de schema/backup.
    anterior registrado + restart). As migrations do Connect são aditivas: o
    código anterior convive com elas; **não** fazer downgrade de schema.
    Não rodar `alembic` com o código anterior (não conhece o head novo).
+   Para a volta à base produtiva `77c8a5f`, usar bundle com o proxy de
+   `3fdb225` para conservar o HOTFIX-413. O bundle equivalente foi ensaiado
+   com Connect desligado sobre `c281128rcsec`.
 3. **Schema:** `alembic downgrade c271127llm` é RECUSADO enquanto houver
    controle de canal persistido (preserva a pausa). Downgrade só com decisão
    registrada e canal fechado por flag.

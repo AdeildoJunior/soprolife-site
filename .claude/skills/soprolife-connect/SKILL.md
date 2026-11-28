@@ -50,6 +50,13 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - Painel `js/connect-health.js` + ensaio `/connect/monitoring/drills`: cenário
   novo = entrada em `SCENARIOS` e caso em `simulate()`; nunca ler/gravar dados.
 - Rollback para antes do RC-SECURITY perde a pausa por canal: fechar por flag.
+- Candidata final: seguir `docs/CONNECT_RC_FINAL_READINESS.md`. Rodar a
+  regressão completa com PostgreSQL descartável, o ensaio de carga
+  `tests/test_connect_resilience.py` e `scripts/connect-rc-drill.sh` no painel.
+  Verificar upgrade a partir da base produtiva e rollback de binário sem
+  downgrade de schema, mantendo o HOTFIX-413 nos dois bundles. Use portas e
+  contêineres exclusivos, inclusive na demo. A sequência externa é número de
+  teste Meta → 7192 → 1775, com aprovação registrada em cada etapa.
 - HOTFIX-413 (permanente em toda release): o proxy
   `painel-soprolife/scripts/command-center-local-server.py` aceita multipart de
   até 26 MiB em `POST /laudos/assinatura-externa/enviar` (além de `/laudos` e
@@ -128,9 +135,11 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - Resposta = mensagem + `Delivery` no MESMO agregado/transação; envio só em
   `engine.dispatch` (fora da transação, sob lease). Nunca chamar
   `adapter.send` dentro de `_run`. `reply_key` obrigatório (428).
-- Estados e regras em `docs/SOPROLIFE_CONNECT.md` §3C. Resultado incerto:
-  `DeliveryUncertain` → `lookup(chave)`; sem resposta ⇒ `needs_human`. Nunca
-  reenviar às cegas; o reenvio humano usa a MESMA chave (id da entrega).
+- Estados e regras em `docs/SOPROLIFE_CONNECT.md` §3C e no runbook R3.
+  `DeliveryUncertain` exige correlação por status ou confirmação do provedor.
+  Graph real mantém a entrega incerta bloqueada para reenvio mesmo com ação
+  humana (`delivery_requires_provider_confirmation`). Onde o fluxo permite
+  retry, a chave permanece o ID da entrega.
 - `_claim` revalida `_outbound_block` a cada tentativa: bloqueio novo cancela.
 - Opt-out e eliminação cancelam entregas abertas (`_cancel_open`).
 - Carimbo da tela = `Conversation.version`; qualquer mudança no agregado

@@ -31,7 +31,9 @@ with Session(get_engine()) as db:
  for(const [engine,name] of [[chromium,'chromium'],[firefox,'firefox']]){
   browser=await engine.launch({headless:true});const page=await browser.newPage({locale:'pt-BR',viewport:{width:1440,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base);await page.locator('#loginForm [name=email]').fill('wa-browser@teste.local');await page.locator('#loginForm [name=password]').fill('senha-sintetica-123');await page.locator('#loginForm button[type=submit]').click();
-  await page.waitForFunction(()=>window.SoproM15?.can('operacional'));await page.waitForFunction(()=>Boolean(document.querySelector('#cardsGrid')?.children.length));await page.locator('.nav-item[data-section=leads]').click();
+  await page.waitForFunction(()=>window.SoproM15?.can('operacional'));
+  // The synthetic home may have no indicators. Navigate when the authorized menu is ready.
+  await page.locator('.nav-item[data-section=leads]').click();
   await page.getByText('Preparado, aguardando ativação do número.',{exact:true}).waitFor();
   const index=name==='chromium'?0:2;
   await page.locator(`[data-wa-identify="synthetic-intake-${index}"]`).click();

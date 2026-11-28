@@ -9,7 +9,7 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-RC-02 com o HOTFIX-413 de produção incorporado; RC-01 + RC-SECURITY integrados, painel de saúde, ensaios; base produtiva `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-RC-FINAL; candidata local com EXTERNAL-READINESS, ensaios RESILIENCE e HOTFIX-413; base produtiva `77c8a5f` com o proxy corrigido).
 
 ## Hotfix HTTP 413 da assinatura externa — 28/11/2026
 
@@ -55,7 +55,15 @@ posteriores no proxy, preparar a reversão apenas do hotfix sobre a versão
 em uso antes de qualquer restauração. Procedimento de liberação na
 [skill de deploy da VPS](../.claude/skills/soprolife-vps-deploy-safe/SKILL.md).
 
-## SoproLife Connect — estado vigente (28/11/2026, CONNECT-RC-02)
+## SoproLife Connect — estado vigente (28/11/2026, CONNECT-RC-FINAL)
+
+A candidata local `codex/connect-rc-final` parte de `d9aa12d` e integra
+EXTERNAL-READINESS (`b4b87fc`, incorporado como `436966e`). O índice de
+evidências, os impedimentos e os portões para a próxima janela autorizada
+estão em [CONNECT_RC_FINAL_READINESS.md](CONNECT_RC_FINAL_READINESS.md).
+No rollback do primeiro release, o bundle equivalente à produção inclui
+o proxy de `3fdb225`. Fechar primeiro por flag, manter o schema aditivo e
+reaplicar o livro de eliminações antes de reabrir após restore.
 
 Branch de trabalho `claude/connect-integration-02` (Claude 01→05-E integrado
 com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
@@ -63,7 +71,7 @@ com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
 `M15_ENV=prod`), transporte Graph inalcançável
 (`activation.AUTHORIZED_UP_TO="simulated"`), LLM `off`
 (`LLM_AUTHORIZED={"mock"}`), laboratórios omnicanal/comercial desligados,
-histórico de coexistência offline. Head Alembic única `c271127llm`; esquemas
+histórico de coexistência offline. Head Alembic única `c281128rcsec`; esquemas
 de laboratório (`omni_*`, `connect_commercial_*`) fora do Alembic. Contrato
 completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 (§3A–§3L). Skill: `soprolife-connect`.
