@@ -157,6 +157,13 @@
           Pix · laboratório
         </button>
 
+        <!-- CONNECT-RC-02: saúde operacional do Connect (gestor; só agregados). Só aparece
+             quando o servidor responde o monitoramento. -->
+        <button class="nav-item" data-section="connect-saude" data-health-entry hidden>
+          <svg class="nav-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9h3l2-4 4 8 2-4h3"/></svg>
+          Saúde operacional
+        </button>
+
         <button class="nav-item" data-section="laudos-espirometria" data-report-entry hidden>
           <svg class="nav-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><polyline points="11,2 11,7 16,7"/><path d="M5 11h2l1-2 2 4 1-2h2"/></svg>
           Laudos de espirometria
@@ -430,6 +437,10 @@
 
       <section id="connect-pix" class="section" aria-label="Pix de laboratório">
         <div id="pixRoot" class="px-root"></div>
+      </section>
+
+      <section id="connect-saude" class="section" aria-label="Saúde operacional do Connect">
+        <div id="healthRoot" class="hl-root"></div>
       </section>
 
       <section id="leads" class="section">
@@ -1073,6 +1084,8 @@
   <script type="application/x-soprolife-module" data-cc-groups="connect" src="./js/soprana-intelligence.js?v=2026112801"></script>
   <link rel="stylesheet" href="./css/connect-pix.css?v=2026112803">
   <script type="application/x-soprolife-module" data-cc-groups="connect" src="./js/connect-pix.js?v=2026112803"></script>
+  <link rel="stylesheet" href="./css/connect-health.css?v=2026112901">
+  <script type="application/x-soprolife-module" data-cc-groups="connect" src="./js/connect-health.js?v=2026112901"></script>
   <script type="application/x-soprolife-module" data-cc-groups="clinical-review" src="./js/soprana-medical-review.js?v=2026112702"></script>
   <!-- M22: fechamento mensal da Pastore. O exame permanece não monetário;
        o módulo cria um único recibo agregado somente após confirmação. -->
@@ -1093,6 +1106,6 @@
   <script type="application/x-soprolife-module" data-cc-groups="partnerships" src="./js/partnership-center.js?v=2026112002"></script>
   <script type="application/x-soprolife-module" data-cc-groups="crm" src="./js/crm-workspace.js?v=2026112402"></script>
   <script type="application/x-soprolife-module" data-cc-groups="core" src="./js/command-center.js?v=2026112203"></script>
-  <script src="./js/boot-gate.js?v=2026112803" defer></script>
+  <script src="./js/boot-gate.js?v=2026112901" defer></script>
 </body>
 </html>

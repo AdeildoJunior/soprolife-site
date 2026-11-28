@@ -13,7 +13,8 @@ const assert = require("assert");
 
 const base = process.argv[2];
 const out = process.argv[3];
-const SENHA = process.env.CONNECT_DEMO_SENHA || "connect-demo-sintetica-123";
+const SENHA = process.env.CONNECT_DEMO_SENHA;   // RC-02: senha aleatória da execução (senha-demo.txt)
+if (!SENHA) { console.error("Defina CONNECT_DEMO_SENHA com o conteúdo de senha-demo.txt da demo."); process.exit(2); }
 
 async function login(browser, who) {
   const page = await (await browser.newContext({ locale: "pt-BR", viewport: { width: 1440, height: 950 } })).newPage();
@@ -78,6 +79,17 @@ const shot = (page, name) => page.screenshot({ path: path.join(out, name) });
     await g.locator("#connect-pix .px-item", { hasText: "lab_fin_003" }).click();
     await g.locator("#connect-pix .px-qr img").waitFor();
     await shot(g, "08-pix-cobranca-ativa-qr-teste.png");
+    // CONNECT-RC-02 — saúde operacional: estado real e um ensaio de alerta SIMULADO.
+    await g.evaluate(() => window.SoproBootGate.navegar("connect-saude"));
+    await g.evaluate(() => window.SoproConnectHealth.render());
+    await g.locator("#connect-saude .hl-card[data-card=channels]").waitFor({ timeout: 15000 });
+    await g.evaluate(() => window.scrollTo(0, 0));
+    await shot(g, "10-saude-operacional.png");
+    await g.selectOption("#connect-saude .hl-scenario", "canal_pausado");
+    await g.click("#connect-saude .hl-run");
+    await g.locator("#connect-saude .hl-sim .hl-alert[data-code=channel_paused]").waitFor();
+    await g.locator("#connect-saude .hl-sim").scrollIntoViewIfNeeded();
+    await shot(g, "11-ensaio-alerta-simulado.png");
     const a = await login(browser, "admin");
     await a.locator(".nav-item[data-section=connect-pix]").waitFor({ state: "visible", timeout: 15000 });
     await a.evaluate(() => window.SoproBootGate.navegar("connect-pix"));

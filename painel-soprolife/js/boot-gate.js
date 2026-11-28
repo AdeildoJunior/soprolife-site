@@ -237,7 +237,7 @@
     "financeiro": ["legacy","financeiro"], "fiscal": ["fiscal"],
     "parcerias": ["partnerships"],
     "parcerias-pastore": ["legacy","pastore"],
-    "connect": ["connect"], "soprana": ["connect"], "connect-pix": ["connect"], "soprana-revisao-medica": ["clinical-review"],
+    "connect": ["connect"], "soprana": ["connect"], "connect-pix": ["connect"], "connect-saude": ["connect"], "soprana-revisao-medica": ["clinical-review"],
   };
   gate.carregar = function (group) {
     if (gate.estado !== "ready" || (!gate.administrativo &&
@@ -325,6 +325,13 @@
         await window.SoproM15.api("/connect/pix-lab/overview");
         document.querySelectorAll("[data-pix-entry]").forEach(function (el) { el.hidden = false; });
       } catch (e) { /* laboratório Pix desligado */ }
+    }
+    // CONNECT-RC-02 — saúde operacional: gestor E monitoramento respondendo (Connect ligado).
+    if (gate.can("gestor")) {
+      try {
+        await window.SoproM15.api("/connect/monitoring");
+        document.querySelectorAll("[data-health-entry]").forEach(function (el) { el.hidden = false; });
+      } catch (e) { /* Connect desligado: entrada continua oculta */ }
     }
     // CONNECT-05-C — revisão médica: só com papel médico E fila clínica respondendo
     // (Connect desligado ou prod devolvem 404 e a entrada sai da árvore).

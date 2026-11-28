@@ -735,6 +735,27 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
   teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
 
+## 3R. RC-02 — RC-01 × RC-SECURITY, saúde operacional e ensaios (CONNECT-RC-02)
+
+- **Integração.** 25bd1b4 (Claude, RC-01) + 5066068 (Codex, RC-SECURITY), sem
+  conflito textual. O motor do Codex já partia da INTEGRATION-04 (e passou a
+  reaplicar status estacionados também quando a entrega fica incerta).
+- **Migrations.** Head `c281128rcsec`; seis testes que fixavam `c271127llm`
+  atualizados (cadeia M63 incluída).
+- **Monitoramento.** `collect_core` inclui `channels` (modo por canal; `None`
+  antes da migration) e `outbox.deferred` (adiadas por `connect_send_rate_limited`,
+  `connect_channel_paused`, `connect_send_controls_unavailable`,
+  `send_guard_lost_before_send`, `send_guard_busy`); alertas `channel_paused`,
+  `channel_inbound_only`, `send_rate_limited`, `send_controls_unavailable`,
+  `send_guard_lost` (R6/R3). Ensaio: `SCENARIOS`/`simulate()` + rotas
+  `/monitoring/drills` (fora de prod; não lê nem grava).
+- **Painel.** "Saúde operacional" (`connect-saude`, gestor): cartões, alertas com
+  ação do runbook, escopo de marca, ensaio SIMULADO separado do estado real.
+- **Demo.** `connect-unified-demo.sh` liga `M15_CONNECT_RC_CONTROLS`, abre as 10
+  contas sintéticas antes das sementes (`connect_rc_channels_sintetico.py`) e usa
+  senha aleatória por execução (`senha-demo.txt`, pasta 0700), só em loopback.
+- **Ensaios e jornadas.** Ver runbook §E.
+
 ## 3Q. Release candidate local (CONNECT-RC-01)
 
 - **Legado.** 664298e (Codex) integrado: quatro testes legados alinhados aos

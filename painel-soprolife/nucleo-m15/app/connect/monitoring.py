@@ -40,7 +40,12 @@ DEFAULTS = {
     "PIX_EXCEPTIONS": 1,
     "PIX_INBOX_AGE_S": 300,
     "PIX_WORKER_STALE_S": 900,          # worker ativo sem rodar há mais que isso
+    "SEND_DEFERRED": 1,                 # RC-02: adiadas por cota/canal/trava
 }
+
+# RC-02 — códigos de adiamento do RC-SECURITY (channel_controls / send_guard), por último erro.
+DEFER_CODES = ("connect_send_rate_limited", "connect_channel_paused", "connect_send_controls_unavailable",
+               "send_guard_lost_before_send", "send_guard_busy")
 
 # código → (responsável, ação do runbook)
 ACTIONS = {
@@ -64,6 +69,11 @@ ACTIONS = {
     "pix_inbox_stalled": ("técnico", "R5 — evento Pix recebido e não processado: worker parado?"),
     "pix_worker_paused": ("técnico", "R5 — worker Pix pausado (informativo; retomar só por decisão)."),
     "pix_worker_stale": ("técnico", "R5 — worker Pix ativo e sem rodar."),
+    "channel_paused": ("operações", "R6 — canal pausado: atendimento segue pelo app Business (coexistência)."),
+    "channel_inbound_only": ("operações", "R6 — canal só de entrada: respostas ficam na fila até reabrir."),
+    "send_rate_limited": ("técnico", "R6 — cota de envio por conta/destinatário atingida: itens adiados 1 min."),
+    "send_controls_unavailable": ("técnico", "R6 — controles de canal indisponíveis: nada sai (fail-closed)."),
+    "send_guard_lost": ("técnico", "R3 — trava de autorização perdida antes do envio: nova tentativa revalida."),
 }
 
 
@@ -142,7 +152,27 @@ def collect_core(db, *, now: datetime | None = None, daily_tokens: int | None = 
             "expired": db.scalar(select(func.count()).where(P.tenant == tenant, P.expires_at <= now)) or 0,
         }
         m["llm"] = _llm(db, tenant, now, daily_tokens)
+        deferred = dict(db.execute(select(CO.last_error, func.count()).where(
+            CO.tenant == tenant, CO.state == "retry_wait", CO.last_error.in_(DEFER_CODES))
+            .group_by(CO.last_error)).all())
+        m["outbox"]["deferred"] = {k: int(v) for k, v in deferred.items()}
+        m["channels"] = _channels(db, tenant)
         out["tenants"][tenant] = m
+    return out
+
+
+def _channels(db, tenant) -> dict | None:
+    """RC-SECURITY — modo por conta (active/inbound_only/paused). None = tabela ausente (antes de
+    c281128rcsec). Conta SEM linha conta como pausada só quando os controles estão ligados."""
+    from sqlalchemy import func, inspect, select, table, column
+    if not inspect(db.get_bind()).has_table("connect_channel_controls"):
+        return None
+    t = table("connect_channel_controls", column("tenant"), column("channel"), column("mode"))
+    rows = db.execute(select(t.c.channel, t.c.mode, func.count()).where(t.c.tenant == tenant)
+                      .group_by(t.c.channel, t.c.mode)).all()
+    out: dict = {}
+    for channel, mode, n in rows:
+        out.setdefault(channel, {})[mode] = int(n)
     return out
 
 
@@ -218,6 +248,20 @@ def evaluate(core: dict, pix: dict | None = None, limits: dict | None = None) ->
             add("outbox_uncertain", sev, tenant, ob["by_state"]["uncertain"], th["OUTBOX_UNCERTAIN"])
         if ob["lease_expired"]:
             add("outbox_lease_expired", "warning", tenant, ob["lease_expired"], 1)
+        for code, n in ob.get("deferred", {}).items():
+            if n < th["SEND_DEFERRED"]:
+                continue
+            if code == "connect_send_rate_limited":
+                add("send_rate_limited", "warning", tenant, n, th["SEND_DEFERRED"])
+            elif code == "connect_send_controls_unavailable":
+                add("send_controls_unavailable", "critical", tenant, n, th["SEND_DEFERRED"])
+            elif code in ("send_guard_lost_before_send", "send_guard_busy"):
+                add("send_guard_lost", "warning", tenant, n, th["SEND_DEFERRED"])
+        for channel, modes in (m.get("channels") or {}).items():
+            if modes.get("paused"):
+                add("channel_paused", "warning", tenant, modes["paused"], 0)
+            if modes.get("inbound_only"):
+                add("channel_inbound_only", "info", tenant, modes["inbound_only"], 0)
         if m["parked_statuses"]["expired"] >= th["PARKED_EXPIRED"]:
             add("status_parked_expired", "warning", tenant, m["parked_statuses"]["expired"], th["PARKED_EXPIRED"])
         llm = m["llm"]
@@ -264,3 +308,52 @@ def report(core: dict, pix: dict | None = None, limits: dict | None = None, tena
         elif a.severity == "warning" and worst != "critical":
             worst = "warning"
     return {"status": worst, "core": core, "pix": pix, "alerts": [asdict(a) for a in alerts]}
+
+
+# ------------------------------------------------------------------ alertas simulados (ensaio)
+# RC-02 — cenários SINTÉTICOS para treinar a leitura do painel e o runbook. Não tocam o banco,
+# não mudam estado e saem marcados `simulated: true`; a API só os oferece fora de produção.
+SCENARIOS = {
+    "fila_parada": "Despachante parado com entregas vencidas e uma incerta aguardando humano",
+    "canal_pausado": "WhatsApp pausado por emergência; Direct só de entrada; envios adiados",
+    "urgencia_sem_resposta": "Urgência aberta e fila acima do limite sem resposta humana",
+    "pix_revisao": "Pagamentos Pix em revisão, emissão incerta e worker parado",
+    "consumo_llm": "Consumo do LLM acima do teto diário e respostas recusadas",
+    "banco_fora": "Banco do núcleo indisponível",
+}
+
+
+def _blank_tenant() -> dict:
+    return {"conversations": {"open": 0, "awaiting_human": 0, "urgent_open": 0, "oldest_unanswered_s": None},
+            "outbox": {"by_state": {}, "oldest_due_s": None, "needs_human": 0, "lease_expired": 0, "deferred": {}},
+            "parked_statuses": {"active": 0, "expired": 0},
+            "llm": {"tokens_today": 0, "daily_tokens": None, "budget_pct": None, "requests": 0, "rejected": 0,
+                    "fallbacks": 0},
+            "channels": {}}
+
+
+def simulate(scenario: str) -> tuple[dict, dict | None]:
+    """(core, pix) sintéticos do cenário. Nenhum dado real, nenhum identificador."""
+    if scenario not in SCENARIOS:
+        raise ValueError("monitoring_scenario_unknown")
+    if scenario == "banco_fora":
+        return {"availability": {"db": {"ok": False, "latency_ms": None}}, "tenants": {}}, None
+    t = _blank_tenant()
+    pix = None
+    if scenario == "fila_parada":
+        t["outbox"].update(by_state={"retry_wait": 6, "uncertain": 1, "failed": 1}, oldest_due_s=540,
+                           needs_human=1, lease_expired=1)
+    elif scenario == "canal_pausado":
+        t["channels"] = {"whatsapp": {"paused": 1}, "instagram": {"inbound_only": 1}}
+        t["outbox"].update(by_state={"retry_wait": 3},
+                           deferred={"connect_channel_paused": 2, "connect_send_rate_limited": 1})
+    elif scenario == "urgencia_sem_resposta":
+        t["conversations"].update(open=31, awaiting_human=24, urgent_open=2, oldest_unanswered_s=47 * 60)
+    elif scenario == "pix_revisao":
+        pix = {"ok": True, "worker": {"paused": False, "last_run_s": 1800},
+               "tenants": {"soprolife": {"review": 3, "uncertain": 1, "exceptions": 4,
+                                         "backlog": {"issue": 0, "notify": 0, "inbox": 2}, "oldest_inbox_s": 600}}}
+    elif scenario == "consumo_llm":
+        t["llm"].update(tokens_today=212000, daily_tokens=200000, budget_pct=106.0, requests=140, rejected=4,
+                        fallbacks=9)
+    return {"availability": {"db": {"ok": True, "latency_ms": 2.0}}, "tenants": {"soprolife": t}}, pix

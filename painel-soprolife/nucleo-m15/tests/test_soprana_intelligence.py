@@ -328,7 +328,8 @@ def test_migration_additive_reversible_and_guarded(tmp_path, monkeypatch, reques
     before = set(inspect(eng).get_table_names())
     command.upgrade(cfg, "head")
     command.check(cfg)
-    assert set(inspect(eng).get_table_names()) - before == {"soprana_articles", "soprana_article_versions",
+    added = set(inspect(eng).get_table_names()) - before
+    assert {name for name in added if name.startswith("soprana_")} == {"soprana_articles", "soprana_article_versions",
                                                              "soprana_personas", "soprana_feedback",
                                                              "soprana_facts", "soprana_proposals",
                                                              "soprana_unit_authorizations",

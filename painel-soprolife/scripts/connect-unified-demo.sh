@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CONNECT-INTEGRATION-02 — demonstração LOCAL UNIFICADA e SINTÉTICA:
+# CONNECT-INTEGRATION-02/RC-02 — demonstração LOCAL UNIFICADA e SINTÉTICA:
 # WhatsApp (simulação + Cloud API simulada), Instagram Direct e chat dos sites
 # (laboratório 08-B), Pix de laboratório (painel, exceções e workers controlados;
 # CONNECT-INTEGRATION-03), Soprana com base publicada e redação assistida (provedor
@@ -25,7 +25,9 @@ PANEL_PORT=${CONNECT_DEMO_PANEL_PORT:-18766}
 COMMERCIAL_PORT=${CONNECT_DEMO_COMMERCIAL_PORT:-18017}
 PG_PORT=${CONNECT_DEMO_PG_PORT:-55450}
 PG_NAME=connect-unified-demo-pg
-SENHA=${CONNECT_DEMO_SENHA:-connect-demo-sintetica-123}
+# RC-02 — acesso privado: senha aleatória por execução, gravada só na pasta 0700 da demo
+# (ou a definida em CONNECT_DEMO_SENHA). Tudo escuta em 127.0.0.1: só este computador acessa.
+SENHA=${CONNECT_DEMO_SENHA:-}
 TOOL=$(command -v podman || command -v docker) || { echo "precisa de podman ou docker"; exit 2; }
 
 umask 077
@@ -42,6 +44,10 @@ print("M15_PIX_LAB_SIGNING_KEY=" + secrets.token_urlsafe(48))
 EOF
 fi
 set -a; . "$ENVFILE"; set +a
+if [ -z "$SENHA" ]; then
+  [ -f "$WORK/senha-demo.txt" ] || "$PY" -c "import secrets; print(secrets.token_urlsafe(18))" > "$WORK/senha-demo.txt"
+  SENHA=$(cat "$WORK/senha-demo.txt")
+fi
 DB_URL="postgresql+psycopg://connect:${DEMO_PG_PASSWORD}@127.0.0.1:${PG_PORT}/connect"
 PIX_URL="postgresql+psycopg://connect:${DEMO_PG_PASSWORD}@127.0.0.1:${PG_PORT}/pix_lab_demo"
 
@@ -65,12 +71,16 @@ export M15_ENV=dev M15_CONNECT_ENABLED=true M15_CONNECT_CONTENT_KEY_ACTIVE=v1 \
        M15_CONNECT_OUTBOX_WORKER=true M15_CONNECT_SOPRANA_KB_SOURCE=published \
        M15_CONNECT_SOPRANA_LLM_PROVIDER=mock M15_CONNECT_OMNICHANNEL_LAB=true \
        M15_COMMERCIAL_LAB_DATABASE_URL="$DB_URL" \
-       M15_CONNECT_PIX_LAB=true M15_PIX_LAB_DATABASE_URL="$PIX_URL" M15_PIX_LAB_WORKERS=true
+       M15_CONNECT_PIX_LAB=true M15_PIX_LAB_DATABASE_URL="$PIX_URL" M15_PIX_LAB_WORKERS=true \
+       M15_CONNECT_RC_CONTROLS=true
 
 cd "$CORE"
 "$(dirname "$PY")/alembic" upgrade head >/dev/null
 "$TOOL" exec -i "$PG_NAME" psql -q -U connect -d connect < app/connect/omnichannel_lab/schema.sql
 "$PY" -m app.connect.commercial_lab --install
+# CONNECT-RC-02 — controles de canal do RC ligados: conta sem linha = pausada; a demo abre as
+# contas sintéticas (o painel "Saúde operacional" mostra o modo de cada uma).
+"$PY" scripts/connect_rc_channels_sintetico.py active
 for papel in admin gestor operacional medico; do
   M15_NOVA_SENHA=$SENHA "$PY" -m app.cli criar-usuario --email "$papel@connect.local" \
     --nome "Atendente Sintético ($papel)" --papel "$papel" >/dev/null
@@ -106,7 +116,10 @@ SoproLife Connect — demonstração UNIFICADA, LOCAL e SINTÉTICA
   Canais:     WhatsApp (simulado), Instagram Direct e chat dos sites (laboratório 08-B)
   Soprana:    base publicada + redação assistida (provedor mock; nada externo)
   Pix (lab):  Connect · Pix · laboratório — exceções, aprovação por outra pessoa, workers pausados (PSP simulado, NÃO PAGÁVEL)
-  Logins:     operacional · gestor · admin · medico  @connect.local (senha: CONNECT_DEMO_SENHA)
+  Saúde:      Connect · Saúde operacional — estado real, alertas com runbook e ensaio de alertas SIMULADOS (gestor/admin)
+  Logins:     operacional · gestor · admin · medico  @connect.local
+  Senha:      cat $WORK/senha-demo.txt   (aleatória desta execução; ou a de CONNECT_DEMO_SENHA)
+  Acesso:     só por este computador (127.0.0.1); nenhuma porta exposta na rede
   Banco:      PostgreSQL efêmero $PG_NAME em 127.0.0.1:$PG_PORT (removido ao sair)
   Pasta:      $WORK
 Respostas e disparos são SIMULADOS. Ctrl-C para encerrar.

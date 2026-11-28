@@ -455,7 +455,7 @@ class Budget:
         def op(s):
             self._ensure(s, tenant, day)
             r = s.execute(update(U).where(U.tenant == tenant, U.day == day, U.provider == BUDGET_ROW,
-                                          U.input_tokens + tokens <= self.daily)
+                                          U.rejected == 0, U.input_tokens + tokens <= self.daily)
                           .values(input_tokens=U.input_tokens + tokens, requests=U.requests + 1)
                           .execution_options(synchronize_session=False))
             return r.rowcount == 1
@@ -497,7 +497,8 @@ class Budget:
 
         def op(s):
             new = U.input_tokens + delta
-            s.execute(update(U).where(U.tenant == tenant, U.day == day, U.provider == BUDGET_ROW)
+            s.execute(update(U).where(U.tenant == tenant, U.day == day, U.provider == BUDGET_ROW,
+                                      U.rejected == 0)
                       .values(input_tokens=case((new < 0, 0), else_=new))
                       .execution_options(synchronize_session=False))
         self._run(op)
@@ -522,9 +523,11 @@ def usage_summary(db, tenant: str, *, days: int, today: date, daily_budget: int)
                                           "fallbacks": 0, "rejected": 0})
         for k in ("requests", "input_tokens", "output_tokens", "fallbacks", "rejected"):
             acc[k] += getattr(r, k)
-    used = Budget(db, daily_budget).used(tenant, today)
+    status = Budget(db, daily_budget).status(tenant, today)
+    used = status["reserved"]
+    remaining = 0 if status["overruns"] else max(0, daily_budget - used)
     return {"providers": sorted(per.values(), key=lambda x: x["provider"]), "today_tokens": used,
-            "daily_budget": daily_budget, "remaining_today": max(0, daily_budget - used)}
+            "daily_budget": daily_budget, "remaining_today": remaining}
 
 
 # ------------------------------------------------------------------ composição fundamentada (RAG)

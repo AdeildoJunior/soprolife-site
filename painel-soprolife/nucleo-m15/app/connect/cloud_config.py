@@ -1,4 +1,4 @@
-"""CONNECT-03-B — configuração do NÚMERO DE TESTE da Meta (exclusiva, fail-closed).
+"""Configuração segregada do número de teste Meta e do piloto 7192.
 
 Tudo vem de `m15.env` (fora do Git), nunca de argv, banco, log ou tela:
 
@@ -19,8 +19,8 @@ Regras:
   (código de erro, nunca o valor);
 - destinatários: 1 a 5 (limite do número de teste), únicos; fora da lista,
   entrada é descartada sem gravar e saída é recusada;
-- este módulo NÃO decide ativar: a etapa `meta_test_number` continua barrada
-  por `activation.AUTHORIZED_UP_TO` até uma etapa revisada mudá-la;
+- as etapas reais dependem de `activation.AUTHORIZED_UP_TO` e continuam
+  bloqueadas neste RC;
 - `describe()` só expõe booleanos e contagens.
 """
 from __future__ import annotations
@@ -32,6 +32,7 @@ from .cloud_api import BSUID, E164, MAX_TEST_RECIPIENTS
 
 _DIGITS = re.compile(r"^[0-9]{5,40}$")
 TEST_STAGE = "meta_test_number"
+PILOT_STAGE = "pilot_business_7192"
 
 
 class CloudConfigError(Exception):
@@ -73,10 +74,28 @@ def parse_recipients(spec: str | None) -> frozenset[str]:
 
 
 def cloud_test_config(settings) -> CloudTestConfig:
-    s = settings
+    return _number_config(settings, TEST_STAGE)
+
+
+def pilot_config(settings) -> CloudTestConfig:
+    return _number_config(settings, PILOT_STAGE)
+
+
+def _number_config(s, stage) -> CloudTestConfig:
     app_secret, verify, token = (_secret(s.connect_cloud_app_secret), _secret(s.connect_cloud_verify_token),
                                  _secret(s.connect_cloud_access_token))
-    ids = (s.connect_cloud_test_waba_id, s.connect_cloud_test_phone_number_id, s.connect_cloud_test_display_phone)
+    pilot = stage == PILOT_STAGE
+    if pilot:
+        ids = (s.connect_cloud_pilot_waba_id, s.connect_cloud_pilot_phone_number_id,
+               _secret(s.connect_cloud_pilot_display_phone))
+        if ids[2] and not ids[2].endswith("7192"):
+            raise CloudConfigError("cloud_pilot_number_mismatch")
+        if ids[1] and ids[1] == s.connect_cloud_test_phone_number_id:
+            raise CloudConfigError("cloud_pilot_number_not_independent")
+        tenant, recipients = "soprolife", s.connect_cloud_pilot_recipients
+    else:
+        ids = (s.connect_cloud_test_waba_id, s.connect_cloud_test_phone_number_id, s.connect_cloud_test_display_phone)
+        tenant, recipients = s.connect_cloud_test_tenant, s.connect_cloud_test_recipients
     if not all((app_secret, verify, token, *ids)):
         raise CloudConfigError("cloud_test_config_incomplete")
     if not (_DIGITS.fullmatch(ids[0]) and _DIGITS.fullmatch(ids[1]) and E164.fullmatch(ids[2].lstrip("+"))):
@@ -91,8 +110,8 @@ def cloud_test_config(settings) -> CloudTestConfig:
     # para não confundir um token de verificação curto com um segredo embutido.
     if len(set(own)) != 3 or any(o in own or (len(o) >= 24 and any(o in x for x in own)) for o in others):
         raise CloudConfigError("cloud_test_secret_reused")
-    return CloudTestConfig(s.connect_cloud_test_tenant, ids[0], ids[1], ids[2].lstrip("+"), app_secret.encode(),
-                           verify, token, parse_recipients(_secret(s.connect_cloud_test_recipients)))
+    return CloudTestConfig(tenant, ids[0], ids[1], ids[2].lstrip("+"), app_secret.encode(),
+                           verify, token, parse_recipients(_secret(recipients)))
 
 
 def describe(settings) -> dict:
@@ -106,17 +125,36 @@ def describe(settings) -> dict:
             "test_config_problem": problem, "test_recipients": recipients}
 
 
+def live_templates(settings):
+    from .templates import FIXTURE, TemplateRegistry
+    path = settings.connect_cloud_template_registry
+    if path is None:
+        return TemplateRegistry([])
+    try:
+        if not path.is_absolute() or path.resolve() == FIXTURE.resolve():
+            raise ValueError
+        return TemplateRegistry.from_file(path)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        raise CloudConfigError("cloud_template_registry_invalid") from None
+
+
 def build_cloud_real(settings, identity_key: bytes, *, clock=None, transport=None):
-    """Adaptador com o cliente HTTP real. Recusado enquanto a etapa não for autorizada."""
+    """Adaptador da etapa real revisada, com uma única conta autorizada."""
     from .activation import assert_stage
     from .cloud_api import CloudApiAdapter, CloudNumber
     from .graph_http import HttpGraphTransport
-    if settings.connect_whatsapp_cloud_stage != TEST_STAGE:
+    stage = settings.connect_whatsapp_cloud_stage
+    if stage not in (TEST_STAGE, PILOT_STAGE):
         raise CloudConfigError("cloud_transport_stage_mismatch")
-    assert_stage(TEST_STAGE, env=settings.env)             # neste build: ActivationRefused
-    cfg = cloud_test_config(settings)
-    number = CloudNumber(cfg.tenant, cfg.waba_id, cfg.phone_number_id, cfg.display_phone, TEST_STAGE)
+    assert_stage(stage, env=settings.env)
+    cfg = _number_config(settings, stage)
+    if stage == PILOT_STAGE:
+        from .funnel_bridge import bridge_ready
+        reason = bridge_ready(settings, cfg.waba_id, cfg.phone_number_id, cfg.tenant)
+        if reason:
+            raise CloudConfigError(reason)
+    number = CloudNumber(cfg.tenant, cfg.waba_id, cfg.phone_number_id, cfg.display_phone, stage)
     return CloudApiAdapter(app_secret=cfg.app_secret, verify_token=cfg.verify_token, identity_key=identity_key,
-                           numbers=[number], transport=transport or HttpGraphTransport(),
+                           numbers=[number], transport=transport or HttpGraphTransport(stage=stage),
                            access_token=cfg.access_token, env=settings.env, clock=clock,
                            allowed_recipients=cfg.recipients)

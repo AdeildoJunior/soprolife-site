@@ -1,4 +1,4 @@
-# SoproLife Connect — Runbook do Release Candidate (CONNECT-RC-01)
+# SoproLife Connect — Runbook do Release Candidate (CONNECT-RC-01 + RC-02)
 
 Implantação, backup, monitoramento, rollback e desligamento emergencial do
 Connect (Claude + Codex), conforme o plano 11-A. **Nada aqui foi executado na
@@ -24,7 +24,9 @@ Regras que valem em todo o documento:
 | Soprana LLM | `M15_CONNECT_SOPRANA_LLM_PROVIDER=off` |
 | Pix | laboratório (`M15_CONNECT_PIX_LAB`), proibido em prod; nenhum PSP real |
 | Direct / chat | laboratório 08-B (`M15_CONNECT_OMNICHANNEL_LAB`), fora de prod |
-| Migration head | `c271127llm` (aditivas; downgrade recusa apagar evidência) |
+| Migration head | `c281128rcsec` (aditivas; downgrade recusa apagar evidência e controles de canal) |
+| Controles do RC | `M15_CONNECT_RC_CONTROLS` (homologação, PostgreSQL); conta sem linha = **pausada**; cotas por minuto em `connect_channel_quota` |
+| Callbacks externos | `M15_CONNECT_RC_EXTERNAL_CALLBACKS=false`; só com controles + `graph_http` + etapa de homologação |
 
 ## P. Preflight (antes de qualquer etapa)
 
@@ -106,6 +108,9 @@ o padrão). Padrões em `monitoring.DEFAULTS`.
 | `pix_unavailable`, `pix_uncertain`, `pix_inbox_stalled` | crítico | técnico/financeiro | R5 |
 | `pix_review`, `pix_exceptions` | aviso | financeiro | R5 |
 | `pix_worker_paused` / `pix_worker_stale` | info/aviso | técnico | R5 |
+| `channel_paused` / `channel_inbound_only` | aviso/info | operações | R6 |
+| `send_rate_limited`, `send_guard_lost` | aviso | técnico | R6 / R3 |
+| `send_controls_unavailable` | crítico | técnico | R6 |
 
 ### Respostas
 
@@ -124,6 +129,18 @@ o padrão). Padrões em `monitoring.DEFAULTS`.
   preparador). Emissão incerta: "Reprocessar" no painel. Worker parado: ver
   `control`/último ciclo; retomar só por decisão. Banco Pix fora: D5.
 
+- **R6 Canais (RC-SECURITY).** Pausa/só entrada: confirmar que foi decisão
+  registrada (trilha `connect.channel.*`); atendimento humano segue pelo app
+  Business. Cota atingida: itens adiados 1 min, sem reenvio extra; se persistir,
+  rever volume com operações. Controles indisponíveis: nada sai (fail-closed),
+  tratar como R1.
+
+Painel: **Connect · Saúde operacional** (gestor/admin) mostra os mesmos dados em
+cartões (disponibilidade, filas, entregas, canais, consumo LLM, Pix), a lista de
+alertas com responsável e ação, e o **Ensaio de alertas**: cenários sintéticos
+(`POST /connect/monitoring/drills/{cenário}`, fora de prod) avaliados pelas
+mesmas regras, exibidos como SIMULADO, sem ler nem gravar dados.
+
 ## RB. Rollback
 
 Gatilhos (11-A §4): incidente de privacidade/segurança, mistura entre marcas,
@@ -132,13 +149,21 @@ de health, divergência de schema/backup.
 
 1. **Canal primeiro:** desligar a flag/etapa do canal afetado (D2) e confirmar
    que callbacks não processam novas entradas. Atendimento humano continua.
-2. **Aplicação:** voltar ao commit/bundle anterior conhecido pelo runbook do
+2. **Aplicação:** ANTES, se os controles por canal estiverem em uso, fechar o
+   canal por flag (D1/D2): código anterior ao RC-SECURITY **não lê**
+   `connect_channel_controls` (ensaiado: o 25bd1b4 sobe sobre o schema
+   `c281128rcsec` com health ok, mas a pausa por canal deixa de valer).
+   Voltar ao commit/bundle anterior conhecido pelo runbook do
    Centro de Comando (fast-forward para trás proibido: checkout do commit
    anterior registrado + restart). As migrations do Connect são aditivas: o
    código anterior convive com elas; **não** fazer downgrade de schema.
-3. **Dados:** só se houver corrupção comprovada. Restaurar (B5) em janela,
+   Não rodar `alembic` com o código anterior (não conhece o head novo).
+3. **Schema:** `alembic downgrade c271127llm` é RECUSADO enquanto houver
+   controle de canal persistido (preserva a pausa). Downgrade só com decisão
+   registrada e canal fechado por flag.
+4. **Dados:** só se houver corrupção comprovada. Restaurar (B5) em janela,
    reaplicar eliminações antes de reabrir, conferir filas e reconciliação.
-4. **Retorno:** causa resolvida, consistência validada, gates da etapa refeitos.
+5. **Retorno:** causa resolvida, consistência validada, gates da etapa refeitos.
    Registrar janela, decisão e IDs técnicos.
 
 ## D. Desligamento emergencial
@@ -147,8 +172,15 @@ Do mais amplo ao mais fino. Todos editam só o `m15.env` (HUMANO) e reiniciam a
 API: `sudo systemctl restart soprolife-m15-api`; conferir com health e
 `GET /api/v1/connect/monitoring` (404 em D1).
 
+Com `M15_CONNECT_RC_CONTROLS=true`, o primeiro degrau é **D0, sem reinício**:
+`POST /api/v1/connect/rc/channels/{canal}/{conta}` (admin, auditado) com
+`inbound_only` (para saídas; entrada, eco e status seguem; respostas humanas
+ficam na fila) ou `paused` (para também a entrada; callbacks recebem erro
+temporário e o provedor reentrega). Reabrir com `active`: a fila drena uma vez.
+
 | # | O quê | Como | Efeito |
 |---|---|---|---|
+| D0 | Canal/conta (RC) | modo `inbound_only` ou `paused` pela rota admin | sem reinício; entrada preservada em `inbound_only` |
 | D1 | Connect inteiro | `M15_CONNECT_ENABLED=false` | rotas `/connect/*` 404; nada entra nem sai; dados preservados |
 | D2 | Canal WhatsApp real | `M15_CONNECT_WHATSAPP_CLOUD_STAGE=simulated` e `M15_CONNECT_CLOUD_TRANSPORT=simulated` | volta ao simulado; Meta reentrega webhooks depois (idempotência absorve) |
 | D3 | Saída automática | `M15_CONNECT_OUTBOX_WORKER=false` | nada é despachado; itens ficam na fila para decisão posterior |
@@ -166,6 +198,17 @@ de `WHATSAPP_COEXISTENCE_ACTIVATION.md`. Não apagar o app nem o número.
 Depois de qualquer D: registrar hora, motivo, quem decidiu e o estado das filas
 (`python -m app.connect.monitor --json`, só agregados).
 
+## E. Ensaios em ambiente descartável (RC-02)
+
+| Ensaio | Como | Resultado esperado |
+|---|---|---|
+| Desligamento em degraus + continuidade humana | `pytest tests/test_connect_rc02_drills.py` (PostgreSQL de teste) | só entrada → fila retida; pausa → entrada recusada, atendente segue; reabrir → cada resposta sai 1× |
+| Recuperação de filas | idem | despachante parado → `outbox_stalled`; queda após aceite → incerta para humano, sem novo POST; drenagem |
+| D1 por flag | idem | rotas 404, nada perdido; religar devolve os mesmos dados |
+| Backup, restauração, eliminações, rollback | `M15_TEST_PYTHON=… bash painel-soprolife/scripts/connect-rc-drill.sh` | contagens idênticas; livro reaplicado; app anterior sobe; downgrade recusado |
+| D0 ao vivo | demo unificada + rota admin | resposta retida em `inbound_only`, alerta no painel, sai ao reabrir |
+| Jornadas | `python scripts/connect_rc_journeys.py` contra a demo | atendimento, agendamento, Soprana, Pix, saúde e MCP ok |
+
 ## Limites conhecidos
 
 - Envio já no transporte sai; mudanças esperam até ~15 s e valem para o próximo
@@ -173,5 +216,9 @@ Depois de qualquer D: registrar hora, motivo, quem decidiu e o estado das filas
 - Status de webhook durante o transporte é estacionado e reaplicado ao gravar o
   envio; em envio incerto, só quando a reconciliação achar o envio
   (INTEGRATION-04).
-- Monitoramento é só por pull (timer + journal + API); não há envio de alerta
-  externo (e-mail, chat) nesta fase.
+- Monitoramento é só por pull (timer + journal + API + painel); não há envio de
+  alerta externo (e-mail, chat) nesta fase.
+- Saída incerta pela Graph não é reenviável pelo Connect (sem consulta por
+  chave): decisão humana conferindo o app Business.
+- Cotas internas (120 callbacks, 20 envios/min por conta, 3 por destinatário)
+  precisam ser validadas contra a capacidade real antes do piloto.

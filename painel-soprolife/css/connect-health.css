@@ -1,0 +1,58 @@
+/* CONNECT-RC-02 — painel de saúde operacional. Escopo #connect-saude .hl-*; mesma linguagem do Connect. */
+#connect-saude .hl-root { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+#connect-saude .hl-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; background: linear-gradient(120deg, #0b2545 0%, #13426b 70%, #127a78 100%); color: #fff;
+  border-radius: 14px; box-shadow: 0 8px 24px rgba(11, 37, 69, .16); }
+#connect-saude .hl-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+#connect-saude .hl-title strong { font-size: 17px; }
+#connect-saude .hl-when { font-size: 12.5px; opacity: .85; }
+#connect-saude .hl-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+#connect-saude .hl-tenant, #connect-saude .hl-refresh { min-height: 36px; padding: 6px 12px; border-radius: 10px; font: inherit;
+  border: 1px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .12); color: #fff; cursor: pointer; }
+#connect-saude .hl-tenant option { color: #0b2545; }
+#connect-saude .hl-status { margin: 0; min-height: 18px; font-size: 13px; }
+#connect-saude .hl-status[data-kind=error] { color: var(--danger, #dd4f4f); font-weight: 600; }
+#connect-saude .hl-badge { display: inline-flex; align-items: center; min-height: 22px; padding: 1px 10px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 800; letter-spacing: .03em; background: #dff5ee; color: #0f6b52; }
+#connect-saude .hl-badge.hl-warning { background: #fdf0d9; color: #7a4e0b; }
+#connect-saude .hl-badge.hl-critical { background: #fde2e2; color: #9b1c1c; }
+#connect-saude .hl-badge.hl-info { background: #e5eefb; color: #1d4f91; }
+#connect-saude .hl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+#connect-saude .hl-card { background: #fff; border: 1px solid var(--line, #dbe5ef); border-radius: 14px; padding: 12px;
+  min-width: 0; border-top: 4px solid #16a37d; }
+#connect-saude .hl-card[data-sev=warning] { border-top-color: #d99a2b; }
+#connect-saude .hl-card[data-sev=critical] { border-top-color: #dd4f4f; }
+#connect-saude .hl-card[data-sev=info] { border-top-color: #3b7bd6; }
+#connect-saude .hl-card header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#connect-saude .hl-card h3 { margin: 0; font-size: 14.5px; color: var(--navy, #0b2545); }
+#connect-saude .hl-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 10px; }
+#connect-saude .hl-metric { display: flex; flex-direction: column; min-width: 0; }
+#connect-saude .hl-metric strong { font-size: 18px; color: var(--navy, #0b2545); overflow-wrap: anywhere; }
+#connect-saude .hl-metric span { font-size: 12px; color: var(--muted, #6e80a0); }
+#connect-saude .hl-tone-bad strong { color: #b42323; }
+#connect-saude .hl-tone-good strong { color: #0f6b52; }
+#connect-saude .hl-panel { background: #fff; border: 1px solid var(--line, #dbe5ef); border-radius: 14px; padding: 12px; min-width: 0; }
+#connect-saude .hl-panel h3 { margin: 0 0 8px; font-size: 15px; color: var(--navy, #0b2545); }
+#connect-saude .hl-none { margin: 0; color: var(--muted, #6e80a0); }
+#connect-saude .hl-alerts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+#connect-saude .hl-alert { padding: 10px; border-radius: 10px; background: #f6f9fc; border-left: 4px solid #3b7bd6; }
+#connect-saude .hl-alert.hl-warning { border-left-color: #d99a2b; }
+#connect-saude .hl-alert.hl-critical { border-left-color: #dd4f4f; background: #fff6f6; }
+#connect-saude .hl-alert-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#connect-saude .hl-alert-val { font-size: 12px; color: var(--muted, #6e80a0); }
+#connect-saude .hl-alert-act { margin: 6px 0 0; font-size: 13px; color: #33465f; overflow-wrap: anywhere; }
+#connect-saude .hl-alert-owner { margin: 2px 0 0; font-size: 12px; color: var(--muted, #6e80a0); }
+#connect-saude .hl-hint { margin: 0 0 8px; font-size: 12.5px; color: #33465f; }
+#connect-saude .hl-drill-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+#connect-saude .hl-scenario { min-height: 36px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line, #dbe5ef);
+  border-radius: 9px; font: inherit; background: #fff; flex: 1 1 260px; min-width: 0; }
+#connect-saude .hl-run { min-height: 36px; padding: 6px 14px; border: 0; border-radius: 9px; background: #127a78; color: #fff;
+  font: inherit; font-weight: 600; cursor: pointer; }
+#connect-saude button:disabled { opacity: .55; cursor: progress; }
+#connect-saude .hl-sim { margin-top: 10px; padding: 10px; border: 2px dashed #9a6514; border-radius: 12px; background: #fffaf0; }
+#connect-saude .hl-sim-flag { margin: 0 0 6px; font-size: 11.5px; font-weight: 800; letter-spacing: .04em; color: #7a4e0b; }
+#connect-saude .hl-sim-status { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+@media (max-width: 760px) {
+  #connect-saude .hl-grid { grid-template-columns: minmax(0, 1fr); }
+  #connect-saude .hl-run, #connect-saude .hl-scenario { width: 100%; }
+}

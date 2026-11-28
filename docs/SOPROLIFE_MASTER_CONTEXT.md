@@ -9,9 +9,9 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-RC-01: release candidate local — legado 664298e, monitoramento/alertas 11-A, runbook; base `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-RC-02: RC-01 + RC-SECURITY integrados, painel de saúde, ensaios; base `77c8a5f`).
 
-## SoproLife Connect — estado vigente (28/11/2026, CONNECT-RC-01)
+## SoproLife Connect — estado vigente (28/11/2026, CONNECT-RC-02)
 
 Branch de trabalho `claude/connect-integration-02` (Claude 01→05-E integrado
 com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
@@ -116,6 +116,20 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   (gestor; EEGLife com `can_access_eeg`), CLI `python -m app.connect.monitor`
   (0/1/2) e units `soprolife-connect-monitor.{service,timer}` PREPARADAS, não
   instaladas. Limiares `M15_CONNECT_ALERT_*`.
+- **RC-SECURITY (Codex, integrado na RC-02):** migration `c281128rcsec`
+  (`connect_channel_controls`, `connect_channel_quota`); modos por conta
+  `active`/`inbound_only`/`paused` (sem linha = pausado) via
+  `POST /connect/rc/channels/{canal}/{conta}` (admin, auditado); cotas
+  distribuídas no PostgreSQL; prova de vida da transação de autorização antes do
+  envio (`send_guard.require_send_lock`); preflight `GET /connect/rc/pilot-7192`.
+  Tudo atrás de `M15_CONNECT_RC_CONTROLS` (homologação).
+- **Saúde operacional (RC-02):** seção do Centro de Comando (gestor/admin,
+  `js/connect-health.js`) sobre `/connect/monitoring`, que agora inclui modo dos
+  canais e entregas adiadas (cota/canal/trava); ensaio de alertas SIMULADOS em
+  `/connect/monitoring/drills` (fora de prod, sem tocar dados).
+- **Ensaios (RC-02):** `tests/test_connect_rc02_drills.py` e
+  `scripts/connect-rc-drill.sh`; rollback para código anterior ao RC-SECURITY
+  ignora a pausa por canal — fechar por flag antes.
 - **Runbook do RC:** `docs/CONNECT_RUNBOOK_RC.md` — preflight, backup e restore
   (com reaplicação do livro de eliminações), implantação gradual, monitoramento,
   rollback e desligamento emergencial D1–D6 por flag.

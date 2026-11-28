@@ -199,7 +199,9 @@ def test_hold_limit_releases_locks_even_if_transport_hangs(pg, monkeypatch):
         ce.dispatch_due(directory)
         waited = later.result()
     assert waited < 2.2                                 # o servidor derrubou a sessão no limite
-    assert ce.delivery("soprolife", cid, msg.id).state == "sent"   # resultado do envio gravado mesmo assim
+    delivery = ce.delivery("soprolife", cid, msg.id)
+    assert (delivery.state, delivery.last_error) == ("retry_wait", "send_guard_lost_before_send")
+    assert adapter.sent_count == 0
 
 
 def test_lock_limits_are_applied_to_the_transaction(pg):

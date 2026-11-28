@@ -163,7 +163,7 @@ def test_timeout_during_transport_with_concurrent_revocation(pg, fault, expected
 
 def test_lock_loss_mid_transport_then_revocation_never_sends_twice(pg, monkeypatch):
     """O servidor derruba a sessão do portão (limite de retenção) enquanto o transporte trava;
-    o escritor passa, o resultado é gravado uma vez e o próximo ciclo não repete o envio."""
+    o escritor passa, o transporte é interrompido e a revogação barra o próximo ciclo."""
     engine, Sessions = pg
     clock = Clock(T0)
     ce, directory, cid, msg, pid = contact(Sessions(), clock)
@@ -183,10 +183,12 @@ def test_lock_loss_mid_transport_then_revocation_never_sends_twice(pg, monkeypat
         ce.dispatch_due(directory)
         waited = later.result()
     assert waited < 2.0                                               # não esperou o transporte inteiro
-    assert ce.delivery("soprolife", cid, msg.id).state == "sent"
+    delivery = ce.delivery("soprolife", cid, msg.id)
+    assert (delivery.state, delivery.last_error) == ("retry_wait", "send_guard_lost_before_send")
     clock.at += timedelta(minutes=30)
     ce.dispatch_due(directory)
-    assert adapter.sent_count - before == 1
+    assert ce.delivery("soprolife", cid, msg.id).state == "cancelled"
+    assert adapter.sent_count == before
 
 
 def test_crash_after_transport_recovers_by_lookup_without_resend(pg, monkeypatch):

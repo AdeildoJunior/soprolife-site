@@ -72,6 +72,7 @@ def create_app() -> FastAPI:
     app.include_router(funnel.router, prefix=prefix)
     app.include_router(whatsapp.router, prefix=prefix)
     app.include_router(connect.router, prefix=prefix)  # CONNECT-01: 404 até M15_CONNECT_ENABLED
+    app.include_router(connect.callback_router, prefix=prefix)  # portões externos, fechados neste build
     if (settings.connect_enabled and settings.connect_omnichannel_lab and settings.env != "prod"
             and settings.connect_persistence == "database" and settings.connect_cloud_transport != "graph_http"):
         from .routers import omnichannel_lab

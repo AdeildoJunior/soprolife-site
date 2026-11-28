@@ -7,6 +7,7 @@ from . import ChannelCodec, PROFILES, SITES, Refused
 from ..adapters import AdapterError
 from ..contracts import Channel, ChannelAccount, SendResult
 from ..directory import CoreDirectory
+from ..send_guard import require_send_lock
 
 
 def query(db, sql, **params):
@@ -92,8 +93,7 @@ class Transport(ChannelCodec):
             row = query(db, """SELECT o.state AS delivery_state, c.state, c.last_inbound_at FROM connect_conversations c
                 JOIN connect_outbox o ON o.conversation_id=c.id AND o.tenant=c.tenant
                 WHERE o.id=:delivery AND o.author_id=:author AND c.id=:cid AND c.tenant=:tenant
-                AND c.channel=:channel AND c.account_id=:account AND c.sender_ref=:sender
-                FOR UPDATE OF c""", delivery=message.idempotency_key, author=message.approved_by,
+                AND c.channel=:channel AND c.account_id=:account AND c.sender_ref=:sender""", delivery=message.idempotency_key, author=message.approved_by,
                 cid=message.conversation_id, tenant=message.tenant, channel=message.channel.value,
                 account=message.account_id, sender=message.sender_ref).first()
             if not row:
@@ -111,6 +111,7 @@ class Transport(ChannelCodec):
                 quota(db, self._digest("out", message.sender_ref), 8)
             except Refused:
                 return SendResult(False, blocked_reason="rate_limited", retryable=True, retry_after=60)
+            require_send_lock(required=True)  # a conversa continua travada pelo portão do motor
             query(db, "INSERT INTO omni_accept(delivery) VALUES (:id)", id=message.idempotency_key)
             return SendResult(True, provider_ref=ref)
 

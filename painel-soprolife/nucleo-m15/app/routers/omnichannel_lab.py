@@ -12,6 +12,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..connect.adapters import keyed_digest
 from ..connect.contracts import Channel
+from ..connect.engine import ConnectError
 from ..connect.omnichannel_lab import Refused, SITES
 from ..connect.omnichannel_lab.database import query, quota
 from ..connect.crypto import Sealed
@@ -45,6 +46,10 @@ def process(request, action, raw, db):
         if not isinstance(data, dict):
             raise Refused("invalid_body")
         if action == "open":
+            if engine.channel_controls is not None:
+                account = engine.account("webchat", origin)
+                if engine.channel_controls.mode(session, account, lock=True) == "paused":
+                    raise HTTPException(503, "connect_channel_paused")
             token, csrf = lab.open_chat(origin, request.client.host, consent=data.get("consent"))
             response = JSONResponse({"csrf": csrf})
             response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite="strict", max_age=1800)
@@ -103,6 +108,8 @@ async def ingress(action: str, request: Request, db: Session = Depends(get_db)):
         await run_in_threadpool(limit_requests, request, db)
         raw = await _read_body(request, 65536)
         return await run_in_threadpool(process, request, action, raw, db)
+    except ConnectError as exc:
+        raise HTTPException(exc.status, exc.code) from None
     except Refused as exc:
         raise HTTPException(429 if str(exc) == "rate_limited" else 403, str(exc)) from None
     except (KeyError, AttributeError, TypeError, ValueError, OverflowError, OSError, RecursionError):

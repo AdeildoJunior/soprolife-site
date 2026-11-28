@@ -807,7 +807,7 @@ def test_migration_e_aditiva_reversivel_e_recusa_apagar_agrupado(tmp_path, monke
     # Funil prospectivo: head aditiva; guardas e cadeia fiscal preservadas.
     # WhatsApp: new additive head, existing fiscal/EEG chain unchanged.
     # CONNECT-02-A: head aditiva (tabelas connect_*), cadeia abaixo intacta.
-    assert script.get_heads() == ["c271127llm"]
+    assert script.get_heads() == ["c281128rcsec"]
     assert script.get_revision("c271127llm").down_revision == "c271127sec"
     assert script.get_revision("c271127skb").down_revision == "c271127spi"
     assert script.get_revision("c271127spi").down_revision == "c271127pst"

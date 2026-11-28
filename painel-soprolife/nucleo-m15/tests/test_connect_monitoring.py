@@ -28,10 +28,11 @@ def codes(alerts):
 
 def core(**tenant):
     base = {"conversations": {"open": 0, "awaiting_human": 0, "urgent_open": 0, "oldest_unanswered_s": None},
-            "outbox": {"by_state": {}, "oldest_due_s": None, "needs_human": 0, "lease_expired": 0},
+            "outbox": {"by_state": {}, "oldest_due_s": None, "needs_human": 0, "lease_expired": 0, "deferred": {}},
             "parked_statuses": {"active": 0, "expired": 0},
             "llm": {"tokens_today": 0, "daily_tokens": None, "budget_pct": None, "requests": 0, "rejected": 0,
-                    "fallbacks": 0}}
+                    "fallbacks": 0},
+            "channels": {}}
     for k, v in tenant.items():
         base[k] = {**base[k], **v}
     return {"availability": {"db": {"ok": True, "latency_ms": 1.0}}, "tenants": {"soprolife": base}}
@@ -55,6 +56,11 @@ def test_quiet_system_has_no_alert():
     ({"llm": {"budget_pct": 85.0}}, "llm_budget_high", "warning"),
     ({"llm": {"budget_pct": 100.0}}, "llm_budget_closed", "critical"),
     ({"llm": {"rejected": 2}}, "llm_rejected", "warning"),
+    ({"outbox": {"deferred": {"connect_send_rate_limited": 2}}}, "send_rate_limited", "warning"),
+    ({"outbox": {"deferred": {"connect_send_controls_unavailable": 1}}}, "send_controls_unavailable", "critical"),
+    ({"outbox": {"deferred": {"send_guard_lost_before_send": 1}}}, "send_guard_lost", "warning"),
+    ({"channels": {"whatsapp": {"paused": 1}}}, "channel_paused", "warning"),
+    ({"channels": {"instagram": {"inbound_only": 1}}}, "channel_inbound_only", "info"),
 ])
 def test_each_signal_raises_its_alert_with_owner_and_runbook_action(data, code, severity):
     alerts = evaluate(core(**data), limits=dict(DEFAULTS))
@@ -166,3 +172,36 @@ def test_cli_exit_code_follows_the_worst_alert(monkeypatch, capsys):
         assert monitor_cli.main([]) == code
     out = capsys.readouterr().out
     assert "connect.alert code=outbox_stalled severity=critical tenant=soprolife" in out
+
+
+# ------------------------------------------------------------------ RC-02: controles de canal e ensaio
+
+def test_every_drill_scenario_raises_alerts_and_is_marked_simulated(enabled, client, auth):  # noqa: F811
+    from app.connect.monitoring import SCENARIOS
+    lst = client.get(BASE + "/monitoring/drills", headers=auth("gestor")).json()["cenarios"]
+    assert {c["id"] for c in lst} == set(SCENARIOS)
+    expected = {"fila_parada": "outbox_stalled", "canal_pausado": "channel_paused",
+                "urgencia_sem_resposta": "urgent_open", "pix_revisao": "pix_review",
+                "consumo_llm": "llm_budget_closed", "banco_fora": "db_unavailable"}
+    for sid, code in expected.items():
+        r = client.post(f"{BASE}/monitoring/drills/{sid}", headers=auth("gestor")).json()
+        assert r["simulated"] is True and code in {a["code"] for a in r["alerts"]} and r["status"] != "ok"
+    assert client.post(BASE + "/monitoring/drills/x", headers=auth("gestor")).status_code == 404
+    assert client.post(BASE + "/monitoring/drills/banco_fora", headers=auth("operacional")).status_code == 403
+
+
+def test_channel_modes_are_collected_from_rc_controls(pg):
+    from sqlalchemy import text
+    engine, Sessions = pg
+    s = Sessions()
+    s.execute(text("INSERT INTO connect_channel_controls VALUES ('soprolife','whatsapp','sim-soprolife-wa','paused'),"
+                   " ('soprolife','instagram','sim-ig','inbound_only'), ('eeglife','webchat','sim-web','active')"))
+    s.commit()
+    try:
+        data = collect_core(Sessions())
+        assert data["tenants"]["soprolife"]["channels"] == {"whatsapp": {"paused": 1}, "instagram": {"inbound_only": 1}}
+        assert data["tenants"]["eeglife"]["channels"] == {"webchat": {"active": 1}}
+        assert {"channel_paused", "channel_inbound_only"} <= codes(evaluate(data, limits=dict(DEFAULTS)))
+    finally:
+        s.execute(text("DELETE FROM connect_channel_controls"))
+        s.commit()

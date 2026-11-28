@@ -43,6 +43,13 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - `app/connect/monitoring.py` + `monitor.py` — monitoramento só com agregados
   (nunca conteúdo/telefone/nome); alerta novo = código em `ACTIONS` com
   responsável e ação do runbook `docs/CONNECT_RUNBOOK_RC.md`, limiar em `DEFAULTS`.
+- Controles do RC (`channel_controls.py`): conta sem linha = PAUSADA; em demo ou
+  teste com `M15_CONNECT_RC_CONTROLS=true`, abrir as contas antes de qualquer
+  fluxo pela API (`scripts/connect_rc_channels_sintetico.py`). Migration nova:
+  atualizar TODOS os testes que fixam o head (6 arquivos + cadeia M63).
+- Painel `js/connect-health.js` + ensaio `/connect/monitoring/drills`: cenário
+  novo = entrada em `SCENARIOS` e caso em `simulate()`; nunca ler/gravar dados.
+- Rollback para antes do RC-SECURITY perde a pausa por canal: fechar por flag.
 - UI da caixa: nunca recriar controles clicáveis na releitura automática;
   atualizar no lugar (clique perdido no Firefox).
 - Validação conjunta de falhas: `tests/test_connect_integration_04.py`
