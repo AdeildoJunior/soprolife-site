@@ -128,7 +128,7 @@ _M15_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _M15_MAX_REQUEST_BODY = 1024 * 1024
 _M15_MAX_RESPONSE_BODY = 4 * 1024 * 1024
 # O backend aceita PDFs de até 25 MiB. Um MiB adicional cobre o envelope
-# multipart; só POST /laudos recebe esse teto, nunca as rotas JSON comuns.
+# multipart das rotas exatas de upload; as rotas JSON mantêm o teto comum.
 _M15_MAX_REPORT_REQUEST_BODY = 26 * 1024 * 1024
 _M15_MAX_REPORT_RESPONSE_BODY = 26 * 1024 * 1024
 _M15_CONNECT_TIMEOUT = 3.0
@@ -244,7 +244,10 @@ def _safe_request_id(value: str | None) -> str:
 def _is_report_upload(method: str, suffix: str, content_type: str | None) -> bool:
     return (
         method == "POST"
-        and (suffix == "/laudos" or suffix == "/eeg/documentos" or re.fullmatch(rf"/eeg/exames/{_UUID}/(?:laudo|importar)", suffix))
+        and (
+            suffix in {"/laudos", "/laudos/assinatura-externa/enviar", "/eeg/documentos"}
+            or re.fullmatch(rf"/eeg/exames/{_UUID}/(?:laudo|importar)", suffix)
+        )
         and (content_type or "").lower().startswith("multipart/form-data;")
     )
 
