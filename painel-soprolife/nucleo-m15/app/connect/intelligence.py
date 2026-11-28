@@ -101,17 +101,43 @@ OPERATIONAL_TEMPLATES = {
 }
 
 
-def is_structured_operational(category: str, body: str | None) -> bool:
-    return (body or "") in OPERATIONAL_TEMPLATES.get(category, {}).values()
+# CONNECT-05-E — título e palavras-chave também alimentam o modelo (seleção): no caminho
+# administrativo vêm de listas FECHADAS por categoria; qualquer outro valor é livre ⇒ médico.
+OPERATIONAL_TITLES = {
+    "precos": ("Valores dos exames", "Valores", "Preços dos exames"),
+    "horarios": ("Horário de atendimento", "Horários de atendimento"),
+    "unidades": ("Onde atendemos", "Unidades de atendimento"),
+    "pagamentos": ("Formas de pagamento e convênio", "Formas de pagamento"),
+}
+OPERATIONAL_KEYWORDS = {
+    "precos": ("valor", "valores", "preço", "preços", "quanto custa"),
+    "horarios": ("horário", "horários", "funcionamento", "abre", "fecha"),
+    "unidades": ("endereço", "unidade", "onde fica"),
+    "pagamentos": ("pagamento", "pix", "cartão", "convênio", "dinheiro"),
+}
+KEYWORD_SEP = "|"
+
+
+def is_structured_operational(category: str, body: str | None, title: str | None = None,
+                              keywords: str | None = None) -> bool:
+    if (body or "") not in OPERATIONAL_TEMPLATES.get(category, {}).values():
+        return False
+    if title is not None and title not in OPERATIONAL_TITLES.get(category, ()):
+        return False
+    kws = [k for k in (keywords or "").split(KEYWORD_SEP) if k]
+    return all(k in OPERATIONAL_KEYWORDS.get(category, ()) for k in kws)
 
 
 def requires_medical(category: str, *texts) -> bool:
-    """`texts[1]` é o CORPO (convenção de `review_texts`/`review_route`)."""
+    """Convenção de `review_texts`/`review_route`: título, CORPO, palavras-chave (separadas
+    por `|`), nota, linhas de fato."""
     if category not in ADMIN_CATEGORIES or category in CLINICAL_CATEGORIES:
         return True
+    title = texts[0] if texts else None
     body = texts[1] if len(texts) > 1 else None
-    if not is_structured_operational(category, body):
-        return True                                  # texto livre = ambíguo ⇒ médico
+    keywords = texts[2] if len(texts) > 2 else None
+    if not is_structured_operational(category, body, title, keywords):
+        return True                                  # campo livre = ambíguo ⇒ médico
     return any(CLINICAL.search(_fold(t)) or ORIENTATION.search(_fold(t)) for t in texts if t)
 
 
@@ -617,7 +643,7 @@ class Brain:
         doc = Doc(v.article_id, v.id, "", category, v.version, v.title, v.body, v.source, v.canonical_ref,
                   v.valid_until, tuple(v.keywords or ()), tuple(v.fact_slugs or ()))
         lines = self.render_facts(tenant, doc, include_pending=True)["lines"]
-        return [v.title, v.body, " ".join(v.keywords or ()), v.change_note or "", *lines]
+        return [v.title, v.body, KEYWORD_SEP.join(v.keywords or ()), v.change_note or "", *lines]
 
     def _with_facts(self, tenant: str, category: str, clean: dict) -> dict:
         if clean.get("fact_slugs"):

@@ -230,7 +230,7 @@ def test_rejected_proposals_leave_after_metadata_retention(backend):
     learn = Learning(s, clock=clock)
     texts = ("Texto alternativo sem números para os valores do exame.",
              "Outra redação institucional para os valores do exame.")
-    rej, keep = (learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+    rej, keep = (learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores",
                                              "body": t}, oper.id) for t in texts)
     learn.review("soprolife", rej["id"], "rejected", reviewer.id, {"gestor"})
     s.commit()

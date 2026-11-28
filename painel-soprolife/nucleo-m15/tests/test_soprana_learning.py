@@ -315,9 +315,9 @@ def test_correction_proposal_approval_new_version_and_metrics(backend):
     for bad in ("Paciente pediu ligar no 21 99999 0000 amanhã cedo.", "Mande para fulano@exemplo.com o valor.",
                 "Veja https://exemplo.com para o valor completo."):
         with pytest.raises(IntelError):
-            learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+            learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores",
                                         "body": bad}, author.id)
-    p = learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+    p = learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores",
                                     "body": text, "note": "desatualizado"}, author.id)
     s.commit()
     with pytest.raises(IntelError, match="soprana_content_approval_requires_gestor"):
@@ -334,14 +334,14 @@ def test_correction_proposal_approval_new_version_and_metrics(backend):
     assert describe_refs(s, "soprolife", ["kb:valores@2"])["kb:valores@2"]["state"] == "published"
 
     # Lacuna vira artigo novo só por proposta aprovada; clínico exige médico.
-    gap = learn.propose("soprolife", {"origin": "knowledge_gap", "category": "faq", "slug": "resultado-prazo",
+    gap = learn.propose("soprolife", {"origin": "knowledge_gap", "attest_institutional": True, "category": "faq", "slug": "resultado-prazo",
                                       "title": "Prazo do resultado", "body": "O resultado é liberado pelo médico "
                                       "responsável; avisamos quando estiver pronto."}, author.id)
     with pytest.raises(IntelError, match="soprana_clinical_approval_required"):
         learn.review("soprolife", gap["id"], "approved", reviewer.id, user_effective_roles(reviewer))
     ok = learn.review("soprolife", gap["id"], "approved", medico.id, user_effective_roles(medico))
     assert s.get(SopranaArticleVersion, ok["resulting_version_id"]).approved_by == medico.id
-    rej = learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@2", "title": "Valores",
+    rej = learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@2", "title": "Valores",
                                       "body": "Texto alternativo sem números para os valores do exame."}, author.id)
     assert learn.review("soprolife", rej["id"], "rejected", reviewer.id, {"gestor"})["status"] == "rejected"
     s.commit()

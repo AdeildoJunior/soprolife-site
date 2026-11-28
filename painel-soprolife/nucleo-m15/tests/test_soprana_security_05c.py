@@ -74,7 +74,7 @@ def test_f1_individualized_text_never_reaches_table_listing_or_version(backend):
                                         "note": "incompleto"}, oper.id)
     assert s.scalar(select(SopranaProposal.id).where(SopranaProposal.created_by == oper.id)) is None   # nada gravado
     # Texto só no caminho EDITORIAL (gestor, central, sem conversa). Heurística NÃO é anonimização:
-    base = {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores dos exames"}
+    base = {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores dos exames"}
     leaked = learn.propose("soprolife", {**base, "body": "Para a Marlene Prado, os preços variam conforme o "
                                                          "atendimento escolhido."}, author.id)
     s.commit()
@@ -100,7 +100,7 @@ def test_f1_database_refuses_content_outside_pending(backend):
     clock = Clock(T0)
     author, reviewer, _, oper = team(s)
     priced(s, author, reviewer, clock=clock)
-    p = Learning(s, clock=clock).propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1",
+    p = Learning(s, clock=clock).propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1",
                                                        "title": "Valores", "body": "Os valores variam com o local de "
                                                        "atendimento escolhido."}, oper.id)
     s.commit()
@@ -120,7 +120,7 @@ def test_f1_pending_expires_and_derivatives_are_tracked_and_discarded(backend):
     author, reviewer, _, oper = team(s)
     aid = priced(s, author, reviewer, clock=clock)
     learn = Learning(s, clock=clock)
-    old = learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+    old = learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores",
                                       "body": "Os valores variam com o local de atendimento escolhido."}, oper.id)
     s.commit()
     store = SqlStore(s, tp.cipher(), metadata_retention=timedelta(days=30))
@@ -130,7 +130,7 @@ def test_f1_pending_expires_and_derivatives_are_tracked_and_discarded(backend):
     row = s.get(SopranaProposal, old["id"])
     assert row.status == "expired" and row.body is None and row.redacted_at is not None
     # Aprovada: conteúdo da proposta apagado; o derivado (versão) é rastreado.
-    ok = learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+    ok = learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores",
                                      "body": TPL["precos"]["valor_equipe"]},
                        oper.id)
     done = learn.review("soprolife", ok["id"], "approved", reviewer.id, user_effective_roles(reviewer))
@@ -154,7 +154,7 @@ def test_f1_api_hides_proposal_content_from_the_attendant(enabled, client, auth,
     admin_u = db.scalar(select(User).where(User.email == "admin@teste.local"))
     oper_u = db.scalar(select(User).where(User.email == "oper@teste.local"))
     priced(db, gestor_u, admin_u)
-    Learning(db).propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+    Learning(db).propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores",
                                        "body": "Os valores variam com o local de atendimento escolhido."}, oper_u.id)
     db.commit()
     as_oper = client.get(f"{API}/proposals?tenant=soprolife", headers=auth("operacional")).json()["itens"]
@@ -201,7 +201,7 @@ def test_f2_proposal_outside_operational_categories_needs_a_physician(backend):
     clock = Clock(T0)
     author, reviewer, medico, oper = team(s)
     learn = Learning(s, clock=clock)
-    p = learn.propose("soprolife", {"origin": "knowledge_gap", "category": "faq", "slug": "acompanhante",
+    p = learn.propose("soprolife", {"origin": "knowledge_gap", "attest_institutional": True, "category": "faq", "slug": "acompanhante",
                                     "title": "Acompanhante", "body": "Você pode vir com uma pessoa acompanhante ao "
                                     "atendimento."}, oper.id)
     with pytest.raises(IntelError, match="soprana_clinical_approval_required"):
@@ -316,7 +316,7 @@ def test_f4_learning_preserves_validity_and_requires_explicit_renewal(backend):
     b.publish("soprolife", vid, reviewer.id)
     s.commit()
     learn = Learning(s, clock=clock)
-    fields = {"origin": "manual", "origin_ref": "kb:formas@1", "title": "Formas de pagamento",
+    fields = {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:formas@1", "title": "Formas de pagamento",
               "body": TPL["pagamentos"]["formas_abaixo"]}
     keep = learn.propose("soprolife", fields, oper.id)
     done = learn.review("soprolife", keep["id"], "approved", reviewer.id, user_effective_roles(reviewer))
@@ -348,14 +348,14 @@ def test_f4_future_start_is_preserved(backend):
     author, reviewer, _, oper = team(s)
     start = (T0 + timedelta(days=3)).date()
     b = Brain(s, clock=clock)
-    a = b.create("soprolife", "horarios", "horario-novo", {"title": "Horário novo", "body": TPL["horarios"]["horario_unidade"],
+    a = b.create("soprolife", "horarios", "horario-novo", {"title": "Horário de atendimento", "body": TPL["horarios"]["horario_unidade"],
                  "source": FONTE, "valid_from": start.isoformat()},
                  author.id)
     b.approve("soprolife", a["versions"][0]["id"], reviewer.id, user_effective_roles(reviewer))
     b.publish("soprolife", a["versions"][0]["id"], reviewer.id)
     s.commit()
     learn = Learning(s, clock=clock)
-    p = learn.propose("soprolife", {"origin": "manual", "article_id": a["id"], "title": "Horário novo",
+    p = learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "article_id": a["id"], "title": "Horário de atendimento",
                                     "body": TPL["horarios"]["horario_abaixo"]}, oper.id)
     done = learn.review("soprolife", p["id"], "approved", reviewer.id, user_effective_roles(reviewer))
     assert s.get(SopranaArticleVersion, done["resulting_version_id"]).valid_from == start
@@ -370,7 +370,7 @@ def test_f5_proposal_is_bound_to_the_exact_published_version(backend):
     author, reviewer, _, oper = team(s)
     aid = priced(s, author, reviewer, clock=clock)
     learn = Learning(s, clock=clock)
-    body = {"origin": "manual", "title": "Valores", "body": "Os valores variam conforme o local de atendimento."}
+    body = {"origin": "manual", "attest_institutional": True, "title": "Valores", "body": "Os valores variam conforme o local de atendimento."}
     with pytest.raises(IntelError, match="soprana_proposal_version_not_found"):
         learn.propose("soprolife", {**body, "origin_ref": "kb:valores@9"}, oper.id)
     pending = learn.propose("soprolife", {**body, "origin_ref": "kb:valores@1"}, oper.id)

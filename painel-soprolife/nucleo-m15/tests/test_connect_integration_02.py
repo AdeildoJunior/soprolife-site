@@ -41,7 +41,7 @@ def test_archived_base_without_replacement_is_withdrawn_not_reused(backend):
     author, reviewer, _, _ = team(s)
     aid = priced(s, author, reviewer, clock=clock)
     learn = Learning(s, clock=clock)
-    p = learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+    p = learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores",
                                     "body": OPERATIONAL_TEMPLATES["precos"]["valor_equipe"]}, author.id)
     v1 = s.scalar(select(SopranaArticleVersion).where(SopranaArticleVersion.article_id == aid))
     Brain(s, clock=clock).archive("soprolife", v1.id, reviewer.id)      # retirada SEM substituta
@@ -50,7 +50,7 @@ def test_archived_base_without_replacement_is_withdrawn_not_reused(backend):
     with pytest.raises(IntelError, match="soprana_proposal_base_withdrawn"):
         learn.review("soprolife", p["id"], "approved", reviewer.id, user_effective_roles(reviewer))
     with pytest.raises(IntelError, match="soprana_proposal_base_not_published"):
-        learn.propose("soprolife", {"origin": "manual", "article_id": aid, "title": "Valores",
+        learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "article_id": aid, "title": "Valores",
                                     "body": OPERATIONAL_TEMPLATES["precos"]["valor_equipe"]}, author.id)
 
 
@@ -74,9 +74,9 @@ def test_concurrent_editorial_decisions_serialize_on_the_article(pg):
     roles = user_effective_roles(reviewer)
     learn = Learning(s)
     body = OPERATIONAL_TEMPLATES["precos"]["valor_equipe"]
-    a = learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores A",
+    a = learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores dos exames",
                                     "body": body}, author.id)
-    b = learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores B",
+    b = learn.propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores",
                                     "body": body}, author.id)
     s.commit()
     barrier = threading.Barrier(2)
@@ -95,7 +95,7 @@ def test_concurrent_archive_and_review_never_build_on_a_withdrawn_base(pg):
     s = Sessions()
     author, reviewer, _, _ = team(s)
     aid = priced(s, author, reviewer)
-    p = Learning(s).propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+    p = Learning(s).propose("soprolife", {"origin": "manual", "attest_institutional": True, "origin_ref": "kb:valores@1", "title": "Valores",
                                           "body": OPERATIONAL_TEMPLATES["precos"]["valor_equipe"]}, author.id)
     v1 = s.scalar(select(SopranaArticleVersion.id).where(SopranaArticleVersion.article_id == aid))
     s.commit()

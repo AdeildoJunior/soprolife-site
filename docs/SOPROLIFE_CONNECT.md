@@ -574,6 +574,11 @@ na consulta.
 
 ## 3J. Soprana LLM — redação assistida fundamentada (CONNECT-05-D)
 
+> **Substituído em parte pela §3L (05-E):** o modelo não redige mais texto
+> (só seleciona), não recebe mensagem nem histórico, e a checagem de
+> fundamentação em prosa deu lugar ao contrato de seleção. Riscos residuais,
+> provedores, orçamento e consumo continuam valendo como descrito aqui.
+
 Migration aditiva `c271127llm` (head única). Nesta etapa: **só provedor
 simulado**; nenhuma chamada externa, nenhum envio automático, nenhuma
 ferramenta de ação.
@@ -656,6 +661,46 @@ são as tabelas CANÔNICAS.
   comercial sem disparo periódico.
 - **Demo unificada:** `scripts/connect-unified-demo.sh` (PostgreSQL efêmero em
   contêiner, removido ao sair) + `scripts/connect-unified-demo-shots.cjs`.
+
+## 3L. Soprana segura por construção (CONNECT-05-E)
+
+Resolve os achados restantes da CONNECT-05-D-AUD (os já tratados na §3K —
+base arquivada, trava editorial e reserva atômica — não foram repetidos).
+
+- **Fatos renderizados deterministicamente.** O provedor devolve só
+  `{"trechos": [...], "fatos": [...]}` (esquema fechado; saída estruturada
+  no provedor externo/local) escolhendo entre identificadores fornecidos.
+  O rascunho é montado pelo sistema: saudação aprovada da persona + corpos
+  PUBLICADOS na ordem escolhida + linhas dos fatos selecionados
+  (`llm.render_selection`). Prosa, campo extra, identificador inventado ou
+  fato de outro trecho ⇒ texto literal da base.
+- **Privacidade por construção.** O provedor não recebe a mensagem nem o
+  histórico: só o conhecimento autorizado e a consulta estruturada (tópicos
+  da triagem + palavras da pergunta cujo radical existe na base,
+  `llm.query_terms`). O mock não guarda requisições (`record=False`).
+- **Elegibilidade antes do LLM.** O motor decide supressão, lápide de
+  eliminação (inclusive reentrega anterior a ela), validade, janela de 24 h,
+  estado (bloqueada/com humano) e política de contato ANTES de consultar a
+  base; inelegível ⇒ nenhum prompt.
+- **Consumo após falhas.** Falha do provedor conta tentativa e tokens de
+  entrada estimados e retém a reserva (conservador); uso gravado em
+  transação independente no PostgreSQL (sobrevive ao rollback do ingresso).
+- **Conteúdo vivo.** O rascunho guarda a SELEÇÃO; a revalidação re-renderiza
+  com corpos, fatos, unidades (cadastro vivo) e persona atuais e exige texto
+  idêntico — renomear a unidade sem nova versão do fato invalida. No
+  transporte, `PublishedKnowledge.send_guard` trava para leitura (FOR SHARE)
+  artigos, versões publicadas, fatos, unidades e autorizações, reconfere e
+  só então envia; publicar/arquivar/alterar espera. Mudou entre autorização
+  e transporte ⇒ entrega `cancelled` com `draft_knowledge_stale`.
+- **Editorial.** Caminho do gestor exige corpo, título e palavras-chave de
+  listas fechadas (`OPERATIONAL_TEMPLATES/TITLES/KEYWORDS`); qualquer campo
+  livre ⇒ médico. Sinal só é aceito com a mesma publicação viva. Proposta
+  editorial exige `attest_institutional: true` (registrado na trilha como
+  `atestado`), vai para o médico se for texto livre, é lida só por quem
+  revisa e é apagada na decisão/expiração. A heurística de PII continua
+  apenas complementar.
+- Trilha: `atestado`, `provedor` e `tokens` entraram na lista de chaves
+  permitidas (`app/audit.py`); antes, os dois últimos eram descartados.
 
 ## 3A. Persistência (CONNECT-02-A)
 

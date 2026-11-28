@@ -331,6 +331,13 @@
       tplPick.appendChild(el("option", { value: "", text: Object.keys(t).length ? "Texto livre (revisão médica)" : "Texto livre" }));
       Object.keys(t).forEach(function (k) { tplPick.appendChild(el("option", { value: k, text: t[k] })); });
       tplPick.disabled = !Object.keys(t).length;
+      // CONNECT-05-E — títulos padrão do caminho administrativo (outro título = revisão médica).
+      var titles = (state.overview && state.overview.operational_titles || {})[catNow] || [];
+      var list = document.getElementById("siOperationalTitles");
+      if (!list) { list = el("datalist", { id: "siOperationalTitles" }); document.body.appendChild(list); }
+      list.textContent = "";
+      titles.forEach(function (x) { list.appendChild(el("option", { value: x })); });
+      if (title) title.setAttribute("list", "siOperationalTitles");
     }
     tplPick.addEventListener("change", function () {
       var catNow = (cat && cat.value) || (state.detail && state.detail.category) || "";

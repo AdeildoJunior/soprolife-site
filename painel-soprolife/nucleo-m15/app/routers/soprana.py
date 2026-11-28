@@ -127,7 +127,9 @@ def overview(tenant: Tenant = "soprolife", db: Session = Depends(get_db),
     from ..connect.intelligence import CHANGE_REASONS, PROPOSAL_REASONS
     out["change_reasons"], out["fact_notes"], out["proposal_reasons"] = CHANGE_REASONS, FACT_NOTES, PROPOSAL_REASONS
     from ..connect.intelligence import OPERATIONAL_TEMPLATES
+    from ..connect.intelligence import OPERATIONAL_KEYWORDS, OPERATIONAL_TITLES
     out["operational_templates"] = OPERATIONAL_TEMPLATES          # CONNECT-05-D — caminho administrativo
+    out["operational_titles"], out["operational_keywords"] = OPERATIONAL_TITLES, OPERATIONAL_KEYWORDS
     out["kb_source"] = get_settings().connect_soprana_kb_source
     out["category_labels"] = CATEGORIES
     return out
@@ -336,6 +338,8 @@ class ProposalFields(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     body: str | None = Field(default=None, max_length=4000)
     note: str | None = Field(default=None, max_length=400)
+    # CONNECT-05-E — proposta editorial: atestado explícito de texto institucional sem dado de pessoa.
+    attest_institutional: bool = False
 
 
 class ProposalReview(BaseModel):

@@ -54,7 +54,7 @@ CONNECT_TABLES = ("connect_erasures", "connect_suppressions", "connect_preferenc
                   "connect_messages", "connect_event_receipts", "connect_conversations",
                   "connect_channel_addresses",
                   # CONNECT-05-A/B — a base da Soprana também é limpa entre testes PostgreSQL.
-                  "soprana_proposals", "soprana_feedback", "soprana_facts", "soprana_personas",
+                  "soprana_proposals", "soprana_feedback", "soprana_facts", "soprana_personas", "soprana_llm_usage",
                   "soprana_article_versions", "soprana_articles")
 
 

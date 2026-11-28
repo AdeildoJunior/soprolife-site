@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import re
@@ -93,34 +94,66 @@ class PublishedKnowledge:
             return "draft_knowledge_stale"
         return None
 
+    @contextmanager
+    def send_guard(self, tenant: str, ref: str, text: str, facts):
+        """CONNECT-05-E — conferência NO transporte. No PostgreSQL abre uma transação
+        própria, trava para leitura (FOR SHARE) os artigos citados, as versões publicadas,
+        os fatos e as unidades/autorização do cadastro usados, reconfere o conteúdo vivo e
+        mantém as travas até o envio terminar (quem publica/arquiva/altera usa FOR UPDATE e
+        espera). Rende o motivo da recusa ou None. Em SQLite (testes/demo) só reconfere."""
+        bind = self.brain.db.get_bind()
+        if bind.dialect.name != "postgresql":
+            yield self.revalidate(tenant, ref, text, facts)
+            return
+        from sqlalchemy import select
+        from sqlalchemy.orm import Session
+        from ..models import (PartnerUnit, SopranaArticle as A, SopranaArticleVersion as V, SopranaFact as F,
+                              SopranaUnitAuthorization as UA)
+        refs = [ref] + [x for x in (facts or ()) if str(x).startswith("kb:")]
+        slugs = [m.group(1) for m in (KB_REF.fullmatch(r) for r in refs) if m]
+        with Session(bind=bind) as s:
+            arts = s.execute(select(A).where(A.tenant == tenant, A.slug.in_(slugs)).order_by(A.id)
+                             .with_for_update(read=True)).scalars().all()
+            versions = s.execute(select(V).where(V.article_id.in_([a.id for a in arts]), V.state == "published")
+                                 .with_for_update(read=True)).scalars().all()
+            fact_slugs = sorted({f for v in versions for f in (v.fact_slugs or [])})
+            rows = s.execute(select(F).where(F.tenant == tenant, F.slug.in_(fact_slugs), F.state == "published")
+                             .order_by(F.id).with_for_update(read=True)).scalars().all() if fact_slugs else []
+            units = sorted({f.partner_unit_id for f in rows if f.partner_unit_id})
+            if units:
+                s.execute(select(PartnerUnit.id).where(PartnerUnit.id.in_(units)).with_for_update(read=True)).all()
+                s.execute(select(UA.partner_unit_id).where(UA.tenant == tenant, UA.partner_unit_id.in_(units))
+                          .with_for_update(read=True)).all()
+            guard = PublishedKnowledge(s, clock=self.brain.clock)
+            try:
+                yield guard.revalidate(tenant, ref, text, facts)
+            finally:
+                s.commit()                       # libera as travas depois do transporte
+
     def _revalidate_assisted(self, tenant: str, doc, text: str, facts) -> str | None:
-        """CONNECT-05-D — rascunho REDIGIDO: o texto não é literal, então confere a base usada.
-        Cada artigo citado na MESMA versão publicada e válida, cada fato na MESMA versão, nenhum
-        fato ausente, e todo número do texto ainda presente no conhecimento de agora (192 à parte)."""
-        from .llm import _NUMBER
+        """CONNECT-05-E — rascunho de SELEÇÃO assistida: re-renderiza a partir do conteúdo VIVO
+        (corpos publicados, fatos e cadastro de unidades lidos agora, persona atual) e exige texto
+        idêntico. Mudou o nome/endereço da unidade sem nova versão do fato, a persona, um fato ou
+        um artigo — o texto muda e o rascunho é recusado."""
+        from .llm import passage_for, render_selection
         published = {d.slug: d for d in self.brain.published_docs(tenant)}
-        docs = [doc]
+        chosen_docs = [doc]
         for ref in (x for x in facts if str(x).startswith("kb:")):
             m = KB_REF.fullmatch(ref)
             d = published.get(m.group(1)) if m else None
             if d is None or d.version != int(m.group(2)):
                 return "draft_knowledge_stale"
-            docs.append(d)
-        current, knowledge = [], []
-        for d in docs:
-            r = self.brain.render_facts(tenant, d)
-            if r["missing"]:
-                return "draft_knowledge_stale"
-            current += [f"{f['slug']}@{f['version']}" for f in r["facts"]]
-            knowledge += [d.title, d.body, *r["lines"]]
-        stored = [x for x in facts if not str(x).startswith(("kb:", "llm:"))]
-        if sorted(stored) != sorted(current):
+            chosen_docs.append(d)
+        passages = [passage_for(self.brain, tenant, d) for d in chosen_docs]
+        if any(p is None for p in passages):
             return "draft_knowledge_stale"
-        joined = "\n".join(knowledge)
-        if any(n != "192" and n not in joined for n in _NUMBER.findall(text or "")):
+        selected = [x for x in facts if not str(x).startswith(("kb:", "llm:"))]
+        if any(f not in {fid for p in passages for fid in p.fact_refs} for f in selected):
+            return "draft_knowledge_stale"
+        persona = self.brain.persona(tenant)["current"]
+        if render_selection(persona, passages, [p.ref for p in passages], selected) != (text or ""):
             return "draft_knowledge_stale"
         return None
-
 
 def describe_refs(db, tenant: str, refs) -> dict:
     """`kb:slug@vN` → título, categoria, fonte e fatos daquela versão (para a tela do atendimento)."""
@@ -262,6 +295,10 @@ class Learning:
                 raise IntelError("soprana_signal_reason_required")
             title = body = None
         else:
+            # CONNECT-05-E — proposta editorial exige ATESTADO explícito de quem escreve: texto
+            # institucional, sem dado de pessoa (a guarda é heurística; o atestado fica na trilha).
+            if fields.get("attest_institutional") is not True:
+                raise IntelError("soprana_proposal_attestation_required")
             title = _clean(fields.get("title"), lo=3, hi=120, code="soprana_title_invalid")
             body = _clean(fields.get("body"), lo=20, hi=2000, code="soprana_body_invalid")
             for text, code in ((title, "soprana_title"), (body, "soprana_body")):
@@ -272,7 +309,8 @@ class Learning:
               status="pending", created_by=user_id, created_at=self.clock())
         self.db.add(p)
         self.db.flush()
-        _audit(self.db, "proposal.created", "soprana_proposal", p.id, user_id, marca=tenant, contexto=origin)
+        _audit(self.db, "proposal.created", "soprana_proposal", p.id, user_id, marca=tenant, contexto=origin,
+               atestado=None if signal else True)
         return _pdict(p, content=True)
 
     def _route(self, tenant: str, p) -> str:
@@ -318,6 +356,14 @@ class Learning:
             raise IntelError("soprana_proposal_decision_invalid")
         now, today = self.clock(), self.clock().date()
         if decision == "approved" and p.origin == "draft_correction":
+            # CONNECT-05-E — aceitar sinal também exige a MESMA publicação viva (trava do artigo):
+            # arquivada sem substituta ou superada ⇒ o sinal perdeu o objeto.
+            art = self.brain._article(tenant, p.article_id, lock=True) if p.article_id else None
+            published = self._published(art)[0] if art else None
+            if published is None:
+                raise IntelError("soprana_proposal_base_withdrawn", 409)
+            if p.base_version is not None and published.version != p.base_version:
+                raise IntelError("soprana_proposal_base_superseded", 409)
             # Sinal aceito: nenhuma versão nasce dele; a revisão do artigo é ato editorial na central.
             p.status, p.reviewed_by, p.reviewed_at = decision, user_id, now
             self._redact(p, now)

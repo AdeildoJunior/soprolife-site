@@ -9,166 +9,60 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-INTEGRATION-02: LLM + Direct/chat + comercial; base `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-05-E: Soprana segura por construção; base `77c8a5f`).
 
-## SoproLife Connect (CONNECT-INTEGRATION-02) — 28/11/2026
+## SoproLife Connect — estado vigente (28/11/2026, CONNECT-05-E)
 
-Branch `claude/connect-integration-02` = 05-D + Codex 07-A/08-A/08-B. Head
-única `c271127llm`; esquemas de laboratório (`omni_*`, `connect_commercial_*`)
-isolados e instalados à parte. Pendência da 05-C-AUD fechada (base retirada
-+ trava editorial do artigo); orçamento LLM com reserva atômica; agenda
-concorrente serializada. Provedores reais, histórico, disparos e produção
-seguem bloqueados. Demo unificada em PostgreSQL efêmero. Contrato §3K.
+Branch de trabalho `claude/connect-integration-02` (Claude 01→05-E integrado
+com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
+`M15_CONNECT_ENABLED=false` (rotas `/connect/*` 404 e recusa com
+`M15_ENV=prod`), transporte Graph inalcançável
+(`activation.AUTHORIZED_UP_TO="simulated"`), LLM `off`
+(`LLM_AUTHORIZED={"mock"}`), laboratórios omnicanal/comercial desligados,
+histórico de coexistência offline. Head Alembic única `c271127llm`; esquemas
+de laboratório (`omni_*`, `connect_commercial_*`) fora do Alembic. Contrato
+completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
+(§3A–§3L). Skill: `soprolife-connect`.
 
-## SoproLife Connect (CONNECT-05-D) — 27/11/2026
-
-Redação assistida por LLM, sempre rascunho e fundamentada só na base
-publicada (`app/connect/llm.py`, migration `c271127llm`). Provedores
-intercambiáveis: `mock` (único autorizado), `local` (loopback) e `external`
-(Messages API) preparados e bloqueados. Prompt em blocos separados
-(instruções / conhecimento autorizado / conteúdo recebido), checagem de
-fundamentação e queda para o texto literal; orçamento diário e consumo por
-marca. Gestor aprova só texto padrão operacional; atendimento envia só sinal
-sem texto. Padrão `M15_CONNECT_SOPRANA_LLM_PROVIDER=off`. Contrato §3J.
-
-## SoproLife Connect (CONNECT-05-C) — 27/11/2026
-
-Os 7 achados da CONNECT-05-AUD fechados (migration `c271127sec`, head única):
-propostas nascem em branco, conteúdo só enquanto pendente e só para quem
-revisa; médico obrigatório fora das quatro categorias operacionais; versões de
-artigo e fatos reconferidas antes de cada despacho/retry do outbox; vigência
-herdada (renovação explícita); proposta presa à versão exata; unidades
-autorizadas por marca; metadados editoriais em vocabulário fechado. Revisão
-médica no shell clínico (`/clinical-queue`), sem abrir a central ao médico.
-Heurística não é anonimização. Contrato §3I em [SoproLife Connect](SOPROLIFE_CONNECT.md).
-
-## SoproLife Connect (CONNECT-INTEGRATION-01) — 27/11/2026
-
-Branch `claude/connect-integration-01` integra CONNECT-05-B (Claude) e
-CONNECT-03-AUD/H/H2 (Codex: bloqueio no próprio transporte Graph e
-laboratório OFFLINE de histórico/coexistência). Head Alembic única
-`c271127skb`; `connect_lab_*` só em banco descartável, nunca importado pelo
-app nem pela Soprana. Rascunho da base é revalidado no envio (409
-`draft_knowledge_stale`); propostas e artigos recusam dado pessoal e, na
-correção, trechos copiados da conversa; propostas recusadas expiram com o
-metadado. Histórico e transporte real seguem desligados. Contrato §3H em
-[SoproLife Connect](SOPROLIFE_CONNECT.md).
-
-## SoproLife Connect (CONNECT-05-B) — 27/11/2026
-
-`M15_CONNECT_SOPRANA_KB_SOURCE=published` (padrão `fixture`) liga a base
-PUBLICADA da Soprana Intelligence aos rascunhos do Connect, sempre DEPOIS das
-guardas fixas (urgência/clínica/opt-out/instrução/humano). Fatos verificados
-estruturados (`soprana_facts`, migration aditiva `c271127skb`, head nova):
-preço por serviço do catálogo existente, horário, unidade/endereço lidos ao
-vivo de `partner_units`, pagamento de `schemas.FormaPagamento`. Texto livre
-sem dígito (só 192). Clínico/preparo só com papel `medico`. Correção humana
-→ proposta (`soprana_proposals`) → aprovação por outra pessoa → nova versão.
-Métricas e lacunas pela trilha, sem conteúdo. Contrato §3G.
-
-## SoproLife Connect (CONNECT-05-A) — 27/11/2026
-
-Soprana Intelligence (menu próprio, seção `#soprana`, mesmos portões do
-Connect): base de conhecimento por marca, versionada e com quatro olhos
-(rascunho → aprovado → publicado → arquivado; preparo só médico/admin),
-fonte e validade obrigatórias; guarda contra preço/horário/endereço/número
-inventado; dado canônico só como referência viva (catálogo de modalidades
-EEG). Busca local BM25 (fundação RAG), laboratório com guardas da Soprana
-antes da busca, persona por marca com limites fixos, retornos humanos para
-aprendizado futuro, provedores de IA externos listados e desligados.
-Tabelas `soprana_*` (migration aditiva `c271127spi`, head nova). Não afeta
-ainda os rascunhos do atendimento. Contrato §3F.
-
-## SoproLife Connect (CONNECT-03-B) — 27/11/2026
-
-Cliente HTTP oficial da Graph (`app/connect/graph_http.py`) pronto e
-**inalcançável** neste build (`activation.AUTHORIZED_UP_TO = "simulated"`):
-destino fixo, sem redirect/proxy/retry próprio, conexão falha ⇒ não saiu,
-falha após escrever ⇒ incerto. Configuração exclusiva do número de teste
-(`app/connect/cloud_config.py`, `M15_CONNECT_CLOUD_*` só em `m15.env`, 1 a 5
-destinatários autorizados). Status antecipados guardados e reaplicados
-(`connect_pending_statuses`, migration aditiva `c271127pst`, head nova;
-`provider_ref` alargado para 255). Credencial/conta/pagamento pausam o envio
-15 min. Contato só com BSUID nunca cria identidade (`bsuid_crm.py`).
-Checklist de ativação/rollback em [CONNECT_CLOUD_ATIVACAO.md](CONNECT_CLOUD_ATIVACAO.md);
-contrato §3E. Testes PG com banco próprio por módulo (`tests/_pg_isolation.py`).
-
-## SoproLife Connect (CONNECT-03-A) — 27/11/2026
-
-Adaptador oficial WhatsApp Cloud API (`app/connect/cloud_api.py`) com
-transporte HTTP **simulado** — sem rede, sem Meta, sem número conectado. Contrato
-confirmado na documentação oficial: 200 = aceito (WAMID); envio/entrega/leitura/
-falha só por webhook de status, fora de ordem e duplicado; correlação por
-`biz_opaque_callback_data` (= id da entrega); **sem** idempotência nem consulta
-pela nossa chave (incerto ⇒ webhook ou humano). Remetente pelo BSUID; endereço
-de resposta só cifrado (`connect_channel_addresses`, migration aditiva
-`c271127cld`, head nova; `connect_outbox` + `provider_status`/`template_ref`).
-Modelos aprovados fora da janela de 24 h; ecos do app Business espelhados;
-`history`/`smb_app_state_sync` descartados (arquitetura em `coexistence.py`).
-Ponte para o funil/CRM existentes reusa `services.whatsapp.process` com a
-MESMA chave de evento do receptor (sem duplicidade; receptor intocado).
-Ativação fail-closed: `simulated` → número de teste Meta → piloto 7192 →
-produção 1775; só `simulated` autorizada. Contrato §3D em
-[SoproLife Connect](SOPROLIFE_CONNECT.md).
-
-## SoproLife Connect (CONNECT-02-C) — 27/11/2026
-
-Outbox transacional persistente (`connect_outbox`, migration aditiva
-`c271127obx`, head nova; `connect_read_marks` para não lidas): resposta e
-entrega na mesma transação, `Idempotency-Key` obrigatória (428), envio fora
-da transação sob lease, backoff, recuperação após reinício e resultado
-incerto reconciliado por consulta ao provedor — sem resposta, decisão humana,
-nunca reenvio cego. Despachante opcional na API
-(`M15_CONNECT_OUTBOX_WORKER`, padrão false) ou `app.cli connect despachar`.
-Tela sem cabeçalho/seletor próprios, indicadores clicáveis como filtros,
-busca por POST, painel recolhível, compositor fixo, não lidas e atualização
-automática por carimbo (`/stamp`) que preserva digitação, seleção, filtros e
-rolagem e pausa fora da tela. Soprana distingue unidades, horários, valores,
-agendamento e telemedicina sem afirmar fatos não aprovados; urgência vence.
-Contrato §3C em [SoproLife Connect](SOPROLIFE_CONNECT.md).
-
-## SoproLife Connect (CONNECT-02-B) — 27/11/2026
-
-Caixa de entrada unificada na seção `#connect` (`js/connect-inbox.js`,
-grupo `connect` do `boot-gate`), estilo WhatsApp Web em navy/teal: fila
-paginada por cursor com filtros e indicadores, histórico, assumir/transferir/
-encerrar, Soprana com aprovar/editar/descartar e resposta **simulada**,
-consentimento e bloqueios visíveis, atalhos CRM/paciente/agendamento só com
-identidade confirmada, SoproLife/EEGLife isoladas. Menu oculto enquanto a
-API do Connect responde 404 (desligado/prod). Demo local:
-`scripts/connect-local-demo.sh`. Contrato §3B.
-
-## SoproLife Connect (CONNECT-02-A) — 27/11/2026
-
-Persistência do Connect em tabelas próprias `connect_*` (migration aditiva
-`c271126cnx`, downgrade recusa evidência): conversas, mensagens, rascunhos,
-preferências, recibos de deduplicação, supressões (opt-out) e lápides de
-eliminação. Unidade de trabalho por operação (`app/connect/store.py`) com
-`ON CONFLICT`, `FOR UPDATE`, `version` e retry; auditoria em `audit_logs`
-(`connect.*`) no mesmo commit. Conteúdo só cifrado (AES-256-GCM, chaves
-`M15_CONNECT_CONTENT_KEYS` versionadas, AAD com marca/classe/id). Expurgo,
-rotação e reaplicação de eliminações após restauração por `app.cli connect`.
-Continua desligado, recusado em prod, sem UI, sem envio externo, sem LLM e
-sem tocar no receptor `w141126wa`. Contrato §3A em
-[SoproLife Connect](SOPROLIFE_CONNECT.md).
-
-## SoproLife Connect (CONNECT-01) — 26/11/2026
-
-Fundação omnichannel em `nucleo-m15/app/connect/` (adaptadores, contrato
-canônico, motor, Soprana determinística, diretório somente-leitura) e rotas
-`/connect/*`. **Desligado** (`M15_CONNECT_ENABLED=false`), só modo
-`simulation`, só memória de processo, recusado com `M15_ENV=prod`. Sem tabela,
-migration, envio, webhook Meta ou dado real. Reutiliza `exact_people`,
-consentimento WhatsApp por marca, RBAC e `can_access_eeg`. Uma
-correspondência por telefone é só sugestão; telefone compartilhado exige
-confirmação explícita de candidato elegível antes da resposta. O portão
-precede autenticação e parsing. O motor serializa operações dentro de um
-processo, expira conteúdo no acesso e exige humano atribuído para responder.
-O receptor `/integrations/whatsapp/*` (`w141126wa`) não foi alterado e segue
-descartando conteúdo. Ativação Meta bloqueada (perfil incompleto, portfólio
-não verificado, app em desenvolvimento, sem número de produção; coexistência
-exige Tech Provider/Solution Partner). Contrato, riscos e roadmap:
-[SoproLife Connect](SOPROLIFE_CONNECT.md). Skill: `soprolife-connect`.
+- **Núcleo** (`nucleo-m15/app/connect/`): contrato canônico, adaptadores
+  (simulado, Cloud API com transporte simulado, Direct/chat de laboratório),
+  motor com estados, handoff, identidade só por ato humano (telefone
+  compartilhado ⇒ candidato explícito), saída só por humano atribuído.
+  Receptor `/integrations/whatsapp/*` (`w141126wa`) intocado.
+- **Persistência:** tabelas `connect_*`, conteúdo só cifrado (AES-256-GCM,
+  AAD marca/classe/id), supressões e lápides permanentes, expurgo, rotação e
+  reaplicação de eliminações após restauração (`app.cli connect`).
+- **Outbox:** resposta e entrega na mesma transação, `Idempotency-Key`,
+  envio sob lease fora da transação, incerto ⇒ consulta ou humano (nunca
+  reenvio cego). WAMID/`biz_opaque_callback_data`, status fora de ordem,
+  janela de 24 h e modelos aprovados.
+- **Caixa** (`#connect`): fila unificada WhatsApp/Instagram/chat, marcas
+  isoladas, consentimento e bloqueios visíveis, atualização por carimbo.
+- **Soprana Intelligence** (`#soprana`): base versionada por marca com quatro
+  olhos; gestor aprova SÓ conteúdo operacional estruturado (corpo, título e
+  palavras-chave de listas fechadas); todo o resto exige papel `medico`.
+  Fatos verificados (preço, horário, unidade autorizada por marca,
+  pagamento) renderizados pelo sistema. Atendimento envia só SINAL sem texto;
+  proposta editorial (gestor, com atestado) só sobre a versão publicada viva;
+  trava editorial do artigo em toda decisão. Revisão médica no shell clínico
+  (`/clinical-queue`).
+- **Rascunhos da base:** triagem fixa e ELEGIBILIDADE (supressão, lápide,
+  validade, janela, estado, política de contato) antes de qualquer consulta.
+  Com LLM, o provedor só recebe conhecimento autorizado e termos da pergunta
+  presentes na base (sem mensagem, sem histórico) e só devolve uma SELEÇÃO de
+  trechos/fatos; o texto é renderizado deterministicamente. Revalidação por
+  re-renderização do conteúdo vivo antes de enfileirar e no transporte (base
+  travada FOR SHARE durante o envio). Orçamento por marca com reserva
+  atômica; consumo registrado também em falha e fora da transação do
+  atendimento.
+- **Comercial (07-A, laboratório):** CRM, lead, agenda (espirometria/EEG) e
+  follow-up canônicos; textos institucionais fixos revisados; sem disparo.
+- **Heurísticas não são garantia:** guardas de PII e de conteúdo são
+  defesa em profundidade; a garantia vem da construção (sinal sem texto,
+  seleção sem texto livre, revisão humana, provedores reais bloqueados).
+- **Pendências para ativação real:** DPA/LGPD, App Review Meta, SDK oficial
+  `anthropic`, borda HTTPS/limites distribuídos, agenda canônica fora do
+  Connect sem trava conjunta.
 
 ## Home operacional — 21/11/2026
 

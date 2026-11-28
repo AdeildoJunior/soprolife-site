@@ -413,25 +413,6 @@ class ConnectEngine:
         observed, identity = c.observed_identity, c.identity
         expires_at = ev.occurred_at + self.retention
         t = triage(ev.text, ev.tenant, self.kb)
-        # CONNECT-05-B — com a base publicada ligada, só mensagem SEM transferência
-        # (urgência, clínica, opt-out, instrução, pedido de humano já decidiram
-        # acima com os textos fixos de segurança) consulta a base. Sem resposta
-        # relevante: nada de rascunho e a lacuna fica registrada (sem conteúdo).
-        knowledge_score, knowledge_gap = None, False
-        if (self.knowledge is not None and ev.text is not None and t.handoff is None and not t.opt_out
-                and not stale):
-            # CONNECT-05-D — contexto da conversa (só o que ainda está legível e dentro da
-            # retenção) para a redação assistida; o compositor mascara e limita.
-            context = [(m.direction, getattr(m.text, "value", m.text)) for m in c.messages[-12:]
-                       if m.text is not None and not m.cleared and not m.unreadable]
-            found = self.knowledge.suggest(ev.tenant, ev.text.value, t.topics, context=context)
-            if found is not None:
-                t = dataclasses.replace(t, draft_text=found.text, draft_ref=found.ref, draft_facts=found.facts)
-                knowledge_score = found.score
-            else:
-                t = dataclasses.replace(t, draft_text=None, draft_ref=None)
-                knowledge_gap = True
-
         if item.identity is not None and not stale:
             observed = directory.lookup(ev.tenant, item.identity)
             if (identity.status is not IdentityStatus.CONFIRMED or observed.archived_match
@@ -439,12 +420,32 @@ class ConnectEngine:
                     and identity.person_id not in observed.candidate_ids)):
                 identity = observed
         suppressed = tx.suppressed(key)
-        allow_draft = (
-            not stale and not t.opt_out and not suppressed and expires_at > now and bool(t.draft_text)
+        erased_at = tx.erasure(key)
+        contact_block = self._contact_block(ev.tenant, identity, observed, directory)
+        # CONNECT-05-E — ELEGIBILIDADE antes de consultar a base (e, portanto, antes de
+        # montar qualquer prompt): supressão, lápide de eliminação, validade do conteúdo,
+        # janela de 24 h, estado da conversa e política de contato. Inelegível ⇒ a base
+        # nem é consultada. A triagem fixa (urgência, clínica, opt-out, instrução, humano)
+        # já decidiu acima com os textos de segurança.
+        eligible = (
+            not stale and not t.opt_out and not suppressed and expires_at > now
+            and not (erased_at is not None and ev.occurred_at <= erased_at)
             and c.state not in (S.BLOCKED, S.HUMAN_ACTIVE)
-            and now - ev.occurred_at < SERVICE_WINDOW
-            and self._contact_block(ev.tenant, identity, observed, directory) is None
+            and now - ev.occurred_at < SERVICE_WINDOW and contact_block is None
         )
+        knowledge_score, knowledge_gap = None, False
+        if self.knowledge is not None and ev.text is not None and t.handoff is None and not t.opt_out:
+            found = None
+            if eligible:
+                # Só a mensagem atual; histórico não vai ao compositor (privacidade por construção).
+                found = self.knowledge.suggest(ev.tenant, ev.text.value, t.topics)
+            if found is not None:
+                t = dataclasses.replace(t, draft_text=found.text, draft_ref=found.ref, draft_facts=found.facts)
+                knowledge_score = found.score
+            else:
+                t = dataclasses.replace(t, draft_text=None, draft_ref=None)
+                knowledge_gap = eligible
+        allow_draft = eligible and bool(t.draft_text)
 
         if created:
             self._trail(tx, c, "conversation.opened")
@@ -453,7 +454,6 @@ class ConnectEngine:
             c.priority, c.handoff_reason, c.assigned_to = "normal", None, None
         c.identity, c.observed_identity = identity, observed
 
-        erased_at = tx.erasure(key)
         text, cleared = ev.text, None
         if ev.text is not None and erased_at is not None and ev.occurred_at <= erased_at:
             text, cleared = None, "erased"      # reentrega atrasada não ressuscita conteúdo
@@ -934,12 +934,16 @@ class ConnectEngine:
         if block is None and (msg is None or msg.cleared or msg.unreadable or not msg.text
                               or (d.template_ref and spec is None)):
             block = "content_unavailable"
+        guard = None
         if block is None and msg is not None and msg.reply_draft_id:
             # CONNECT-05-C — antes de CADA tentativa (1ª, retry automático ou reenvio
             # humano): a resposta da base ainda é a mesma? Senão, nova revisão humana.
             draft = next((x for x in c.drafts if x.id == msg.reply_draft_id), None)
             if draft is not None:
                 block = self._knowledge_block(c, draft, msg.text)
+                if block is None and (draft.source or "").startswith("kb:"):
+                    # CONNECT-05-E — e de novo NO transporte, com a base travada (ver dispatch).
+                    guard = (c.tenant, draft.source, msg.text, draft.facts)
         acc = self.account(c.channel, c.account_id)
         adapter = self.adapters[acc.adapter]
         recipient = None
@@ -955,7 +959,7 @@ class ConnectEngine:
         text = self.templates.render(c.tenant, spec) if spec else msg.text
         out = OutboundMessage(c.tenant, acc.channel, c.account_id, c.sender_ref, text, d.author, c.id,
                               idempotency_key=d.id, recipient=recipient, template=spec, correlation=d.id)
-        return ("send", d.attempts, acc.adapter, out)
+        return ("send", d.attempts, acc.adapter, out, guard)
 
     def _settle(self, tx, tenant, conversation_id, delivery_id, attempt, outcome, code, ref=None,
                 retry_after: float | None = None):
@@ -982,6 +986,9 @@ class ConnectEngine:
             d.state, d.next_attempt_at = "failed", None
             d.last_error = "attempts_exhausted" if outcome == "retry" else code
             self._trail(tx, c, "outbox.failed", None, d.last_error)
+        elif outcome == "cancel":          # CONNECT-05-E — base mudou na hora do transporte
+            d.state, d.last_error, d.next_attempt_at = "cancelled", code, None
+            self._trail(tx, c, "outbox.cancelled", None, code)
         elif outcome == "uncertain":
             d.state, d.last_error, d.reconcile_attempts, d.next_attempt_at = "uncertain", code, 0, now
             self._trail(tx, c, "outbox.uncertain", None, code)
@@ -1003,21 +1010,35 @@ class ConnectEngine:
                                                                    *a, **k))
         attempt = claim[1]
         if claim[0] == "send":
-            _, _, adapter_name, out = claim
-            try:
-                res = self.adapters[adapter_name].send(out)
-            except DeliveryUncertain as exc:
-                state = settle(attempt, "uncertain", exc.code)
-            except Exception:              # não se sabe se saiu: nunca presumir que não
-                state = settle(attempt, "uncertain", "send_exception")
+            _, _, adapter_name, out, guard = claim
+            if guard is not None and hasattr(self.knowledge, "send_guard"):
+                # CONNECT-05-E — a autorização (claim) e o transporte não estão na mesma
+                # transação. O envio acontece DENTRO da guarda: artigos, fatos e unidades
+                # ficam travados para leitura (FOR SHARE) e o conteúdo vivo é reconferido;
+                # publicar/arquivar/alterar espera o envio terminar.
+                with self.knowledge.send_guard(*guard) as reason:
+                    if reason:
+                        return settle(attempt, "cancel", reason)
+                    return self._transport(tenant, conversation_id, delivery_id, attempt, adapter_name, out,
+                                           settle)
+            return self._transport(tenant, conversation_id, delivery_id, attempt, adapter_name, out, settle)
+        return self._reconcile(tenant, conversation_id, delivery_id, attempt, settle)
+
+    def _transport(self, tenant, conversation_id, delivery_id, attempt, adapter_name, out, settle) -> str | None:
+        try:
+            res = self.adapters[adapter_name].send(out)
+        except DeliveryUncertain as exc:
+            state = settle(attempt, "uncertain", exc.code)
+        except Exception:              # não se sabe se saiu: nunca presumir que não
+            state = settle(attempt, "uncertain", "send_exception")
+        else:
+            if res.ok:
+                state = settle(attempt, "ok", None, res.provider_ref)
             else:
-                if res.ok:
-                    state = settle(attempt, "ok", None, res.provider_ref)
-                else:
-                    state = settle(attempt, "retry" if res.retryable else "fail",
-                                   res.blocked_reason or "send_failed", retry_after=res.retry_after)
-            if state != "uncertain":
-                return state
+                state = settle(attempt, "retry" if res.retryable else "fail",
+                               res.blocked_reason or "send_failed", retry_after=res.retry_after)
+        if state != "uncertain":
+            return state
         return self._reconcile(tenant, conversation_id, delivery_id, attempt, settle)
 
     def _reconcile(self, tenant, conversation_id, delivery_id, attempt, settle) -> str | None:

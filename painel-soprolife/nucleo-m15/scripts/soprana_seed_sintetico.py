@@ -26,7 +26,7 @@ from sqlalchemy import select  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.connect.facts import FactBook  # noqa: E402
-from app.connect.intelligence import Brain, requires_medical  # noqa: E402
+from app.connect.intelligence import KEYWORD_SEP, Brain, requires_medical  # noqa: E402
 from app.db import get_sessionmaker  # noqa: E402
 from app.ids import allocate_public_code  # noqa: E402
 from app.models import Partner, PartnerUnit, User  # noqa: E402
@@ -136,7 +136,7 @@ def main() -> int:
         art = brain.create(tenant, cat, slug, {"title": title, "body": body, "keywords": kws, "source": FONTE,
                                                "canonical_ref": ref, "fact_slugs": links.get(slug, [])}, autor.id)
         vid = art["versions"][0]["id"]
-        clinical = requires_medical(cat, title, body, " ".join(kws))   # 05-C: fora do operacional, médico
+        clinical = requires_medical(cat, title, body, KEYWORD_SEP.join(kws))   # mesma regra da aprovação
         brain.approve(tenant, vid, (medico if clinical else aprovador).id, medical if clinical else roles)
         brain.publish(tenant, vid, aprovador.id)
         published += 1

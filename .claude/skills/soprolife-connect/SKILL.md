@@ -160,106 +160,66 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   (`tests/_pg_isolation.isolated_database`). Nova migration ⇒ mover os pinos
   de head em test_migrations, fase2a, m26_34, m61, m26_integration e m63.
 
-## Soprana Intelligence (CONNECT-05-A)
-- `app/connect/intelligence.py` (Brain) + `routers/soprana.py` +
-  `js/soprana-intelligence.js`. Contrato §3F. Tabelas `soprana_*`.
-- Texto da base é LITERAL e passa por `guard_text` (mesma `_INVENTED_FACT` da
-  Soprana): nunca preço, horário, endereço, número (só 192), e-mail, link ou
-  instrução. Valor operacional = referência viva em `CANONICAL`, nunca cópia;
-  sem fonte canônica, a resposta descreve a política e transfere.
-- Quatro olhos em DOIS lugares (Brain e CHECK no banco); preparo exige
-  `medico`/`admin`; publicar arquiva a publicada anterior (índice único parcial).
-- Laboratório: `triage` da Soprana ANTES da busca — urgência/clínica/opt-out/
-  injeção/pedido de humano nunca chegam ao BM25. Pergunta não é gravada.
-- Auditoria só com chaves permitidas (`marca`, `contexto`, `version`,
-  `decisao`, `tipo`) — nada de corpo de texto em `audit()`.
-- Provedor externo: só mudar `PROVIDERS` em etapa própria (DPA, base legal,
-  guarda antes/depois). Sem isso, `provider()` recusa (409).
-- Ranking: BM25 com piso de IDF 1.0 (bases pequenas) e peso pela repetição
-  na pergunta; ajuste de sinônimos em `_SYN` exige teste em
-  `test_soprana_intelligence.py`.
-- UI: `SoproSoprana.render()/reveal()`; `reveal` desconta a barra fixa do topo
-  (celular). Teste: `scripts/test-soprana-intelligence-browser.cjs`.
+## Soprana Intelligence — regras vigentes (05-A → 05-E)
+- Código: `app/connect/intelligence.py` (Brain), `facts.py`, `learning.py`,
+  `llm.py`, `routers/soprana.py`, `js/soprana-intelligence.js`,
+  `js/soprana-medical-review.js`. Contrato §3F–§3L.
+- Texto da base é LITERAL e passa por `guard_text` + `guard_personal`: nunca
+  preço, horário, endereço, número (só 192), contato, link ou instrução.
+  Valor operacional SÓ por fato verificado (preço do catálogo existente,
+  unidade `partner_units` lida ao vivo e autorizada por marca, pagamento do
+  vocabulário do financeiro), renderizado pelo sistema.
+- Aprovação: gestor SÓ no caminho operacional estruturado — corpo, título e
+  palavras-chave de `OPERATIONAL_TEMPLATES/TITLES/KEYWORDS` (palavras-chave
+  separadas por `KEYWORD_SEP` em `review_texts`); qualquer campo livre,
+  categoria não operacional ou termo clínico/orientação ⇒ `medico`
+  (`check_reviewer`). Vocabulário só ESCALA. Publicar: gestor. Quatro olhos
+  no serviço e em CHECK. Médico puro usa só `/clinical-queue` (template
+  aninhado, montado após a fila responder).
+- Decisão editorial: SEMPRE `Brain._article(..., lock=True)` (artigo antes da
+  versão) antes de ler/criar versões; base de proposta = versão PUBLICADA
+  viva (nunca `versions[-1]`); sinal também.
+- Aprendizado: atendimento envia só SINAL (`kb:slug@vN` + motivo fechado,
+  sem texto — CHECK no banco); texto editorial só por gestor com
+  `attest_institutional`. Conteúdo existe só enquanto `pending`, lido só por
+  quem revisa; derivado rastreado por `from_proposal_id`.
+- Metadados editoriais em vocabulário fechado (`CHANGE_REASONS`,
+  `PROPOSAL_REASONS`, `FACT_NOTES`). Trilha só com chaves de
+  `audit.ALLOWED_KEYS` — chave nova precisa entrar lá (senão é descartada).
 
-## Inteligência no atendimento (CONNECT-05-B)
-- Flag `M15_CONNECT_SOPRANA_KB_SOURCE` (`fixture` padrão | `published`);
-  `engine.with_knowledge(PublishedKnowledge(db))` no `_engine` do router.
-  A consulta à base vem DEPOIS da triagem: nunca mexer nessa ordem.
-- Escolha = `intelligence.best`: correspondência forte (título/palavras-chave)
-  e categoria do tópico PRINCIPAL primeiro (`hints_for`). Mudou sinônimo,
-  stopword ou seed? Rodar `test_routing_by_primary_topic_and_strong_match`.
-- Valor operacional SÓ por fato verificado (`facts.py`): preço com
-  `service_ref` de catálogo existente, unidade = FK `partner_units` (lida ao
-  vivo), pagamento = `schemas.FormaPagamento`. Texto livre: nenhum dígito (só 192).
-- Clínico (`is_clinical`: preparo ou termo de `soprana.CLINICAL`) ⇒ papel
-  `medico` explícito; não clínico ⇒ `gestor`. Publicar: gestor.
-- Médico sem papel administrativo não vê a central (shell clínico do
-  `boot-gate`) — não abrir isso sem etapa de segurança própria.
-- Correção: `reply(corrects_draft_id=…)` → `draft.corrected` (só ref) →
-  `POST /soprana/proposals` (texto revisado pelo atendente, guardado) →
-  `review` por outra pessoa cria versão `approved`; publicar é separado.
-- Métricas: `learning.metrics` lê `audit_logs` (detalhes `marca`/`contexto`);
-  formato do `draft.suggested` = `kb:slug@vN:relevância`.
+## Soprana no atendimento e LLM
+- Ordem inviolável no motor: triagem fixa → ELEGIBILIDADE (supressão,
+  lápide, validade, janela, estado, política de contato) → base. Inelegível
+  ⇒ nenhuma consulta, nenhum prompt.
+- LLM (`llm.py`): o provedor recebe só conhecimento autorizado + consulta
+  estruturada (`query_terms`), nunca mensagem/histórico; devolve só JSON de
+  SELEÇÃO; o texto é `render_selection`. Nunca reintroduzir texto livre do
+  modelo no rascunho nem enviar conteúdo recebido ao provedor.
+- `LLM_AUTHORIZED = {"mock"}`; local/externo só com `httpx.MockTransport` até
+  etapa própria (DPA, LGPD, SDK oficial `anthropic`). Nada de `tools`.
+- Orçamento: só `Budget.reserve/adjust`; uso por `UsageLedger` (transação
+  independente no PostgreSQL); falha conta tentativa e retém a reserva.
+- Rascunho `kb:` guarda a seleção/versões em `facts`; `_knowledge_block` em
+  `_reply` e `_claim`, e `send_guard` no transporte (FOR SHARE). Revalidação
+  assistida = re-renderizar e comparar o texto. Despachante precisa de
+  `with_knowledge` (`worker.make_engine`).
+- Laboratório: triagem antes da busca; pergunta não é gravada.
 
-## Integração 05-B × histórico (CONNECT-INTEGRATION-01)
-- Rascunho `kb:` é conferido NO ENVIO (`PublishedKnowledge.revalidate`):
-  mesma versão publicada + fatos renderizados idênticos, senão 409
-  `draft_knowledge_stale` (base desligada: `draft_knowledge_unverifiable`).
-  Mudou `compose`/`render`? O texto sugerido precisa continuar reproduzível.
-- Proposta `draft_correction` exige `conversation_id`; o servidor confere em
-  memória contra as mensagens RECEBIDAS (`guard_conversation`, 5 palavras ou
-  nome próprio do contato) e `guard_personal` vale para proposta e artigo.
-  Nunca gravar a conversa na proposta.
-- `history_lab.py`/`.sql` (Codex) é ensaio OFFLINE: não importar do app, não
-  criar migration para `connect_lab_*`, não ligar ao webhook nem à Soprana.
-  Aprendizado com histórico real continua bloqueado (ver §3H/03-H2 do contrato).
-- Testes de dump/restauração exigem `M15_TEST_PG_CONTAINER=<contêiner>`
-  além de `M15_TEST_POSTGRES_URL`; sem isso são pulados.
-
-## Segurança final da Soprana (CONNECT-05-C)
-- Gestor aprova SÓ `ADMIN_CATEGORIES` (preços, horários, unidades,
-  pagamentos) sem termo clínico/orientação; o resto é médico
-  (`intelligence.check_reviewer`). Nunca usar vocabulário para DISPENSAR médico.
-- Rascunho `kb:` guarda `facts` (`slug@vN`); `_knowledge_block` roda em
-  `_reply` E em `_claim` (cada tentativa). Despachante precisa de
-  `with_knowledge` (ver `worker.make_engine`).
-- Proposta: em branco no painel, conteúdo só `pending` (CHECK no banco),
-  lista com corpo só para gestor/médico, origem na versão EXATA, vigência
-  herdada (`renew_until` explícito). Não reintroduzir pré-preenchimento.
-- `change_note`/`note` são vocabulário fechado (`CHANGE_REASONS`,
-  `PROPOSAL_REASONS`, `FACT_NOTES`); aceitam código ou rótulo, gravam rótulo.
-- Unidade só com `soprana_unit_authorizations` da marca (admin).
-- Médico puro: só `/clinical-queue`, aprovar/devolver versão, revisar
-  proposta. A entrada no shell clínico é template ANINHADO montado só após a
-  fila responder; `report-workflow.css` libera `#soprana-revisao-medica`.
+## Laboratórios, demo e testes
+- `history_lab.py`/`.sql` é ensaio OFFLINE: não importar do app, sem
+  migration para `connect_lab_*`. Esquemas `omni_*`/`connect_commercial_*`
+  ficam fora do Alembic (fixture `lab` instala no banco descartável).
+- Demo unificada: `scripts/connect-unified-demo.sh` (PostgreSQL efêmero) +
+  `connect-unified-demo-shots.cjs`; seeds sintéticos usam `_composer` e a
+  mesma regra de rota da aprovação (`KEYWORD_SEP`).
+- PostgreSQL de teste: `M15_TEST_POSTGRES_URL` (+ `M15_TEST_PG_CONTAINER` para
+  dump/restauração); tabela nova do Connect/Soprana entra em `CONNECT_TABLES`
+  (`test_connect_persistence.py`) para o TRUNCATE entre testes.
+- `report-workflow.js` e `.css` sobem de versão JUNTOS (pino em
+  `test_m25_29e_pos_assinatura_downloads.py`).
+- Navegador do Connect tem intermitência no Firefox na paginação sob carga:
+  repetir isolado antes de concluir.
 - Guardas são heurísticas — nunca descrever como anonimização.
-
-## Soprana LLM (CONNECT-05-D)
-- Ordem inviolável: triagem fixa → RAG da marca → prompt em 3 blocos →
-  provedor → `check_grounding` → senão texto literal. Nunca chamar modelo
-  antes da triagem nem sem trecho publicado.
-- Nunca concatenar conteúdo recebido nas instruções; usar `build_request`
-  (neutraliza e mascara). Nada de `tools` em payload de provedor.
-- `LLM_AUTHORIZED = {"mock"}`: ativar `local`/`external` exige etapa própria
-  (DPA, LGPD, SDK oficial `anthropic`, orçamento). Testes de provedor real só
-  com `httpx.MockTransport`.
-- Rascunho assistido tem `llm:<id>` em `facts`; revalidação confere versões e
-  números. Não trocar para comparação de texto literal.
-- Gestor: só `OPERATIONAL_TEMPLATES`. Atendimento: só sinal sem texto.
-- `report-workflow.js` e `.css` sobem de versão JUNTOS, com o pino em
-  `test_m25_29e_pos_assinatura_downloads.py`.
-
-## Integração 02 (LLM + Direct/chat + comercial)
-- Decisão editorial: sempre `Brain._article(..., lock=True)` ANTES de ler ou
-  criar versões; base de proposta = versão PUBLICADA (nunca `versions[-1]`).
-- Orçamento LLM só por `Budget.reserve/adjust` (nunca ler-e-depois-gravar).
-- Esquemas `omni_*`/`connect_commercial_*` ficam fora do Alembic; testes que
-  precisam deles instalam no banco descartável (fixture `lab`).
-- Seeds de demo: `connect_seed_omnichannel_sintetico.py` (Direct/chat pelo
-  caminho HTTP real) e `connect_seed_comercial_sintetico.py` (pessoa
-  `seed_demo` + confirmar/lead/agenda). Demo: `connect-unified-demo.sh`.
-- Teste de navegador do Connect tem intermitência no Firefox na paginação
-  ("carregar mais") sob carga: repetir isolado antes de concluir regressão.
 
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por

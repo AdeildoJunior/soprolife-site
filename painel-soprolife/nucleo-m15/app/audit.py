@@ -27,6 +27,10 @@ ALLOWED_KEYS = {
     # — que é justamente o que se audita. `is_legal_guardian` entra pelo
     # mesmo motivo: distingue autorização de entrega de representação legal.
     "relationship_type", "is_legal_guardian",
+    # CONNECT-05-E — Soprana: atestado editorial (booleano), provedor de LLM (código
+    # fechado: mock/local/external) e contagem de tokens. Nunca texto de pergunta,
+    # prompt ou resposta.
+    "atestado", "provedor", "tokens",
     # M24C — exclusivamente identificadores técnicos e valores fechados.
     "report_code", "exam_code", "origin_type", "physician_profile_id",
     "assignment_id", "previous_assignment_id", "target_user_id", "fields",
