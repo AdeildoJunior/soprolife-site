@@ -96,7 +96,12 @@ with Session(get_engine()) as db:
           assert.equal(await page.locator('#lifePanelEegLife,.nav-hub-card,#m15-nucleo,#central-cadastros,#financeiro,#fiscal,#crm,#leads,#marketing').count(),0);
           assert.equal(await page.evaluate(()=>{window.LifeCommandCenter.setContext('eeglife');return window.LifeCommandCenter.getContext();}),'soprolife');
         } else if(role==='admin') {
-          assert(await page.locator('.nav-item').count()>15);
+          const sections=await page.locator('#lifePanelSoproLife .nav-item').evaluateAll(
+            nodes=>nodes.map(node=>node.dataset.section).sort());
+          assert.deepEqual(sections,[
+            'central-cadastros','crm','custos-investimentos','documentos','financeiro','fiscal',
+            'laudos-espirometria','leads','m15-nucleo','marketing','overview','parcerias',
+          ],'Admin bootstrap publishes the intended SoproLife destinations once');
           assert.equal(await page.locator('[data-report-entry]').first().getAttribute('hidden'),null);
           assert.equal(await page.evaluate(()=>window.SoproM15.hasSession()),true);
         } else {

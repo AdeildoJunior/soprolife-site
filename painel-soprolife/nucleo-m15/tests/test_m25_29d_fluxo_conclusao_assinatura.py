@@ -773,10 +773,17 @@ def test_acao_principal_leva_direto_a_confirmacao():
 
 
 def test_tela_de_conclusao_mostra_o_proximo_passo():
-    assert "✓ Laudo concluído" in WORKFLOW_JS
-    assert "Agora baixe o PDF final para assinatura." in WORKFLOW_JS
-    assert "Baixar PDF para assinar" in WORKFLOW_JS
-    assert "data-report-download-final" in WORKFLOW_JS
+    concluido = _js_sem_comentarios().split("function renderConcludedAction(detail) {", 1)[1]
+    concluido = concluido.split("function renderReleaseAction(detail)", 1)[0]
+    assinado, a_assinar = concluido.split("const native = latestNativeVersion();", 1)
+    # The title is user-facing text. Its decorative icon is rendered separately.
+    assert re.search(r'<p class="report-concluded-title">[^<]*Laudo concluído</p>', a_assinar)
+    assert "Agora baixe o PDF final para assinatura." in a_assinar
+    assert "Baixar PDF para assinar" in a_assinar
+    assert "data-report-download-final" in a_assinar
+    assert "PDF assinado recebido" in assinado
+    assert "Agora baixe o PDF final para assinatura." not in assinado
+    assert "data-report-download-final" not in assinado
 
 
 def test_tela_medica_nao_usa_vocabulario_interno():

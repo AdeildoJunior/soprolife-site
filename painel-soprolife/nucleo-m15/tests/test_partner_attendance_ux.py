@@ -80,11 +80,11 @@ def test_card_nao_aceita_troca_de_entidade(configured, client, auth, person, cod
 
 
 def test_migracao_centavos_preserva_fatos_e_recusa_diferenca_de_um_centavo(postgres_url):
-    from sqlalchemy import text
+    from datetime import datetime, timezone
+    from sqlalchemy import MetaData, Table, text
     from sqlalchemy.orm import Session
     from sqlalchemy.exc import IntegrityError
     from app.models import User, Person, Partnership, ExamPartnerShare
-    from app.services.partner_shares import create_share
 
     cfg = config(postgres_url)
     command.upgrade(cfg, 'p151126share')
@@ -95,13 +95,34 @@ def test_migracao_centavos_preserva_fatos_e_recusa_diferenca_de_um_centavo(postg
         db.add_all([user, person]); db.flush()
         rule = configure(db, 'maclin', DAY, user.id)
         partner = db.get(Partnership, rule.partnership_id).partner_id
-        exam = SpirometryExam(public_code='ESP-UX', person_id=person.id, data_exame=DAY,
-                              partner_id=partner, partner_unit_id=rule.partner_unit_id, modalidade=rule.modalidade)
-        db.add(exam); db.flush()
-        entry = FinancialEntry(public_code='LAN-UX', tipo='receita', valor=Decimal('123.45'), spirometry_exam_id=exam.id)
-        db.add(entry); db.flush()
-        share = create_share(db, exam, entry, 'maclin', 'dividido', user.id, 'synthetic-migration')
-        share_id = share.id
+        # Seed with the schema at p151126share. The current ORM and services
+        # expect columns introduced after the migration under test.
+        schema = MetaData()
+        conn = db.connection()
+        exams = Table('spirometry_exams', schema, autoload_with=conn)
+        entries = Table('financial_entries', schema, autoload_with=conn)
+        shares = Table('exam_partner_shares', schema, autoload_with=conn)
+        stamp = datetime.now(timezone.utc)
+        db.execute(exams.insert().values(
+            id='ux-exam', public_code='ESP-UX', person_id=person.id,
+            data_exame=DAY, data_exame_dia_assumido=False, status='Realizado',
+            partner_id=partner, partner_unit_id=rule.partner_unit_id, modalidade=rule.modalidade,
+            created_at=stamp, updated_at=stamp,
+        ))
+        db.execute(entries.insert().values(
+            id='ux-entry', public_code='LAN-UX', tipo='receita', valor=Decimal('123.45'),
+            moeda='BRL', status='Pendente', spirometry_exam_id='ux-exam',
+            data_competencia_dia_assumido=False, created_at=stamp, updated_at=stamp,
+        ))
+        share_id = 'ux-share'
+        db.execute(shares.insert().values(
+            id=share_id, rule_id=rule.id, spirometry_exam_id='ux-exam', financial_entry_id='ux-entry',
+            partner_id=partner, partner_unit_id=rule.partner_unit_id, modalidade=rule.modalidade,
+            vigencia_inicio=rule.vigencia_inicio, percentual_parceiro=Decimal('30.00'),
+            percentual_soprolife=Decimal('70.00'), valor_bruto=Decimal('123.45'),
+            parcela_parceiro=Decimal('37.04'), parcela_soprolife=Decimal('86.41'),
+            recebido_por='dividido', created_by_user_id=user.id, created_at=stamp,
+        ))
         db.commit()
     with eng.connect() as db:
         before = db.scalar(text('SELECT md5(row_to_json(t)::text) FROM exam_partner_shares t'))
