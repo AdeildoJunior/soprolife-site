@@ -217,8 +217,14 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   (`test_connect_persistence.py`) para o TRUNCATE entre testes.
 - `report-workflow.js` e `.css` sobem de versão JUNTOS (pino em
   `test_m25_29e_pos_assinatura_downloads.py`).
-- Navegador do Connect tem intermitência no Firefox na paginação sob carga:
-  repetir isolado antes de concluir.
+- Agenda: toda criação/movimento de reserva pendente passa por
+  `services/agenda_guard` (pessoa travada ANTES do lead/exame). Nunca
+  duplicar a regra no Connect nem travar em outra ordem (impasse).
+- Caixa: `loadQueue(false)` marca `state.loadingMore`; `refreshQueue` cede a
+  vez. Não remover (era a intermitência do Firefox na paginação).
+- Widget do chat: `scripts/test-connect-widget-browser.cjs` (exige
+  `M15_TEST_POSTGRES_URL`; intercepta `https://<marca>.example` e repassa à
+  API local com `X-Forwarded-Proto: https`).
 - Guardas são heurísticas — nunca descrever como anonimização.
 
 ## Persistência (CONNECT-02-A)

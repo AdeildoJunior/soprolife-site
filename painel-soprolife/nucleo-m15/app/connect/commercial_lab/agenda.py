@@ -41,12 +41,10 @@ def change(db, link, lead, command, request, user, now):
         funnel.fail("Informe uma data futura.")
     day = when.astimezone(funnel.TZ).date() if when else None
     event = {"schedule": "AGENDADO", "reschedule": "REMARCADO", "cancel": "CANCELADO"}[kind]
+    # CONNECT-07-B — duplicidade de reserva (mesma pessoa, mesmo dia/horário) é decidida
+    # pela GUARDA ÚNICA da agenda (`services.agenda_guard`) dentro das operações canônicas
+    # chamadas abaixo — a mesma que protege a agenda do painel. Nada de regra paralela aqui.
     if link.tenant == "soprolife":
-        if day and db.scalar(select(SpirometryExam.id).where(
-            SpirometryExam.person_id == lead.person_id, SpirometryExam.data_exame == day,
-            SpirometryExam.status.in_(PENDING), SpirometryExam.id != (exam.id if exam else "")
-        ).limit(1)):
-            funnel.fail("Já existe reserva desse paciente nessa data.", 409)
         if kind == "reschedule" and day == reservation_day(exam):
             funnel.fail("Informe outra data para remarcar.", 409)
         funnel_api.transition(lead.id, funnel_api.Transition(
@@ -59,11 +57,6 @@ def change(db, link, lead, command, request, user, now):
             EegEnrollment.person_id == lead.person_id, EegEnrollment.status == "ativo").with_for_update())
         if not enrollment:
             funnel.fail("Vínculo EEGLife indisponível.", 409)
-        if db.scalar(select(EegExam.id).where(
-            EegExam.enrollment_id == enrollment.id, EegExam.agendado_para == when,
-            EegExam.status.in_(EEG_PENDING)
-        ).limit(1)):
-            funnel.fail("Já existe reserva desse paciente nesse horário.", 409)
         unit_id = lead.partner_unit_id
         result = eeg.criar_exame(EegExameCreate(
             enrollment_id=enrollment.id, modalidade_codigo=command.modality or "",
@@ -73,11 +66,6 @@ def change(db, link, lead, command, request, user, now):
         exam = exam_for(db, link)
         lead.agendado_em, lead.etapa = now, "agendado"
     else:
-        if when and db.scalar(select(EegExam.id).where(
-            EegExam.enrollment_id == exam.enrollment_id, EegExam.agendado_para == when,
-            EegExam.id != exam.id, EegExam.status.in_(EEG_PENDING)
-        ).limit(1)):
-            funnel.fail("Já existe reserva desse paciente nesse horário.", 409)
         new_status = eeg_flow.CANCELADO if kind == "cancel" else eeg_flow.AGENDADO
         eeg.mudar_status(exam.id, EegExameStatusUpdate(status=new_status, ocorrido_em=when), request, db, user)
     lead.status_funil = event

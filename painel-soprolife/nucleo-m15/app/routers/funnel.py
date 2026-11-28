@@ -151,6 +151,10 @@ def events(lead_id:str,db:Session=Depends(get_db),user:User=Depends(require_role
 
 @router.post('/contatos/{lead_id}/eventos')
 def transition(lead_id:str,payload:Transition,request:Request,db:Session=Depends(get_db),user:User=Depends(require_role(ROLE_OPERACIONAL))):
+    from ..services import agenda_guard
+    if payload.evento in ('AGENDADO','REMARCADO'):
+        # CONNECT-07-B — agenda da PESSOA travada ANTES do lead (mesma ordem do Connect: sem impasse).
+        agenda_guard.lock_person(db,db.scalar(select(Lead.person_id).where(Lead.id==lead_id)))
     lead=f.lead_for_update(db,lead_id); kind=payload.evento
     if kind=='PRIMEIRA_RESPOSTA':
         if lead.primeira_resposta_em: return serialize(lead)
@@ -163,6 +167,7 @@ def transition(lead_id:str,payload:Transition,request:Request,db:Session=Depends
         if lead.realizado_em: f.fail('Contato já realizado; reteste não cria novo contato.',409)
         if payload.data_prevista < f.aware(lead.primeiro_contato_em).astimezone(f.TZ).date(): f.fail('Data prevista anterior ao contato.')
         exam=db.scalar(select(SpirometryExam).where(SpirometryExam.lead_id==lead.id).order_by(SpirometryExam.created_at).with_for_update())
+        agenda_guard.guard_spirometry(db,lead.person_id,payload.data_prevista,'Aguardando',exam.id if exam else None,f.fail)
         if not exam:
             if kind=='REMARCADO': f.fail('Não há agendamento para remarcar.')
             exam=SpirometryExam(public_code=allocate_public_code(db,'spirometry_exams'),person_id=lead.person_id,lead_id=lead.id,status='Aguardando',partner_id=lead.partner_id,partner_unit_id=lead.partner_unit_id,

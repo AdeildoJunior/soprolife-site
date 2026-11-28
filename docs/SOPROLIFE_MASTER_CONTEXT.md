@@ -9,9 +9,9 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-05-E: Soprana segura por construção; base `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-07-B: agenda integrada; base `77c8a5f`).
 
-## SoproLife Connect — estado vigente (28/11/2026, CONNECT-05-E)
+## SoproLife Connect — estado vigente (28/11/2026, CONNECT-07-B)
 
 Branch de trabalho `claude/connect-integration-02` (Claude 01→05-E integrado
 com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
@@ -57,12 +57,18 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   atendimento.
 - **Comercial (07-A, laboratório):** CRM, lead, agenda (espirometria/EEG) e
   follow-up canônicos; textos institucionais fixos revisados; sem disparo.
+- **Agenda integrada (07-B):** guarda ÚNICA `services/agenda_guard.py` em todo
+  caminho que cria/move reserva pendente (funil AGENDADO/REMARCADO, cadastro e
+  edição de espirometria, atendimento composto, exame EEG e remarcação EEG — e o
+  Connect por delegação). Trava a agenda da PESSOA antes do lead/exame (ordem
+  única); recusa 2ª reserva pendente da mesma pessoa no mesmo dia
+  (espirometria) ou horário (EEG); outra pessoa, outro dia/horário,
+  espirometria+EEG no mesmo dia, cancelada e realização seguem livres.
 - **Heurísticas não são garantia:** guardas de PII e de conteúdo são
   defesa em profundidade; a garantia vem da construção (sinal sem texto,
   seleção sem texto livre, revisão humana, provedores reais bloqueados).
 - **Pendências para ativação real:** DPA/LGPD, App Review Meta, SDK oficial
-  `anthropic`, borda HTTPS/limites distribuídos, agenda canônica fora do
-  Connect sem trava conjunta.
+  `anthropic`, borda HTTPS/limites distribuídos.
 
 ## Home operacional — 21/11/2026
 

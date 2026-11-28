@@ -208,8 +208,20 @@ async function sendText(page, text) {
       // Fila: cursor sem repetição, urgente primeiro, não lidas.
       assert.equal(await count(page), 25, "primeira página");
       assert.equal(await page.locator("#connect [data-kpi=all] strong").textContent(), String(SOPROLIFE_TOTAL));
+      // CONNECT-07-B — regressão da corrida "Carregar mais" × releitura automática: a página
+      // seguinte demora e uma releitura dispara no meio. Antes, a resposta era descartada e o
+      // botão ficava travado (a intermitência do Firefox). Agora a releitura cede a vez.
+      const slowNextPage = async route => {
+        const body = route.request().postDataJSON() || {};
+        if (body.cursor) await new Promise(r => setTimeout(r, 1200));
+        await route.continue();
+      };
+      await page.route("**/connect/inbox/search*", slowNextPage);
       await page.click("#connect .cx-more");
+      await page.evaluate(() => window.SoproConnect.tick());
       await page.waitForFunction(n => document.querySelectorAll("#connect .cx-item").length === n, SOPROLIFE_TOTAL);
+      assert.equal(await page.locator("#connect .cx-more").isDisabled(), false, "botão nunca fica travado");
+      await page.unroute("**/connect/inbox/search*", slowNextPage);
       const ids = await page.locator("#connect .cx-item").evaluateAll(els => els.map(e => e.dataset.id));
       assert.equal(new Set(ids).size, SOPROLIFE_TOTAL, "cursor sem itens repetidos");
       assert((await page.locator("#connect .cx-item").first().textContent()).includes("Urgente"), "urgente primeiro");
@@ -537,7 +549,7 @@ async function sendText(page, text) {
       assert.equal(await page.locator("#connect .cx-item").count(), 0, "estado limpo ao sair");
 
       assert.deepEqual(errors, [], "erros de JavaScript");
-      console.log(`${name}: fila/cursor, KPIs-filtro, caixa/canal, busca, não lidas, identidade, rascunho, outbox ` +
+      console.log(`${name}: fila/cursor (+ corrida carregar-mais × releitura), KPIs-filtro, caixa/canal, busca, não lidas, identidade, rascunho, outbox ` +
                   "(retry, reinício, recusa+cancelar, incerto+humano), atualização automática preservando estado, pausa " +
                   "(aba/seção/sessão), painel recolhível, bloqueios, dono único, leitura, marcas, XSS, armazenamento, 1440/800/390, " +
                   "Cloud API (entrada oficial, aceite → entregue → lida, eco do app, modelo fora da janela) PASS");

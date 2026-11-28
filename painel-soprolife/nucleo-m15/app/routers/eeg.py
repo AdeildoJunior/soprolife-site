@@ -505,6 +505,10 @@ def criar_exame(
         raise HTTPException(
             status_code=422, detail="Origem direta não aceita unidade parceira.")
 
+    if payload.agendado_para:
+        # CONNECT-07-B — guarda única de agenda (mesma pessoa, mesmo horário pendente).
+        from ..services import agenda_guard
+        agenda_guard.guard_eeg(db, enrollment.person_id, payload.agendado_para, None, _agenda_fail)
     exam = EegExam(
         public_code=allocate_public_code(db, "eeg_exams"),
         enrollment_id=enrollment.id,
@@ -642,6 +646,10 @@ def atualizar_pagamento(entry_id: str, payload: EegPagamentoUpdate, request: Req
     return {"id": entry.id, "status": entry.status, "marca": "eeglife"}
 
 
+def _agenda_fail(message: str, status: int = 409):
+    raise DomainError(status, "reserva_duplicada", message)
+
+
 @router.patch("/exames/{exam_id}/status")
 def mudar_status(
     exam_id: str,
@@ -651,9 +659,20 @@ def mudar_status(
     user: User = Depends(require_eeg_roles("eeg_operador", "eeg_tecnico")),
 ):
     """Transição conferida no servidor. Pulo de etapa é recusado, não corrigido."""
+    if payload.status == eeg_flow.AGENDADO and payload.ocorrido_em:
+        # CONNECT-07-B — remarcação: agenda da pessoa travada ANTES do exame.
+        from ..services import agenda_guard
+        current = db.get(EegExam, exam_id)
+        enrollment = db.get(EegEnrollment, current.enrollment_id) if current else None
+        if enrollment:
+            agenda_guard.lock_person(db, enrollment.person_id)
     exam = db.get(EegExam, exam_id, with_for_update=True)
     if not exam:
         raise HTTPException(status_code=404, detail="Exame não encontrado.")
+    if payload.status == eeg_flow.AGENDADO and payload.ocorrido_em:
+        enrollment = db.get(EegEnrollment, exam.enrollment_id)
+        agenda_guard.guard_eeg(db, enrollment.person_id if enrollment else None, payload.ocorrido_em, exam.id,
+                               _agenda_fail)
     if not user_effective_roles(user) & {'admin','eeg_operador'} and payload.status != eeg_flow.REALIZADO:
         raise HTTPException(403, 'Técnico pode registrar realização; agenda e entrega exigem operador EEG.')
     anterior = exam.status

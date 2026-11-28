@@ -266,6 +266,9 @@ def create_exam(
         )
         _apply_date(exam, "data_exame", payload.data_exame)
         exam = reuse_scheduled(db, exam, payload.lead_id, payload.continuar_sem_rastreamento)
+        # CONNECT-07-B — guarda única de agenda (só reserva PENDENTE; realização não é barrada).
+        from ..services import agenda_guard
+        agenda_guard.guard_spirometry(db, person.id, exam.data_exame, exam.status, exam.id, _agenda_fail)
         db.add(exam)
         db.flush()
         return exam
@@ -342,6 +345,10 @@ def _sync_exam_followup(db: Session, person: Person, exam: SpirometryExam) -> di
     return {"motivo": motivo, "id": fup.id if fup else None}
 
 
+def _agenda_fail(message: str, status: int = 409):
+    raise HTTPException(status_code=status, detail={"codigo": "reserva_duplicada", "mensagem": message})
+
+
 @router.patch("/espirometrias/{exam_id}")
 def update_exam(
     exam_id: str,
@@ -362,6 +369,10 @@ def update_exam(
     if payload.data_exame is not None:
         _apply_date(exam, "data_exame", payload.data_exame)
         changed.append("data_exame")
+    if "status" in changed or "data_exame" in changed:
+        # CONNECT-07-B — mover/reabrir reserva passa pela mesma guarda da agenda (a própria não conta).
+        from ..services import agenda_guard
+        agenda_guard.guard_spirometry(db, exam.person_id, exam.data_exame, exam.status, exam.id, _agenda_fail)
     if payload.broncodilatador is not None:
         exam.broncodilatador = payload.broncodilatador
         changed.append("broncodilatador")

@@ -79,9 +79,11 @@ def test_untracked_history_and_multiple_contacts(client,auth,person,db):
     payload={'person_id':person['id'],'data_exame':utcnow().astimezone(TZ).date().isoformat()}
     r=client.post('/api/v1/espirometrias',json=payload,headers=auth())
     assert r.status_code==201 and r.json()['lead_id'] is None
-    r=client.post('/api/v1/espirometrias',json={**payload,'lead_id':a['id']},headers=auth())
+    # CONNECT-07-B — cada nova reserva PENDENTE da mesma pessoa vai para outro dia (mesmo dia = duplicata).
+    later=lambda n:(utcnow().astimezone(TZ).date()+timedelta(days=n)).isoformat()
+    r=client.post('/api/v1/espirometrias',json={**payload,'lead_id':a['id'],'data_exame':later(1)},headers=auth())
     assert r.status_code==201 and r.json()['lead_id']==a['id'],r.text
-    r=client.post('/api/v1/espirometrias',json={**payload,'continuar_sem_rastreamento':True},headers=auth())
+    r=client.post('/api/v1/espirometrias',json={**payload,'continuar_sem_rastreamento':True,'data_exame':later(2)},headers=auth())
     assert r.status_code==201 and r.json()['lead_id'] is None
     # Existing historical exam is never attributed to a later contact.
     old=db.scalar(select(SpirometryExam).where(SpirometryExam.data_exame==datetime(2026,10,20).date())); db.commit()

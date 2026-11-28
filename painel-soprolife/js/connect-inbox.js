@@ -114,7 +114,7 @@
 
   function fresh() {
     return { tenant: null, channel: "", kpi: "all", query: "", items: [], cursor: null, counts: null,
-             selected: null, detail: null, composerDraft: null, typed: {}, tpl: {}, proposal: null, lastResponse: null, busy: false, epoch: 0,
+             selected: null, detail: null, composerDraft: null, typed: {}, tpl: {}, proposal: null, lastResponse: null, busy: false, loadingMore: false, epoch: 0,
              side: { wide: true, narrow: false }, refreshing: false };
   }
   var state = fresh();
@@ -290,6 +290,9 @@
     // Só a carga mais recente vale: troca rápida de filtro não soma respostas.
     var epoch = state.epoch, seq = ++queueSeq;
     if (reset) { state.cursor = null; state.items = []; var ul = $(".cx-items"); if (ul) ul.scrollTop = 0; }
+    // CONNECT-07-B — "Carregar mais" em andamento tem prioridade sobre a releitura
+    // silenciosa (que antes descartava esta resposta e deixava o botão travado).
+    if (!reset) state.loadingMore = true;
     var more = $(".cx-more");
     if (more) more.disabled = true;
     return fetchPage(reset ? null : state.cursor).then(function (res) {
@@ -299,16 +302,19 @@
       state.counts = res.counts;
       kpis(res.counts);
       renderItems();
-      more.hidden = !res.next_cursor;
-      more.disabled = false;
+      if (more) more.hidden = !res.next_cursor;
     }).catch(function (err) {
       if (epoch !== state.epoch || seq !== queueSeq) return;
-      if (more) more.disabled = false;
       announce(errorText(err), "error");
+    }).then(function () {
+      // Sempre: o botão nunca fica desabilitado por uma resposta descartada.
+      if (!reset) state.loadingMore = false;
+      var m = $(".cx-more"); if (m) m.disabled = false;
     });
   }
   // Releitura silenciosa: mesmos filtros, mesma quantidade carregada, rolagem preservada.
   function refreshQueue() {
+    if (state.loadingMore) return Promise.resolve();      // não atropela o "Carregar mais"
     var epoch = state.epoch, seq = ++queueSeq, want = Math.max(25, state.items.length);
     var items = [], pages = 0;
     function step(cursor) {

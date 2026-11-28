@@ -552,6 +552,12 @@ def _criar_exame(db: Session, person: Person, payload: AtendimentoCreate) -> Spi
         )
         _apply_date(exam, "data_exame", bloco.data_exame, "Data do exame")
         exam = reuse_scheduled(db, exam, bloco.lead_id, bloco.continuar_sem_rastreamento)
+        # CONNECT-07-B — guarda única de agenda (só reserva PENDENTE; realização não é barrada).
+        from ..services import agenda_guard
+
+        def fail(message, status=409):
+            raise _erro("reserva_duplicada", message, status=status)
+        agenda_guard.guard_spirometry(db, person.id, exam.data_exame, exam.status, exam.id, fail)
         db.add(exam)
         db.flush()
         return exam

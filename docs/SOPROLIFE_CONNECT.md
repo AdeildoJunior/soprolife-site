@@ -702,6 +702,24 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
 - Trilha: `atestado`, `provedor` e `tokens` entraram na lista de chaves
   permitidas (`app/audit.py`); antes, os dois últimos eram descartados.
 
+## 3M. Agenda integrada (CONNECT-07-B)
+
+- `app/services/agenda_guard.py` é a guarda ÚNICA de reservas: funil
+  (`AGENDADO`/`REMARCADO`), `POST`/`PATCH /espirometrias`, atendimento
+  composto, `POST /eeg/exames` e `PATCH /eeg/exames/{id}/status` para
+  `agendado`. O Connect (07-A) delega a essas operações e não tem mais regra
+  própria de duplicidade.
+- Trava `people` (FOR UPDATE) ANTES de lead/exame em todos os caminhos;
+  recusa (409 "Já existe reserva pendente…") segunda reserva PENDENTE da
+  mesma pessoa no mesmo dia (espirometria) ou no mesmo horário (EEG). A
+  própria reserva ao remarcar, cancelada/não compareceu, realização,
+  outra pessoa, outro dia/horário e espirometria+EEG no mesmo dia passam.
+- Caixa: "Carregar mais" tem prioridade sobre a releitura automática (a
+  releitura descartava a página seguinte e deixava o botão travado — a
+  intermitência do Firefox).
+- Widget do chat: teste de navegador versionado
+  (`scripts/test-connect-widget-browser.cjs`, PostgreSQL de teste).
+
 ## 3A. Persistência (CONNECT-02-A)
 
 | Tabela | Conteúdo | Garantias |
