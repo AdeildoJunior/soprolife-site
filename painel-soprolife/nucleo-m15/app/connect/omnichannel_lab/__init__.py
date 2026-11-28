@@ -32,27 +32,16 @@ class Session:
     replies: list = field(default_factory=list, repr=False)
 
 
-class Lab:
+class ChannelCodec:
     def __init__(self, identity_key, app_secret, clock):
         if min(len(identity_key), len(app_secret)) < 32 or identity_key == app_secret:
             raise Refused("invalid_keys")
         self.key, self.secret, self.clock = identity_key, app_secret, clock
-        self.sessions, self.windows, self.receipts, self.consent = {}, {}, {}, {}
-        self.latest, self.sent = {}, {}
-        self.lock = RLock()
 
     def _digest(self, purpose, *parts):
         return keyed_digest(self.key, purpose, json.dumps(parts, separators=(",", ":")))
 
-    def _limit(self, key, maximum):
-        now = self.clock()
-        self.windows = {k: v for k, v in self.windows.items() if v[0] > now}
-        until, used = self.windows.get(key, (now + timedelta(minutes=1), 0))
-        if used >= maximum:
-            raise Refused("rate_limited")
-        self.windows[key] = (until, used + 1)
-
-    def _event(self, channel, account, tenant, raw, mid, body, at):
+    def canonical(self, channel, account, tenant, raw, mid, body, at):
         if not isinstance(mid, str) or not MID.fullmatch(mid):
             raise Refused("invalid_message_id")
         if not isinstance(body, str) or not body.strip() or len(body) > UntrustedText.MAX:
@@ -62,22 +51,12 @@ class Lab:
         sender = self._digest("sender", tenant, channel.value, account, raw)
         scope = (tenant, channel, account, sender)
         event_key = self._digest("event", *scope, mid)
-        if event_key in self.receipts:
-            return None
-        if len(self.receipts) >= 4096:
-            raise Refused("lab_capacity")
-        self._limit(("inbox", tenant, channel, account), 120)
-        self._limit(("sender", *scope), 8)
-        self.receipts[event_key] = True
-        self.latest[scope] = max(at, self.latest.get(scope, at))
-        if body.strip().casefold() in {"parar", "sair", "stop", "cancelar"}:
-            self.consent[scope] = False
         identity = TransientIdentity(raw, "igsid" if channel == Channel.INSTAGRAM else "session")
         event = InboundEvent(tenant, channel, account, event_key, sender, "contato do canal",
                              EventKind.MESSAGE, "text", at, UntrustedText(body))
         return ParsedInbound(event, identity)
 
-    def instagram(self, raw_body, signature):
+    def instagram_items(self, raw_body, signature):
         if len(raw_body) > 65536:
             raise Refused("body_too_large")
         expected = "sha256=" + hmac.digest(self.secret, raw_body, "sha256").hex()
@@ -103,6 +82,42 @@ class Lab:
                     raise Refused("outside_window")
                 items.append((Channel.INSTAGRAM, account, PROFILES[account], item["sender"]["id"],
                               message["mid"], message["text"], at))
+        return items
+
+
+class Lab(ChannelCodec):
+    def __init__(self, identity_key, app_secret, clock):
+        super().__init__(identity_key, app_secret, clock)
+        self.sessions, self.windows, self.receipts, self.consent = {}, {}, {}, {}
+        self.latest, self.sent = {}, {}
+        self.lock = RLock()
+
+    def _limit(self, key, maximum):
+        now = self.clock()
+        self.windows = {k: v for k, v in self.windows.items() if v[0] > now}
+        until, used = self.windows.get(key, (now + timedelta(minutes=1), 0))
+        if used >= maximum:
+            raise Refused("rate_limited")
+        self.windows[key] = (until, used + 1)
+
+    def _event(self, channel, account, tenant, raw, mid, body, at):
+        parsed = self.canonical(channel, account, tenant, raw, mid, body, at)
+        event_key = parsed.event.event_key
+        scope = (tenant, channel, account, parsed.event.sender_ref)
+        if event_key in self.receipts:
+            return None
+        if len(self.receipts) >= 4096:
+            raise Refused("lab_capacity")
+        self._limit(("inbox", tenant, channel, account), 120)
+        self._limit(("sender", *scope), 8)
+        self.receipts[event_key] = True
+        self.latest[scope] = max(at, self.latest.get(scope, at))
+        if body.strip().casefold() in {"parar", "sair", "stop", "cancelar"}:
+            self.consent[scope] = False
+        return parsed
+
+    def instagram(self, raw_body, signature):
+        items = self.instagram_items(raw_body, signature)
         with self.lock:
             # A entrega ao chamador é atômica mesmo se o último item exceder a cota.
             before = tuple(d.copy() for d in (self.receipts, self.latest, self.consent, self.windows))

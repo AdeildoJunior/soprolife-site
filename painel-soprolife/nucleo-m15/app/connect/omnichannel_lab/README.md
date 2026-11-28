@@ -1,4 +1,19 @@
-# CONNECT-08-A — contratos de fronteira
+# CONNECT-08-B — laboratório omnicanal persistente
+
+O laboratório usa as rotas autenticadas existentes da caixa para assumir, confirmar uma pessoa do CRM e responder. O adaptador recebe os eventos de chat e Direct e grava o aceite do outbox no PostgreSQL. O histórico do widget lê a mensagem cifrada da caixa por referência ao aceite. A expiração e o expurgo existentes também se aplicam a essa leitura.
+
+## Executar em ambiente isolado
+
+1. Em um PostgreSQL local descartável e exclusivo, configure `M15_DATABASE_URL`, aplique `alembic upgrade head` e execute `app/connect/omnichannel_lab/schema.sql` nesse mesmo banco.
+2. Configure `M15_CONNECT_ENABLED=true`, `M15_CONNECT_OMNICHANNEL_LAB=true`, persistência `database` e transporte `simulated`. Use duas chaves sintéticas distintas de pelo menos 32 bytes para `M15_CONNECT_SIM_SECRET` e `M15_CONNECT_IDENTITY_KEY`, além da chave de conteúdo independente exigida pelo Connect.
+3. O widget fica em `/api/v1/connect/lab/widget`. No navegador, sirva a aplicação por HTTPS local sob uma das duas origens reservadas de SITES. Cookie, Origin e host devem corresponder. Os testes usam TestClient com a origem HTTPS fictícia e dispensam DNS, proxy e porta HTTP.
+4. Para exercitar o fluxo completo, defina `M15_TEST_POSTGRES_URL` apontando ao servidor PostgreSQL **de testes** e rode `python -m pytest -q tests/test_connect_omnichannel_database.py tests/test_connect_omnichannel_lab.py` no diretório nucleo-m15. A fixture cria um banco próprio nesse servidor.
+
+O POST em `/api/v1/connect/lab/instagram` recebe o envelope sintético assinado. As operações do widget são POST no mesmo prefixo (`open`, `message`, `poll`, `close`). As sessões duram 30 minutos, registram a finalidade de atendimento, a versão do aviso e o encerramento. O banco guarda os verificadores HMAC do cookie e do CSRF. A triagem e a identificação usam os controles do Connect. O atendimento iniciado no canal não concede consentimento de marketing.
+
+---
+
+## Histórico da 08-A — contrato original em memória
 
 Laboratório invocado em memória, com relógio injetado e contas fictícias. Não há cadastro de adaptador no Connect, endpoint público, cliente HTTP ou widget instalado. Cada instância simula ambas as marcas.
 

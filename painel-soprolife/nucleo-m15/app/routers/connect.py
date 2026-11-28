@@ -80,6 +80,8 @@ def _simulation_keys() -> tuple[bytes, bytes]:
     secret_bytes, key_bytes = (value.get_secret_value().encode() for value in (secret, key))
     if len(secret_bytes) < 16 or len(key_bytes) < 32:
         raise HTTPException(503, "connect_simulation_keys_missing")
+    if s.connect_omnichannel_lab and (len(secret_bytes) < 32 or secret_bytes == key_bytes):
+        raise HTTPException(503, "omnichannel_lab_keys_invalid")
     if s.whatsapp_identity_key == key:
         raise HTTPException(503, "connect_identity_key_not_independent")
     return secret_bytes, key_bytes
@@ -137,7 +139,8 @@ def _engine(request: Request, db: Session | None):
         # CONNECT-05-B — rascunhos a partir da base PUBLICADA (mesma sessão da requisição).
         from ..connect.learning import PublishedKnowledge
         bound = bound.with_knowledge(PublishedKnowledge(db))
-    return bound
+    from ..connect.omnichannel_lab.database import bind_lab
+    return bind_lab(bound, s, db)
 
 
 def _tenant(tenant: Tenant, user: User) -> str:
