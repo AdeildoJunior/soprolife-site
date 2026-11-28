@@ -12,7 +12,7 @@ Garantias:
   (`/vNN.0/<phone_number_id>/messages`), TLS verificado, sem redirecionamento,
   sem proxy do ambiente (`trust_env=False`) e sem retry automático (`retries=0`):
   quem decide repetir é o outbox, sabendo se o pedido saiu ou não;
-- timeouts separados (conexão 3 s, escrita 5 s, leitura 10 s, pool 2 s);
+- prazo total cancelável de 10 s, adicional aos limites por fase;
 - erro de CONEXÃO (o pedido não foi escrito) ⇒ `TransportNotSent` (pode
   tentar de novo); qualquer falha DEPOIS de começar a escrever (timeout de
   escrita/leitura, conexão caída, protocolo) ⇒ `TransportUncertain` (não se
@@ -24,10 +24,13 @@ Garantias:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+from time import monotonic
 
-from .cloud_api import GraphResponse, TransportNotSent, TransportUncertain
+from .cloud_api import TOTAL_TIMEOUT_S, GraphResponse, TransportNotSent, TransportUncertain
+from .send_guard import HEARTBEAT_S, SendGuardLost, require_send_lock
 
 GRAPH_BASE = "https://graph.facebook.com"
 MAX_RESPONSE = 256 * 1024
@@ -39,51 +42,113 @@ class HttpGraphTransport:
     simulated = False
 
     def __init__(self, *, transport=None, connect: float = 3.0, write: float = 5.0, read: float = 10.0,
-                 pool: float = 2.0):
+                 pool: float = 2.0, total: float = TOTAL_TIMEOUT_S, stage: str = "meta_test_number"):
         import httpx
-        if not isinstance(transport, httpx.MockTransport):
+        self._mock = isinstance(transport, httpx.MockTransport)
+        if not self._mock:
             from app.config import get_settings
             from .activation import assert_stage
-            assert_stage("meta_test_number", env=get_settings().env)
+            if stage not in ("meta_test_number", "pilot_business_7192"):
+                raise ValueError("graph_transport_stage_invalid")
+            assert_stage(stage, env=get_settings().env)
+        if not 0 < total <= TOTAL_TIMEOUT_S:
+            raise ValueError("graph_total_timeout_invalid")
         self._httpx = httpx
+        self._transport = transport
+        self.total = total
         self.timeout = httpx.Timeout(connect=connect, write=write, read=read, pool=pool)
-        self._client = httpx.Client(
-            base_url=GRAPH_BASE, timeout=self.timeout, follow_redirects=False, trust_env=False, verify=True,
-            transport=transport or httpx.HTTPTransport(retries=0, verify=True),
-            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
-        )
 
     def __repr__(self) -> str:
         return "HttpGraphTransport(base=graph.facebook.com)"
 
-    def close(self) -> None:
-        self._client.close()
-
     def post_json(self, path: str, payload: dict, *, token: str, timeout=None) -> GraphResponse:
-        httpx = self._httpx
         if not isinstance(path, str) or not _PATH.fullmatch(path):
             raise ValueError("graph_path_invalid")
         if not isinstance(token, str) or not token or not token.isascii() or not token.isprintable() or " " in token:
             raise TransportNotSent("graph_token_invalid")
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+        loop = asyncio.new_event_loop()
         try:
-            with self._client.stream("POST", path, content=body, headers={
-                    "Authorization": "Bearer " + token, "Content-Type": "application/json"}) as resp:
+            return loop.run_until_complete(self._post(path, body, token))
+        finally:
+            # Cancelled DNS may still finish in an OS resolver thread. Closing the
+            # loop without joining its executor prevents DNS from extending the deadline.
+            loop.close()
+
+    async def _post(self, path: str, body: bytes, token: str) -> GraphResponse:
+        httpx = self._httpx
+        body_started = False
+        deadline = monotonic() + self.total
+
+        async def guarded_body():
+            # O último controle acontece ao entregar o corpo ao transporte, após conectar.
+            nonlocal body_started
+            require_send_lock(deadline=deadline, required=not self._mock)
+            if monotonic() >= deadline:
+                raise TimeoutError
+            body_started = True
+            yield body
+
+        async def request(client):
+            async with client.stream("POST", path, content=guarded_body(), headers={
+                    "Authorization": "Bearer " + token, "Content-Type": "application/json",
+                    "Content-Length": str(len(body)), "Accept-Encoding": "identity"}) as response:
                 raw = bytearray()
-                for chunk in resp.iter_bytes():
+                if response.headers.get("content-encoding", "identity").lower() != "identity":
+                    raise TransportUncertain("graph_response_encoding")
+                async for chunk in response.aiter_bytes():
                     raw.extend(chunk)
                     if len(raw) > MAX_RESPONSE:
                         raise TransportUncertain("graph_response_too_large")
-                status, headers = resp.status_code, {"retry-after": resp.headers.get("retry-after", "")}
-        except TransportUncertain:
-            raise
-        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol):
-            raise TransportNotSent("graph_connect_failed") from None       # nada foi escrito
-        except httpx.HTTPError:
-            raise TransportUncertain("graph_transport_error") from None    # pode ter chegado
+                headers = {"retry-after": response.headers.get("retry-after", "")}
+                try:
+                    parsed = json.loads(raw) if raw else None
+                except (ValueError, UnicodeDecodeError, RecursionError):
+                    parsed = None
+                return GraphResponse(response.status_code, parsed if isinstance(parsed, dict) else None,
+                                     {key: value for key, value in headers.items() if value})
+
+        async def watch_lock():
+            while True:
+                await asyncio.sleep(HEARTBEAT_S)
+                require_send_lock(deadline=deadline, required=not self._mock)
+
         try:
-            parsed = json.loads(bytes(raw)) if raw else None
-        except (ValueError, UnicodeDecodeError, RecursionError):
-            parsed = None
-        return GraphResponse(status, parsed if isinstance(parsed, dict) else None,
-                             {k: v for k, v in headers.items() if v})
+            async with asyncio.timeout(self.total):
+                require_send_lock(deadline=deadline, required=not self._mock)
+                async with httpx.AsyncClient(
+                    base_url=GRAPH_BASE, timeout=self.timeout, follow_redirects=False, trust_env=False, verify=True,
+                    transport=self._transport or httpx.AsyncHTTPTransport(retries=0, verify=True),
+                    headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+                ) as client:
+                    pending = asyncio.create_task(request(client))
+                    guard = asyncio.create_task(watch_lock())
+                    try:
+                        done, _ = await asyncio.wait((pending, guard), return_when=asyncio.FIRST_COMPLETED)
+                        if guard in done:
+                            guard.result()
+                        if monotonic() >= deadline:
+                            raise TimeoutError
+                        return pending.result()
+                    finally:
+                        for task in (pending, guard):
+                            task.cancel()
+                        await asyncio.gather(pending, guard, return_exceptions=True)
+        except SendGuardLost:
+            if body_started:
+                reason = "graph_total_timeout" if monotonic() >= deadline else "send_guard_lost"
+                raise TransportUncertain(reason) from None
+            raise                          # o motor pode repetir porque nenhum corpo saiu
+        except TimeoutError:
+            if body_started:
+                raise TransportUncertain("graph_total_timeout") from None
+            raise TransportNotSent("graph_total_timeout_before_send") from None
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol):
+            if not body_started:
+                raise TransportNotSent("graph_connect_failed") from None
+            # MockTransport consome o corpo antes de simular o erro de conexão.
+            if self._mock:
+                raise TransportNotSent("graph_connect_failed") from None
+            raise TransportUncertain("graph_transport_error") from None
+        except httpx.HTTPError:
+            raise TransportUncertain("graph_transport_error") from None

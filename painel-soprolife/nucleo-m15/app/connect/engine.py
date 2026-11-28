@@ -44,6 +44,8 @@ from statistics import median
 import uuid
 
 from .adapters import AdapterError, ChannelAdapter
+from .channel_controls import QuotaExceeded
+from .send_guard import SendGuardLost, hold, require_send_lock
 from .contracts import (LOOKUP_ABSENT, LOOKUP_SENT, PROVIDER_RANK, ChannelAccount, ConversationState as S,
                         DeliveryUncertain, DraftStatus, EventKind, HandoffReason, IdentityLookup, IdentityStatus,
                         OutboundMessage, ParsedInbound, TRANSITIONS, UntrustedText)
@@ -105,7 +107,7 @@ PROOF_OF_SEND = frozenset({"sent", "delivered", "read"})
 
 
 # CONNECT-03-B — o lease precisa cobrir com folga o pior tempo de um envio
-# real (conexão + escrita + leitura do cliente HTTP); senão outro despachante
+# real (prazo total de transporte); senão outro despachante
 # veria o item "abandonado" enquanto a resposta ainda pode chegar.
 def _lease_covers_transport() -> None:
     from .cloud_api import TOTAL_TIMEOUT_S
@@ -140,7 +142,8 @@ def limit_lock_duration(session) -> None:
 
 
 def _lock_busy(exc: BaseException) -> bool:
-    return "lock timeout" in str(exc).lower() or "locknotavailable" in type(getattr(exc, "orig", exc)).__name__.lower()
+    orig = getattr(exc, "orig", exc)
+    return getattr(orig, "sqlstate", None) == "55P03" or "lock timeout" in str(orig).lower()
 
 
 def backoff(n: int) -> timedelta:
@@ -221,6 +224,7 @@ class ConnectEngine:
 
     # CONNECT-05-B — base PUBLICADA da Soprana Intelligence nos rascunhos (atrás de flag).
     knowledge = None
+    channel_controls = None
 
     def with_knowledge(self, knowledge) -> "ConnectEngine":
         bound = copy.copy(self)
@@ -372,13 +376,15 @@ class ConnectEngine:
 
     # ------------------------------------------------------------ entrada
     def receive(self, channel: str, account_id: str, body: bytes, headers: dict[str, str],
-                directory: ContactDirectory, *, sink=None) -> dict:
+                directory: ContactDirectory, *, sink=None, admission=None) -> dict:
         """Autentica os bytes, interpreta e grava. `sink(parsed)` roda DEPOIS do commit
         (ex.: ponte para o funil existente); falha nele não desfaz o que já foi gravado,
         e a reentrega do provedor é absorvida pela idempotência dos dois lados."""
         acc = self.account(channel, account_id)
         adapter = self.adapters[acc.adapter]
         adapter.verify(body, headers)
+        if admission is not None:
+            admission()
         try:
             payload = json.loads(body)
         except (ValueError, RecursionError, UnicodeDecodeError):
@@ -398,6 +404,11 @@ class ConnectEngine:
         ordered = sorted(parsed, key=lambda p: (p.event.sender_ref, p.event.occurred_at, p.event.event_key))
 
         def op(tx):
+            if self.channel_controls is not None:
+                ordered_accounts = sorted({(p.event.channel.value, p.event.account_id) for p in ordered})
+                for channel, account_id in ordered_accounts:
+                    if self.channel_controls.mode(tx.s, self.account(channel, account_id), lock=True) == "paused":
+                        raise ConnectError("connect_channel_paused", 503)
             result = {"processed": 0, "duplicates": 0, "ignored": 0, "statuses": 0, "echoes": 0, "unmatched": 0,
                       "parked": 0, "conversations": []}
             now = self.clock()
@@ -958,12 +969,20 @@ class ConnectEngine:
         if d is None or not _due(d, now):
             return None
         if d.state == "sending":           # lease vencido: o processo caiu no meio do envio
+            self._replay_parked(tx, c, d, now)
+            if d.state != "sending":
+                return None
             d.state, d.last_error, d.lease_until = "uncertain", "lease_expired", None
             d.reconcile_attempts, d.next_attempt_at = 0, now
             self._trail(tx, c, "outbox.uncertain", None, "lease_expired")
             return ("lookup", d.attempts)
         if d.state == "uncertain":
             return ("lookup", d.attempts)
+        if self.channel_controls is not None:
+            account = self.account(c.channel, c.account_id)
+            if self.channel_controls.mode(tx.s, account) != "active":
+                d.next_attempt_at = now + timedelta(minutes=1)
+                return None
         msg = next((m for m in c.messages if m.id == d.message_id), None)
         spec = decode_spec(msg.text) if (d.template_ref and msg is not None) else None
         block = self._outbound_block(tx, c, directory, template=spec is not None)
@@ -1018,6 +1037,9 @@ class ConnectEngine:
             wait = max(backoff(d.attempts), timedelta(seconds=retry_after or 0))
             d.state, d.last_error, d.next_attempt_at = "retry_wait", code, now + min(wait, OUTBOX_BACKOFF_CAP * 12)
             self._trail(tx, c, "outbox.retry", None, code)
+        elif outcome == "defer":
+            d.state, d.last_error, d.next_attempt_at = "retry_wait", code, now + timedelta(minutes=1)
+            self._trail(tx, c, "outbox.retry", None, code)
         elif outcome in ("retry", "fail"):
             d.state, d.next_attempt_at = "failed", None
             d.last_error = "attempts_exhausted" if outcome == "retry" else code
@@ -1028,6 +1050,7 @@ class ConnectEngine:
         elif outcome == "uncertain":
             d.state, d.last_error, d.reconcile_attempts, d.next_attempt_at = "uncertain", code, 0, now
             self._trail(tx, c, "outbox.uncertain", None, code)
+            self._replay_parked(tx, c, d, now)
         elif outcome == "unknown":         # consulta sem resposta
             d.reconcile_attempts += 1
             if d.reconcile_attempts >= RECONCILE_MAX:
@@ -1052,9 +1075,11 @@ class ConnectEngine:
         # eliminação, janela) e, para rascunho da base, também dentro da guarda editorial (05-E:
         # artigos, fatos, unidades e agora a PERSONA). O resultado só é gravado DEPOIS de soltar as
         # travas: `settle` trava a conversa noutra sessão e esperaria a si mesmo.
-        with self._transport_gate(tenant, conversation_id, delivery_id, attempt, directory) as gate:
+        with self._transport_gate(out, attempt, directory) as gate:
             if gate == "send_guard_busy":
                 result = ("retry", gate, None, None)
+            elif gate == "connect_channel_paused":
+                result = ("defer", gate, None, None)
             elif gate:
                 result = ("cancel", gate, None, None)
             elif guard is not None and hasattr(self.knowledge, "send_guard"):
@@ -1071,8 +1096,19 @@ class ConnectEngine:
 
     def _send(self, adapter_name, out) -> tuple:
         """Chama o adaptador e devolve (resultado, código, ref, retry_after) — sem gravar nada."""
+        if self.channel_controls is not None:
+            from sqlalchemy.exc import SQLAlchemyError
+            try:
+                self.channel_controls.take_send(self.account(out.channel.value, out.account_id), out.sender_ref)
+            except QuotaExceeded:
+                return ("defer", "connect_send_rate_limited", None, None)
+            except SQLAlchemyError:
+                return ("defer", "connect_send_controls_unavailable", None, None)
         try:
+            require_send_lock()
             res = self.adapters[adapter_name].send(out)
+        except SendGuardLost:
+            return ("retry", "send_guard_lost_before_send", None, None)
         except DeliveryUncertain as exc:
             return ("uncertain", exc.code, None, None)
         except Exception:              # não se sabe se saiu: nunca presumir que não
@@ -1081,12 +1117,17 @@ class ConnectEngine:
             return ("ok", None, res.provider_ref, None)
         return ("retry" if res.retryable else "fail", res.blocked_reason or "send_failed", None, res.retry_after)
 
-    def _gate_check(self, tx, tenant, conversation_id, delivery_id, attempt, directory) -> str | None:
+    def _gate_check(self, tx, out, attempt, directory) -> str | None:
         """Reconfere, sob trava, TUDO que autoriza a saída deste item nesta tentativa."""
-        c = tx.get(tenant, conversation_id)               # SqlStore: FOR UPDATE na conversa
+        if self.channel_controls is not None:
+            # A admissão de webhook segue a mesma ordem: conta → conversa → pessoa.
+            account = self.account(out.channel.value, out.account_id)
+            if self.channel_controls.mode(tx.s, account, lock=True) != "active":
+                return "connect_channel_paused"
+        c = tx.get(out.tenant, out.conversation_id)        # SqlStore: FOR UPDATE na conversa
         if c is None:
             return "conversation_not_found"
-        d = next((x for x in c.deliveries if x.id == delivery_id), None)
+        d = next((x for x in c.deliveries if x.id == out.idempotency_key), None)
         if d is None or d.state != "sending" or d.attempts != attempt:
             return "delivery_superseded"                   # cancelada/eliminada/reivindicada por outro
         msg = next((m for m in c.messages if m.id == d.message_id), None)
@@ -1094,17 +1135,22 @@ class ConnectEngine:
             return "content_unavailable"
         person = c.identity.person_id if c.identity else None
         if person and hasattr(directory, "lock_policy"):
-            directory.lock_policy(tenant, person)          # pessoa/vínculo FOR SHARE (após a conversa)
+            directory.lock_policy(c.tenant, person)          # pessoa/vínculo FOR SHARE (após a conversa)
         spec = decode_spec(msg.text) if d.template_ref else None
         block = self._outbound_block(tx, c, directory, template=spec is not None)
         if block:
             return block
+        if spec:
+            try:
+                self.templates.prepare(c.tenant, spec.name, spec.language, spec.params)
+            except TemplateError as exc:
+                return exc.code
         adapter = self.adapters[self.account(c.channel, c.account_id).adapter]
         if getattr(adapter, "needs_address", False) and tx.address_get(_sender_key(c), self.clock()) is None:
             return "recipient_unavailable"
         return None
 
-    def _transport_gate(self, tenant, conversation_id, delivery_id, attempt, directory):
+    def _transport_gate(self, out, attempt, directory):
         from contextlib import contextmanager
 
         @contextmanager
@@ -1113,8 +1159,7 @@ class ConnectEngine:
             if getattr(store, "persistence", None) != "database" or store.dialect != "postgresql":
                 # Memória/SQLite (testes e demo): reconfere numa transação curta; o processo/arquivo
                 # já serializa as escritas da simulação.
-                yield self._run(lambda tx: self._gate_check(tx, tenant, conversation_id, delivery_id, attempt,
-                                                            directory), readonly=True)
+                yield self._run(lambda tx: self._gate_check(tx, out, attempt, directory), readonly=True)
                 return
             from sqlalchemy import text
             from sqlalchemy.engine import Connection
@@ -1133,17 +1178,18 @@ class ConnectEngine:
                 gd = CoreDirectory(store.session) if isinstance(directory, CoreDirectory) else directory
                 try:
                     try:
-                        reason = self._run(lambda tx: self._gate_check(tx, tenant, conversation_id, delivery_id,
-                                                                       attempt, gd))
+                        reason = self._run(lambda tx: self._gate_check(tx, out, attempt, gd))
                     except DBAPIError as exc:
                         if not _lock_busy(exc):
                             raise
                         reason = "send_guard_busy"
-                    yield reason
+                    with hold(bind):
+                        yield reason
                 finally:
-                    bind.execute(text("SELECT set_config('lock_timeout', :a, true), "
-                                      "set_config('idle_in_transaction_session_timeout', :b, true)"),
-                                 {"a": prev[0], "b": prev[1]})
+                    if not bind.invalidated:
+                        bind.execute(text("SELECT set_config('lock_timeout', :a, true), "
+                                          "set_config('idle_in_transaction_session_timeout', :b, true)"),
+                                     {"a": prev[0], "b": prev[1]})
                 return
             state = {"yielded": False, "body_error": False}
             with Session(bind=bind) as s:
@@ -1153,36 +1199,39 @@ class ConnectEngine:
                 try:
                     with own.transaction(now=self.clock(), readonly=True) as tx:
                         limit_lock_duration(s)
-                        try:
-                            reason = self._gate_check(tx, tenant, conversation_id, delivery_id, attempt, gd)
-                        except DBAPIError as exc:
-                            if not _lock_busy(exc):
-                                raise
-                            reason = "send_guard_busy"   # trava ocupada além do limite: não envia
+                        reason = self._gate_check(tx, out, attempt, gd)
                         state["yielded"] = True
                         try:
-                            yield reason                 # o transporte acontece AQUI, com as travas seguras
+                            if reason is None:
+                                with hold(s.connection()):
+                                    yield None
+                            else:
+                                yield reason
                         except BaseException:
                             state["body_error"] = True
                             raise
-                except DBAPIError:
-                    # Sessão derrubada pelo limite de retenção (idle_in_transaction_session_timeout)
-                    # DEPOIS do transporte: o servidor já soltou as travas e o resultado do envio é
-                    # conhecido — gravá-lo vale mais que a falha do encerramento.
-                    if not state["yielded"] or state["body_error"]:
+                except DBAPIError as exc:
+                    if not state["yielded"] and (_lock_busy(exc) or exc.connection_invalidated):
+                        yield "send_guard_busy"
+                    elif not state["yielded"] or state["body_error"]:
                         raise
+                    # Se o encerramento caiu depois do transporte, o resultado ainda pode ser gravado.
         return gate()
 
     def _reconcile(self, tenant, conversation_id, delivery_id, attempt, settle) -> str | None:
         """Resultado incerto: pergunta ao provedor pela chave de idempotência. Sem resposta, não reenvia."""
         def read(tx):
             c, d = self._find(tx, tenant, conversation_id, delivery_id)
-            if d is None or d.state != "uncertain":
-                return None
-            return self.account(c.channel, c.account_id).adapter
-        adapter_name = self._run(read, readonly=True)
+            if d is None:
+                return None, None
+            if d.state == "uncertain" and d.attempts == attempt:
+                self._replay_parked(tx, c, d, self.clock())
+                if d.state == "uncertain":
+                    return self.account(c.channel, c.account_id).adapter, d.state
+            return None, d.state
+        adapter_name, state = self._run(read)
         if adapter_name is None:
-            return None
+            return state
         adapter = self.adapters[adapter_name]
         try:
             found = adapter.lookup(delivery_id) if hasattr(adapter, "lookup") else None
@@ -1194,6 +1243,9 @@ class ConnectEngine:
             if d is None or d.state != "uncertain" or d.attempts != attempt:
                 return d.state if d else None
             now = self.clock()
+            self._replay_parked(tx, c, d, now)
+            if d.state != "uncertain":
+                return d.state
             if found and found[0] == LOOKUP_SENT:
                 self._trail(tx, c, "outbox.reconciled", None, "found_sent")
                 return self._settle(tx, tenant, conversation_id, delivery_id, attempt, "ok", "reconciled", found[1])
@@ -1227,6 +1279,12 @@ class ConnectEngine:
                 raise ConnectError("assign_before_reply")
             if d is None or d.state not in ("failed", "uncertain"):
                 raise ConnectError("delivery_not_retryable")
+            self._replay_parked(tx, c, d, self.clock())
+            if d.state == "sent":
+                return d.state
+            adapter = self.adapters[self.account(c.channel, c.account_id).adapter]
+            if d.state == "uncertain" and getattr(adapter, "simulated", True) is False:
+                raise ConnectError("delivery_requires_provider_confirmation")
             block = self._outbound_block(tx, c, directory)
             if block:
                 raise ConnectError(block)
@@ -1234,8 +1292,7 @@ class ConnectEngine:
             # Ciclo novo de tentativas: o limite é contado módulo OUTBOX_MAX_ATTEMPTS.
             d.state, d.next_attempt_at, d.last_error, d.reconcile_attempts = "retry_wait", self.clock(), None, 0
             self._trail(tx, c, action, user_id, "human_decision")
-        self._run(op)
-        return self.dispatch(tenant, conversation_id, delivery_id, directory)
+        return self._run(op) or self.dispatch(tenant, conversation_id, delivery_id, directory)
 
     def cancel_delivery(self, tenant: str, conversation_id: str, delivery_id: str, user_id: str) -> None:
         def op(tx):

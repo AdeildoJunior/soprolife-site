@@ -74,16 +74,15 @@ def build_simulation(sim_secret: bytes, identity_key: bytes, *, clock=None,
                      env: str = "dev", settings=None) -> ConnectEngine:
     sim = SimulatedAdapter(sim_secret, identity_key, clock=clock)
     cloud_accounts = list(CLOUD_ACCOUNTS)
+    kwargs = {"clock": clock} if clock else {}
     if settings is not None and settings.connect_cloud_transport == "graph_http":
-        # CONNECT-03-B — cliente HTTP real, só para o número de TESTE e só se a
-        # etapa estiver autorizada (neste build não está: ActivationRefused).
-        from .cloud_config import build_cloud_real
+        from .cloud_config import build_cloud_real, live_templates
         cloud = build_cloud_real(settings, identity_key, clock=clock)
+        kwargs["templates"] = live_templates(settings)
         cloud_accounts = [ChannelAccount(n.tenant, Channel.WHATSAPP, n.phone_number_id, "whatsapp_cloud")
                           for n in cloud.numbers.values()]
     else:
         cloud = build_cloud_simulation(sim_secret, identity_key, clock=clock, stage=cloud_stage, env=env)
-    kwargs = {"clock": clock} if clock else {}
     if store is not None:
         kwargs["store"] = store
     if retention is not None:

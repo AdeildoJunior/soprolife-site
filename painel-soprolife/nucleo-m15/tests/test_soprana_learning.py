@@ -442,7 +442,8 @@ def test_migration_05b_additive_reversible_and_guarded(tmp_path, monkeypatch, re
     cols = {c["name"] for c in inspect(eng).get_columns("soprana_article_versions")}
     command.upgrade(cfg, "head")
     command.check(cfg)
-    assert set(inspect(eng).get_table_names()) - before == {"soprana_facts", "soprana_proposals",
+    added = set(inspect(eng).get_table_names()) - before
+    assert {name for name in added if name.startswith("soprana_")} == {"soprana_facts", "soprana_proposals",
                                                              "soprana_unit_authorizations",
                                                              "soprana_llm_usage"}   # + 05-C + 05-D
     assert {c["name"] for c in inspect(eng).get_columns("soprana_article_versions")} - cols == {"fact_slugs",

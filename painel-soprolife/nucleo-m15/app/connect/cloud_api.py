@@ -216,6 +216,8 @@ class SimulatedGraph:
     def post_json(self, path: str, payload: dict, *, token: str, timeout: tuple[float, float]) -> GraphResponse:
         m = re.fullmatch(r"/v[0-9]{2}\.0/([0-9]{1,40})/messages", path)
         with self._lock:
+            from .send_guard import require_send_lock
+            require_send_lock()
             self.requests += 1
             fault = self.faults.pop(0) if self.faults else None
             if fault == "connection_refused":
@@ -381,7 +383,7 @@ class CloudApiAdapter:
                 raise AdapterError("cloud_number_not_fictitious", 503)
             if self.stage != "simulated" and not E164.fullmatch(n.display_phone_number):
                 raise AdapterError("cloud_number_invalid", 503)
-        if self.stage == "meta_test_number":
+        if self.stage in ("meta_test_number", "pilot_business_7192"):
             if not 1 <= len(allowed_recipients) <= MAX_TEST_RECIPIENTS or any(
                     not (E164.fullmatch(r) or BSUID.fullmatch(r)) for r in allowed_recipients):
                 raise AdapterError("cloud_test_recipients_invalid", 503)
@@ -443,7 +445,7 @@ class CloudApiAdapter:
         bsuid = bsuid if isinstance(bsuid, str) and bsuid else None
         if self.simulated:
             self._check_fictitious(phone, bsuid)
-        elif self.stage == "meta_test_number" and not self._authorized(phone, bsuid):
+        elif self.stage in ("meta_test_number", "pilot_business_7192") and not self._authorized(phone, bsuid):
             return None     # fora da lista de teste: descartado sem guardar nada
         if (phone and not E164.fullmatch(phone)) or (bsuid and not self.simulated and not BSUID.fullmatch(bsuid)):
             return None
@@ -643,7 +645,7 @@ class CloudApiAdapter:
         if not message.approved_by:
             return SendResult(False, blocked_reason="human_approval_required")
         num = self.numbers.get(message.account_id)
-        if num is None:
+        if num is None or num.tenant != message.tenant or message.channel != Channel.WHATSAPP:
             return SendResult(False, blocked_reason="account_not_registered")
         assert_stage(num.stage, env=self.env)
         r = message.recipient
@@ -655,7 +657,7 @@ class CloudApiAdapter:
                 self._check_fictitious(phone, bsuid)
             except AdapterError:
                 return SendResult(False, blocked_reason="recipient_not_fictitious")
-        elif self.stage == "meta_test_number" and not self._authorized(phone, bsuid):
+        elif self.stage in ("meta_test_number", "pilot_business_7192") and not self._authorized(phone, bsuid):
             return SendResult(False, blocked_reason="recipient_not_authorized")
         now = self._clock()
         if self._halted_until and now < self._halted_until:
@@ -668,8 +670,9 @@ class CloudApiAdapter:
                                             timeout=(CONNECT_TIMEOUT_S, TOTAL_TIMEOUT_S))
         except TransportNotSent:
             return SendResult(False, blocked_reason="graph_unreachable", retryable=True)
-        except TransportUncertain:
-            raise DeliveryUncertain("graph_timeout") from None
+        except TransportUncertain as exc:
+            code = str(exc)
+            raise DeliveryUncertain(code if code in {"send_guard_lost", "graph_total_timeout"} else "graph_timeout") from None
         result = self._result(resp)
         if result.blocked_reason in HALT_CODES:
             self._halted_until = self._clock() + HALT_FOR

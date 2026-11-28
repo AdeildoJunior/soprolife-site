@@ -4223,6 +4223,36 @@ class ConnectChannelAddress(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class ConnectChannelControl(Base):
+    """Modo operacional persistente para uma conta conhecida do Connect."""
+
+    __tablename__ = "connect_channel_controls"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+        CheckConstraint("mode IN ('active','inbound_only','paused')", name="mode"),
+    )
+
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(12), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(12), nullable=False)
+
+
+class ConnectChannelQuota(Base):
+    """Cota efêmera de uma conta/origem ou destinatário pseudonimizado."""
+
+    __tablename__ = "connect_channel_quota"
+    __table_args__ = (
+        CheckConstraint("used > 0", name="positive"),
+        Index("ix_connect_channel_quota_expires", "expires"),
+    )
+
+    bucket: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class ConnectPendingStatus(Base):
     """CONNECT-03-B — status do provedor que ainda não casou com nenhuma entrega.
 

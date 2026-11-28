@@ -117,6 +117,13 @@ class Settings(BaseSettings):
     connect_whatsapp_cloud_stage: Literal["simulated", "meta_test_number", "pilot_business_7192",
                                           "production_1775"] = "simulated"
     connect_funnel_bridge: bool = False
+    connect_rc_controls: bool = False
+    connect_rc_external_callbacks: bool = False
+    connect_cloud_pilot_waba_id: str | None = None
+    connect_cloud_pilot_phone_number_id: str | None = None
+    connect_cloud_pilot_display_phone: SecretStr | None = None
+    connect_cloud_pilot_recipients: SecretStr | None = None
+    connect_cloud_template_registry: Path | None = None
     # CONNECT-03-B — transporte real (cliente HTTP da Graph) e número de TESTE
     # da Meta. Desligado: `simulated`. Mesmo com `graph_http`, a etapa
     # `meta_test_number` é recusada enquanto activation.AUTHORIZED_UP_TO não a
@@ -662,6 +669,13 @@ class Settings(BaseSettings):
             or self.connect_persistence != "database"
         ):
             raise ValueError("CONNECT-08 exige simulação local com persistência em banco.")
+        if self.connect_rc_controls and (self.env == "prod" or self.connect_persistence != "database"):
+            raise ValueError("Controles do Connect RC exigem banco e ambiente de homologação.")
+        if self.connect_rc_external_callbacks and (
+            not self.connect_rc_controls or self.connect_cloud_transport != "graph_http"
+            or self.connect_whatsapp_cloud_stage not in ("meta_test_number", "pilot_business_7192")
+        ):
+            raise ValueError("Callbacks externos exigem controles do RC e etapa de homologação Graph.")
         if self.env == "prod":
             secret = self.auth_secret or ""
             if len(secret) < MIN_SECRET_LEN or len(set(secret)) < MIN_SECRET_DISTINCT:

@@ -113,10 +113,11 @@ class PublishedKnowledge:
         slugs = [m.group(1) for m in (KB_REF.fullmatch(r) for r in refs) if m]
         from sqlalchemy.exc import DBAPIError
         from .engine import _lock_busy, limit_lock_duration
+        from .send_guard import hold
         from ..models import SopranaPersona as SP
         with Session(bind=bind) as s:
-            limit_lock_duration(s)               # SECURITY-01 — espera e retenção limitadas
             try:
+                limit_lock_duration(s)           # SECURITY-01 — espera e retenção limitadas
                 # SECURITY-01 — a PERSONA entra no conjunto travado: a revalidação re-renderiza com a
                 # saudação atual, e publicar/arquivar persona (trava exclusiva) espera o envio.
                 persona_lock(s, tenant, shared=True)
@@ -124,27 +125,26 @@ class PublishedKnowledge:
                           .with_for_update(read=True)).all()
                 arts = s.execute(select(A).where(A.tenant == tenant, A.slug.in_(slugs)).order_by(A.id)
                                  .with_for_update(read=True)).scalars().all()
+                versions = s.execute(select(V).where(V.article_id.in_([a.id for a in arts]), V.state == "published")
+                                     .with_for_update(read=True)).scalars().all()
+                fact_slugs = sorted({f for v in versions for f in (v.fact_slugs or [])})
+                rows = s.execute(select(F).where(F.tenant == tenant, F.slug.in_(fact_slugs), F.state == "published")
+                                 .order_by(F.id).with_for_update(read=True)).scalars().all() if fact_slugs else []
+                units = sorted({f.partner_unit_id for f in rows if f.partner_unit_id})
+                if units:
+                    s.execute(select(PartnerUnit.id).where(PartnerUnit.id.in_(units)).with_for_update(read=True)).all()
+                    s.execute(select(UA.partner_unit_id).where(UA.tenant == tenant, UA.partner_unit_id.in_(units))
+                              .with_for_update(read=True)).all()
+                guard = PublishedKnowledge(s, clock=self.brain.clock)
+                reason = guard.revalidate(tenant, ref, text, facts)
             except DBAPIError as exc:
-                if not _lock_busy(exc):
+                if not (_lock_busy(exc) or exc.connection_invalidated):
                     raise
                 s.rollback()
                 yield "send_guard_busy"
                 return
-            versions = s.execute(select(V).where(V.article_id.in_([a.id for a in arts]), V.state == "published")
-                                 .with_for_update(read=True)).scalars().all()
-            fact_slugs = sorted({f for v in versions for f in (v.fact_slugs or [])})
-            rows = s.execute(select(F).where(F.tenant == tenant, F.slug.in_(fact_slugs), F.state == "published")
-                             .order_by(F.id).with_for_update(read=True)).scalars().all() if fact_slugs else []
-            units = sorted({f.partner_unit_id for f in rows if f.partner_unit_id})
-            if units:
-                s.execute(select(PartnerUnit.id).where(PartnerUnit.id.in_(units)).with_for_update(read=True)).all()
-                s.execute(select(UA.partner_unit_id).where(UA.tenant == tenant, UA.partner_unit_id.in_(units))
-                          .with_for_update(read=True)).all()
-            guard = PublishedKnowledge(s, clock=self.brain.clock)
-            try:
-                yield guard.revalidate(tenant, ref, text, facts)
-            finally:
-                s.commit()                       # libera as travas depois do transporte
+            with hold(s.connection()):
+                yield reason
 
     def _revalidate_assisted(self, tenant: str, doc, text: str, facts) -> str | None:
         """CONNECT-05-E — rascunho de SELEÇÃO assistida: re-renderiza a partir do conteúdo VIVO

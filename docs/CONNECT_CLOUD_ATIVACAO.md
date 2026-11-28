@@ -91,3 +91,59 @@ Regras que valem para TODAS as etapas:
 1. Transporte simulado; reapontar o webhook para o receptor legado (humano, na Meta).
 2. Manter o outbox: pendências não somem e não são reenviadas sem humano.
 3. `M15_CONNECT_ENABLED=false` em produção se o problema for do Connect.
+
+## Ensaio técnico do RC e prontidão do 7192
+
+O RC preserva `AUTHORIZED_UP_TO = "simulated"`. O preflight somente leitura
+`GET /api/v1/connect/rc/pilot-7192` exige administrador e devolve códigos de
+bloqueio sem identificadores ou segredos. A aprovação formal continua no 11-A.
+A sequência é número de teste Meta, piloto 7192, produção 1775. O 1775 não
+tem transporte habilitável neste RC.
+
+- **Conta e canais.** Os controles ficam em PostgreSQL e começam fechados.
+  O administrador configura uma conta cadastrada em
+  `POST /api/v1/connect/rc/channels/{channel}/{account_id}` com
+  `active`, `inbound_only` ou `paused`. A operação é auditada por marca.
+  Instagram e chat continuam no laboratório sintético. Para um futuro
+  7192 autorizado, validar o sufixo, uma conta distinta da de teste, a
+  lista restrita de até cinco participantes, a ponte para o mesmo número no
+  funil e o catálogo privado de modelos utility aprovados. Os campos do
+  7192 usam `M15_CONNECT_CLOUD_PILOT_WABA_ID`,
+  `M15_CONNECT_CLOUD_PILOT_PHONE_NUMBER_ID`, `M15_CONNECT_CLOUD_PILOT_DISPLAY_PHONE`
+  e `M15_CONNECT_CLOUD_PILOT_RECIPIENTS` no ambiente privado. A opção
+  `M15_CONNECT_CLOUD_TEMPLATE_REGISTRY` aponta para um arquivo absoluto
+  revisado no formato do catálogo atual, separado da fixture.
+- **Callback.** Em homologação autorizada, exigir
+  `M15_CONNECT_RC_CONTROLS` e `M15_CONNECT_RC_EXTERNAL_CALLBACKS`.
+  A rota HTTPS `/api/v1/connect/callback/whatsapp/{phone_number_id}`
+  verifica o challenge e a assinatura do corpo bruto e aplica o escopo
+  WABA/número. Só usar `messages` e `smb_message_echoes`. Na borda, limitar
+  o tamanho e o tempo de leitura, confiar apenas no proxy designado e
+  remover a query e os cabeçalhos dos logs, inclusive os do servidor ASGI.
+  Usar TLS verificado e confirmar a ausência de segredos nos logs com tokens sintéticos antes de
+  registrar o callback. [Webhooks da Meta](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/)
+- **Limites e prazo.** O PostgreSQL coordena por conta até 120 callbacks
+  assinados e 20 envios por minuto, com teto de 3 envios por destinatário
+  pseudonimizado. A cota de entrada de 180 requisições por minuto e origem
+  é separada da cota autenticada. São limites internos do RC. Validar a
+  capacidade e os alertas antes do piloto. O cliente Graph aplica prazo
+  cancelável de 10 s além dos timeouts por fase. Perda de trava antes do
+  corpo permite nova tentativa depois de revalidar. Após iniciar o corpo,
+  a tentativa fica incerta até prova do provedor. Um aceite remoto
+  anterior à detecção é irreversível pelo Connect.
+  [Timeouts HTTPX](https://www.python-httpx.org/advanced/timeouts/)
+- **Desligamento e continuidade.** Usar `inbound_only` para parar saídas
+  e preservar entrada, confirmação de entrega e eco humano. Usar
+  `paused` para parar a admissão do canal inteiro e devolver erro
+  temporário aos callbacks. O operador mantém o atendimento pelo app
+  Business em coexistência. A confirmação do pause espera as tentativas
+  já admitidas, com espera limitada por trava. Preservar outbox e
+  auditoria. Uma saída incerta da Graph não é reenviável no Connect.
+  Reabrir após a verificação do 11-A. A integração legada permanece o
+  caminho de continuidade e precisa ser ensaiada com o responsável na
+  Meta. [WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/)
+
+No 7192, registrar a aprovação do número de teste Meta, coexistência,
+assinaturas, opt-out, eco do app, deduplicação no funil, janela e SLO do
+piloto, alertas e responsáveis, backup com restore e o ensaio de
+desligamento. A prontidão do código não libera um número ou uma etapa.

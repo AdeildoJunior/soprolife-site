@@ -20,9 +20,9 @@ outbox transacional; `/deliveries/{id}/retry|cancel` são as decisões humanas
 sobre falha ou resultado incerto. A busca da fila vai no CORPO de um POST
 (`/inbox/search`) para que nome nunca apareça em URL ou log de acesso.
 `/conversations/{id}/stamp` devolve só a versão do agregado (atualização
-automática sem conteúdo e sem trilha). Não existe
-rota pública, webhook Meta ou envio real. O receptor oficial
-`/integrations/whatsapp/*` não é tocado.
+automática sem conteúdo e sem trilha). O callback de homologação tem
+portão próprio e fica fechado neste build. O receptor legado
+`/integrations/whatsapp/*` permanece independente.
 
 CONNECT-03-A: adaptador WhatsApp Cloud API com transporte HTTP SIMULADO.
 `/sim/cloud/{conta}/webhook` recebe o formato OFICIAL da Meta (assinado com
@@ -43,16 +43,22 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.routing import APIRoute
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
+from ..audit import audit
 from ..config import get_settings
 from ..connect import build_simulation
-from ..connect.activation import ActivationRefused, plan as activation_plan
+from ..connect.activation import ActivationRefused, assert_stage, plan as activation_plan
 from ..connect.adapters import AdapterError
-from ..connect.cloud_config import CloudConfigError, describe as cloud_config_describe
+from ..connect.cloud_config import PILOT_STAGE, CloudConfigError, describe as cloud_config_describe
+from ..connect.channel_controls import ChannelClosed, QuotaExceeded
+from ..connect.pilot_readiness import pilot_readiness
 from ..connect.funnel_bridge import bridge as funnel_bridge, bridge_ready
 from ..connect.contracts import HandoffReason
 from ..connect.crypto import KeyringError, keyring_from_settings
@@ -114,6 +120,7 @@ class ConnectRoute(APIRoute):
 
 
 router = APIRouter(prefix="/connect", tags=["connect"], route_class=ConnectRoute)
+callback_router = APIRouter(prefix="/connect/callback", include_in_schema=False)
 
 
 def _engine(request: Request, db: Session | None):
@@ -141,7 +148,8 @@ def _engine(request: Request, db: Session | None):
         bound = bound.with_knowledge(PublishedKnowledge(db, composer=_composer(db, s)))
     # CONNECT-08-B — adaptadores Direct/chat do laboratório omnicanal (desligado por padrão).
     from ..connect.omnichannel_lab.database import bind_lab
-    return bind_lab(bound, s, db)
+    from ..connect.channel_controls import bind_controls
+    return bind_controls(bind_lab(bound, s, db), s, db)
 
 
 def _composer(db, s):
@@ -243,7 +251,10 @@ async def sim_inbound(channel: str, account_id: str, request: Request, db: Sessi
 
     def receive():
         with _locked(request, db) as engine:
-            _tenant(engine.account(channel, account_id).tenant, user)
+            account = engine.account(channel, account_id)
+            if getattr(engine.adapters[account.adapter], "simulated", True) is False:
+                raise HTTPException(404, "simulation_only")
+            _tenant(account.tenant, user)
             return engine.receive(channel, account_id, bytes(body), dict(request.headers), CoreDirectory(db))
 
     return await run_in_threadpool(receive)
@@ -273,14 +284,20 @@ async def _read_body(request: Request, limit: int) -> bytes:
 _CLOUD_MAX_BODY = 1024 * 1024
 
 
-def _cloud_receive(request: Request, db: Session, user: User, account_id: str, body: bytes, headers: dict):
+def _cloud_receive(request: Request, db: Session, user: User | None, account_id: str, body: bytes, headers: dict):
     """Webhook no formato oficial: Connect grava (commit) e depois a ponte alimenta o funil existente."""
     with _locked(request, db) as engine:
         acc = engine.account("whatsapp", account_id)
         if acc.adapter != "whatsapp_cloud":
             raise HTTPException(404, "cloud_account_not_found")
-        _tenant(acc.tenant, user)
-        num = engine.adapters["whatsapp_cloud"].numbers[account_id]
+        cloud = engine.adapters["whatsapp_cloud"]
+        if user is not None:
+            if not cloud.simulated:
+                raise HTTPException(404, "simulation_only")
+            _tenant(acc.tenant, user)
+        elif cloud.simulated or engine.channel_controls is None:
+            raise HTTPException(404, "connect_callback_disabled")
+        num = cloud.numbers[account_id]
 
         def sink(parsed):
             try:
@@ -293,21 +310,26 @@ def _cloud_receive(request: Request, db: Session, user: User, account_id: str, b
             except Exception:                # nunca anexa corpo, telefone ou SQL ao erro
                 db.rollback()
                 raise HTTPException(503, "connect_funnel_bridge_failed") from None
-        return engine.receive("whatsapp", account_id, body, headers, CoreDirectory(db), sink=sink)
+        admission = None
+        if user is None:
+            admission = lambda: engine.channel_controls.take_verified_callback(acc)
+        return engine.receive("whatsapp", account_id, body, headers, CoreDirectory(db), sink=sink, admission=admission)
 
 
 @router.get("/sim/cloud/{account_id}/webhook")
 def cloud_verify(account_id: str, request: Request, db: Session = Depends(get_db),
                  user: User = Depends(require_role(ROLE_ADMIN))):
     """Verificação de assinatura do webhook (hub.mode/hub.verify_token/hub.challenge), simulada."""
-    from fastapi.responses import PlainTextResponse
     q = request.query_params
     with _locked(request, db) as engine:
         acc = engine.account("whatsapp", account_id)
         if acc.adapter != "whatsapp_cloud":
             raise HTTPException(404, "cloud_account_not_found")
-        challenge = engine.adapters["whatsapp_cloud"].verify_subscription(
-            q.get("hub.mode"), q.get("hub.verify_token"), q.get("hub.challenge"))
+        cloud = engine.adapters["whatsapp_cloud"]
+        if not cloud.simulated:
+            raise HTTPException(404, "simulation_only")
+        _tenant(acc.tenant, user)
+        challenge = cloud.verify_subscription(q.get("hub.mode"), q.get("hub.verify_token"), q.get("hub.challenge"))
     return PlainTextResponse(challenge)
 
 
@@ -319,6 +341,105 @@ async def cloud_webhook(account_id: str, request: Request, db: Session = Depends
     body = await _read_body(request, _CLOUD_MAX_BODY)
     return await run_in_threadpool(_cloud_receive, request, db, user, account_id[:40], body,
                                    dict(request.headers))
+
+
+def _callback_stage(request, account_id):
+    s = get_settings()
+    if (request.url.scheme != "https" or not s.connect_enabled or not s.connect_rc_external_callbacks or not s.connect_rc_controls
+            or s.connect_persistence != "database" or s.connect_cloud_transport != "graph_http"
+            or not re.fullmatch(r"[0-9]{5,40}", account_id)):
+        raise HTTPException(404, "connect_callback_disabled")
+    try:
+        assert_stage(s.connect_whatsapp_cloud_stage, env=s.env)
+    except ActivationRefused:
+        raise HTTPException(404, "connect_callback_disabled") from None
+
+
+def _admit_callback(request, db, account_id):
+    request.state.connect_keys = _simulation_keys()
+    request.state.connect_cipher = _content_cipher(request.state.connect_keys)
+    with _locked(request, db) as engine:
+        cloud = engine.adapters["whatsapp_cloud"]
+        if cloud.simulated or engine.channel_controls is None or account_id not in cloud.numbers:
+            raise HTTPException(404, "connect_callback_disabled")
+        account = engine.account("whatsapp", account_id)
+        try:
+            peer = request.client.host if request.client else "unknown"
+            engine.channel_controls.verify_callback(db, account, peer)
+        except ChannelClosed:
+            raise HTTPException(503, "connect_channel_paused", headers={"Retry-After": "60"}) from None
+        except QuotaExceeded:
+            raise HTTPException(429, "connect_callback_rate_limited", headers={"Retry-After": "60"}) from None
+        except SQLAlchemyError:
+            raise HTTPException(503, "connect_controls_unavailable") from None
+        return cloud
+
+
+@callback_router.get("/whatsapp/{account_id}")
+def external_cloud_verify(account_id: str, request: Request, db: Session = Depends(get_db)):
+    _callback_stage(request, account_id)
+    cloud = _admit_callback(request, db, account_id)
+    q = request.query_params
+    try:
+        challenge = cloud.verify_subscription(q.get("hub.mode"), q.get("hub.verify_token"), q.get("hub.challenge"))
+    except AdapterError as exc:
+        raise HTTPException(exc.status, exc.code) from None
+    return PlainTextResponse(challenge, headers={"Cache-Control": "no-store"})
+
+
+@callback_router.post("/whatsapp/{account_id}")
+async def external_cloud_webhook(account_id: str, request: Request, db: Session = Depends(get_db)):
+    _callback_stage(request, account_id)
+    await run_in_threadpool(_admit_callback, request, db, account_id)
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(415, "connect_json_required")
+    body = await _read_body(request, _CLOUD_MAX_BODY)
+    try:
+        await run_in_threadpool(_cloud_receive, request, db, None, account_id, body, dict(request.headers))
+    except QuotaExceeded:
+        raise HTTPException(429, "connect_callback_rate_limited", headers={"Retry-After": "60"}) from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "connect_callback_unavailable") from None
+    return PlainTextResponse("OK", headers={"Cache-Control": "no-store"})
+
+
+class ChannelMode(BaseModel):
+    mode: Literal["active", "inbound_only", "paused"]
+
+
+@router.post("/rc/channels/{channel}/{account_id}")
+def configure_channel(channel: str, account_id: str, payload: ChannelMode, request: Request,
+                      db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):
+    s = get_settings()
+    if not s.connect_rc_controls:
+        raise HTTPException(404, "connect_controls_disabled")
+    with _locked(request, db) as engine:
+        account = engine.account(channel, account_id)
+        _tenant(account.tenant, user)
+        adapter = engine.adapters[account.adapter]
+        if getattr(adapter, "simulated", True) is False and payload.mode == "active":
+            if not s.connect_rc_external_callbacks:
+                raise HTTPException(409, "connect_callbacks_required")
+            if s.connect_whatsapp_cloud_stage == PILOT_STAGE:
+                blocks = set(pilot_readiness(s, db)["blocks"]) - {"pilot_outbound_closed"}
+                if blocks:
+                    raise HTTPException(409, "connect_pilot_preflight_blocked")
+        try:
+            db.execute(text("SET LOCAL lock_timeout = '12s'"))
+            engine.channel_controls.set_mode(db, account, payload.mode)
+            audit(db, "connect.channel." + payload.mode, "connect_channel",
+                  f"{account.tenant}/{channel}/{account.account_id}", user.id,
+                  getattr(request.state, "request_id", None))
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            raise HTTPException(503, "connect_controls_unavailable") from None
+    return {"mode": payload.mode, "tenant": account.tenant, "channel": channel}
+
+
+@router.get("/rc/pilot-7192")
+def preflight_pilot(db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):
+    return pilot_readiness(get_settings(), db)
 
 
 class CloudAdvance(BaseModel):
