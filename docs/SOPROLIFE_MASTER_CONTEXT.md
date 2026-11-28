@@ -9,7 +9,47 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-21 (home operacional; base `d22bdc7`).
+Última atualização em 2026-11-28 (hotfix HTTP 413; base produtiva `77c8a5f`).
+
+## Hotfix HTTP 413 da assinatura externa — 28/11/2026
+
+O proxy M15 aplicava o teto genérico de 1 MiB ao envio de laudos assinados em
+lote. O commit `3fdb2254e0a572b6081bdd89e7c9b73c66df2108`, na branch
+`codex/hotfix-http-413-producao` baseada em `77c8a5f`, coloca apenas
+`POST /painel-soprolife/api/m15/laudos/assinatura-externa/enviar` multipart
+no teto de upload de 26 MiB por requisição. O FastAPI mantém 25 MiB por
+arquivo enviado. O commit inclui regressões de encaminhamento do corpo e
+da resposta da API, excesso de tamanho e rotas, métodos e formatos fora
+da exceção.
+
+O arquivo do proxy corresponde ao hotfix aplicado diretamente na VPS em
+28/11/2026 às 21:42 UTC. Seu SHA-256 é
+`288aaee01c19c8ebc76e02d07ca76c0eb0b41befc5c2a1d4c925cac9f4a1536e`.
+O checkout produtivo foi deixado com essa alteração local sobre `77c8a5f`.
+Painel e health retornaram HTTP 200 pelo Tailscale. Multipart sintético acima
+de 1 MiB sem credenciais chegou à autenticação e recebeu HTTP 401.
+
+**Integração do Connect e próximo deploy.** Trazer o commit do hotfix para
+a candidata com merge ou cherry-pick, rodar
+`python3 painel-soprolife/scripts/test_command_center_m15_proxy.py` e
+confirmar a exceção exata da rota antes de reconciliar a alteração local na
+VPS. Preservar uma cópia do proxy em serviço durante a transição. Se o
+commit for reaplicado com outro hash ou o proxy receber mudanças adicionais,
+validar a rota e os limites pelos testes, além do diff. O cherry-pick
+foi ensaiado em cópia descartável do RC-02 `c7e1a9b`, sem conflitos,
+com os 62 testes do proxy aprovados.
+
+O backup anterior ao hotfix fica em
+`/var/backups/soprolife-hotfix-http413-20261128T214207Z-h3dqz_vx/proxy-original.py`,
+SHA-256
+`e76233c725f426aac4781b977aa1b7980fe85affbe3198aa233b9ca9225cdda7`.
+Para rollback deste hotfix, conferir o backup com o manifesto do diretório,
+restaurar somente o proxy com seu modo e proprietário e reiniciar, em
+sequência, `soprolife-painel-loopback.service` e `soprolife-painel.service`.
+Confirmar painel e health HTTP 200 pelo Tailscale. Se já houver mudanças
+posteriores no proxy, preparar a reversão apenas do hotfix sobre a versão
+em uso antes de qualquer restauração. Procedimento de liberação na
+[skill de deploy da VPS](../.claude/skills/soprolife-vps-deploy-safe/SKILL.md).
 
 ## Home operacional — 21/11/2026
 

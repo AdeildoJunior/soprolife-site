@@ -46,6 +46,33 @@ curl -s -o /dev/null -w "%{http_code}\n" http://<TAILSCALE_IP>:<PAINEL_PORT>/pai
 scp <arquivo_local> <TAILSCALE_USER>@<TAILSCALE_IP>:<CAMINHO_REMOTO>
 ```
 
+## Preservar o hotfix de upload na próxima integração
+
+O commit local `3fdb2254e0a572b6081bdd89e7c9b73c66df2108`
+(`codex/hotfix-http-413-producao`, base `77c8a5f`) corresponde ao
+HOTFIX-413 aplicado em 28/11/2026. No [MASTER](../../../docs/SOPROLIFE_MASTER_CONTEXT.md)
+constam o diagnóstico e os SHA-256 do proxy anterior e do corrigido.
+
+1. Na candidata do Connect, incorporar o hotfix com merge ou cherry-pick e
+   rodar `python3 painel-soprolife/scripts/test_command_center_m15_proxy.py`.
+   A regressão exige que só o POST multipart em
+   `/laudos/assinatura-externa/enviar` ganhe o teto existente de 26 MiB
+   em relação à base. JSON e rotas sem exceção seguem no teto comum de 1 MiB.
+2. Antes de atualizar a VPS, conferir `git status`, o diff do proxy ativo e
+   a candidata. O checkout produtivo contém a correção aplicada localmente.
+   Preservar essa cópia até a candidata passar pelo teste e a reconciliação
+   estar pronta. Se houver outras diferenças, preservar e revisar cada uma
+   antes de substituir o arquivo.
+3. Para rollback do HOTFIX-413 na base em que foi instalado, verificar
+   `SHA256SUMS` em `/var/backups/soprolife-hotfix-http413-20261128T214207Z-h3dqz_vx/`.
+   Restaurar apenas `proxy-original.py` sobre
+   `painel-soprolife/scripts/command-center-local-server.py`, preservando modo
+   e proprietário. Reiniciar `soprolife-painel-loopback.service` e
+   `soprolife-painel.service` sequencialmente e confirmar HTTP 200 no painel
+   e no health pelo Tailscale. O rollback preserva FastAPI, Nginx, banco e
+   laudos. Se o proxy tiver recebido outra mudança, reverter somente o patch
+   sobre a versão vigente, com validação e aprovação antes do reinício.
+
 ## Checks obrigatórios
 - Branch e commit locais conferidos antes do push.
 - `git log HEAD..origin/painel-soprolife-v01 --oneline` mostrado ao usuário antes do `pull` na VPS.
