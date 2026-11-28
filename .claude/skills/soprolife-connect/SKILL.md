@@ -237,6 +237,15 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   do teste seguinte); `audit_logs` é append-only e acumula — medir por delta
   ou por `entidade_id`.
 
+## Relatório de entrega (regra permanente)
+- Ao concluir CADA missão do Connect: salvar
+  `/home/fedorasurf/Documentos/Relatorios-IA/SOPROLIFE_CONNECT_CLAUDE.md`
+  (sobrescrevendo — único relatório vigente do Claude; os anteriores ficam em
+  `Relatorios-IA/Arquivados/`) E exibir o relatório INTEGRAL na conversa, num
+  único bloco copiável.
+- Enxuto e só da ÚLTIMA entrega, nesta ordem: commit, alterações, testes,
+  riscos, pendências. Sem histórico de etapas anteriores.
+
 ## Proibido
 - APIs não oficiais, raspagem, importação de conversas reais, dados de
   pacientes em fixtures/MCP/LLM externo, tokens em Git/argv/log/relatório.
