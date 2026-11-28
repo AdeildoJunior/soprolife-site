@@ -510,6 +510,49 @@ class ProxyM15Tests(unittest.TestCase):
             server._M15_MAX_REQUEST_BODY,
         )
 
+    def test_assinatura_externa_encaminha_multipart_acima_do_limite_json(self):
+        boundary = "fronteira-sintetica-assinatura"
+        content_type = f"multipart/form-data; boundary={boundary}"
+        body = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="arquivos"; filename="sintetico.pdf"\r\n'
+            "Content-Type: application/pdf\r\n\r\n"
+        ).encode("ascii") + b"%PDF-sintetico\n" + b"x" * server._M15_MAX_REQUEST_BODY
+        body += f"\r\n--{boundary}--\r\n".encode("ascii")
+        FakeConnection.response = FakeResponse(status=403, body=b'{"detail":"fixture"}')
+        handler = self.run_m15(
+            "POST",
+            "/painel-soprolife/api/m15/laudos/assinatura-externa/enviar",
+            {"Content-Type": content_type},
+            body,
+        )
+        self.assertEqual(handler.statuses[-1], 403)
+        method, target, sent_body, sent_headers = FakeConnection.instances[-1].request_args
+        self.assertEqual((method, target), ("POST", "/api/v1/laudos/assinatura-externa/enviar"))
+        self.assertEqual(sent_body, body)
+        self.assertEqual(sent_headers["Content-Type"], content_type)
+
+    def test_teto_e_allowlist_da_assinatura_externa(self):
+        path = "/painel-soprolife/api/m15/laudos/assinatura-externa/"
+        mime = "multipart/form-data; boundary=sintetica"
+        cases = (
+            ("POST", "enviar", mime, server._M15_MAX_REPORT_REQUEST_BODY),
+            ("POST", "enviar", "application/json", server._M15_MAX_REQUEST_BODY),
+            ("POST", "confirmar", mime, server._M15_MAX_REQUEST_BODY),
+            ("PATCH", "enviar", mime, server._M15_MAX_REQUEST_BODY),
+        )
+        for method, action, content_type, limit in cases:
+            with self.subTest(method=method, action=action, content_type=content_type):
+                handler = Harness(
+                    path + action,
+                    {"Content-Type": content_type, "Content-Length": str(limit + 1)},
+                )
+                handler.command = method
+                with mock.patch.object(server.http.client, "HTTPConnection", FakeConnection):
+                    getattr(handler, "do_" + method)()
+                self.assertEqual(handler.statuses[-1], 413)
+                self.assertEqual(FakeConnection.instances, [])
+
     def test_limite_ampliado_nao_se_aplica_a_json_nem_multipart_em_outra_rota(self):
         body = b"x" * (server._M15_MAX_REQUEST_BODY + 1)
         for path, content_type in (
