@@ -77,6 +77,9 @@ def create_app() -> FastAPI:
         from .routers import omnichannel_lab
         app.include_router(omnichannel_lab.router, prefix=prefix)
     app.include_router(soprana.router, prefix=prefix)  # CONNECT-05-A: mesmos portões do Connect
+    if settings.connect_enabled and settings.connect_pix_lab and settings.env != "prod":
+        from .routers import pix_lab_panel  # CONNECT-INTEGRATION-03: laboratório Pix, banco próprio
+        app.include_router(pix_lab_panel.router, prefix=prefix)
     app.include_router(marketing.router, prefix=prefix)
     app.include_router(finance.router, prefix=prefix)
     app.include_router(profit.router, prefix=prefix)

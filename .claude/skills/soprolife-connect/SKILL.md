@@ -20,6 +20,16 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
    `simulation` segue recusado com `M15_ENV=prod`.
 
 ## Mapa
+- `app/pix_lab/` — Pix persistente de laboratório. Use PostgreSQL descartável
+  em loopback, com nome `pix_lab_*`, e siga o README do módulo.
+  Preserve aprovação independente por snapshot, txid estável e PSP simulado.
+  A baixa e a liquidação compartilham a transação do inbox e usam
+  `FinancialEntry` como fonte canônica. Preserve divergências para revisão.
+  Painel (`routers/pix_lab_panel.py`), exceções/resoluções (`operations.py`) e
+  workers (`workers.py`, CLI `worker.py`): nunca dar baixa fora de
+  `accept_late` de valor exato; toda decisão por gestor ≠ preparador, motivo do
+  vocabulário fechado; workers nascem pausados e rodam um por vez. Tabela nova
+  no `schema.sql` exige entrar nos TRUNCATE dos testes PostgreSQL.
 - `app/connect/contracts.py` — tipos canônicos; `tenant` obrigatório; `UntrustedText`.
 - `app/connect/adapters.py` — `ChannelAdapter` (verify bytes → parse → send);
   `SimulatedAdapter` (só identificadores fictícios); `MetaPendingAdapter` (bloqueado).

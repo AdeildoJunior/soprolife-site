@@ -9,9 +9,9 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-07-B: agenda integrada; base `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-INTEGRATION-03: Pix operacional simulado; base `77c8a5f`).
 
-## SoproLife Connect — estado vigente (28/11/2026, CONNECT-07-B)
+## SoproLife Connect — estado vigente (28/11/2026, CONNECT-INTEGRATION-03)
 
 Branch de trabalho `claude/connect-integration-02` (Claude 01→05-E integrado
 com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
@@ -67,6 +67,17 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Heurísticas não são garantia:** guardas de PII e de conteúdo são
   defesa em profundidade; a garantia vem da construção (sinal sem texto,
   seleção sem texto livre, revisão humana, provedores reais bloqueados).
+- **Pix de laboratório (09-C + INTEGRATION-03):** `app/pix_lab/`, banco
+  PRÓPRIO `pix_lab_*` em loopback, PSP simulado, QR "NÃO PAGÁVEL", receitas
+  `lab_fin_*`. Aprovação por outra pessoa sobre snapshot; txid estável; baixa em
+  `FinancialEntry` só na mesma transação do inbox. Painel no Núcleo
+  (`M15_CONNECT_PIX_LAB`, fora de prod): exceções derivadas do estado e decididas
+  por gestor que não preparou, com motivo fechado (`pix_lab_resolutions`, uma por
+  item); baixa manual só para valor exato. Workers com um executor por vez
+  (advisory lock), interruptor persistido (nasce pausado), orçamento por ciclo e
+  CLI `python -m app.pix_lab.worker` (`M15_PIX_LAB_WORKERS`). Nenhum PSP real.
+- **MCP local (10-B):** `app/mcp_local`, stdio, somente leitura (health,
+  métricas agregadas, fatos publicados); não implantado.
 - **Pendências para ativação real:** DPA/LGPD, App Review Meta, SDK oficial
   `anthropic`, borda HTTPS/limites distribuídos.
 

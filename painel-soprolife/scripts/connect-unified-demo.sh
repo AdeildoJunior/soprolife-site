@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # CONNECT-INTEGRATION-02 — demonstração LOCAL UNIFICADA e SINTÉTICA:
 # WhatsApp (simulação + Cloud API simulada), Instagram Direct e chat dos sites
-# (laboratório 08-B), Soprana com base publicada e redação assistida (provedor
+# (laboratório 08-B), Pix de laboratório (painel, exceções e workers controlados;
+# CONNECT-INTEGRATION-03), Soprana com base publicada e redação assistida (provedor
 # `mock`), e a aplicação comercial 07-A (CRM, agenda e recuperação) — tudo sobre
 # um PostgreSQL EFÊMERO em contêiner (tmpfs, só loopback). Nada toca VPS, Meta,
 # LLM real, contas reais ou dados reais; produção continua bloqueada.
@@ -37,10 +38,12 @@ print("M15_CONNECT_SIM_SECRET=" + secrets.token_urlsafe(32))
 print("M15_CONNECT_IDENTITY_KEY=" + secrets.token_urlsafe(48))
 print("M15_CONNECT_CONTENT_KEYS=v1:" + base64.b64encode(os.urandom(32)).decode())
 print("DEMO_PG_PASSWORD=" + secrets.token_hex(16))
+print("M15_PIX_LAB_SIGNING_KEY=" + secrets.token_urlsafe(48))
 EOF
 fi
 set -a; . "$ENVFILE"; set +a
 DB_URL="postgresql+psycopg://connect:${DEMO_PG_PASSWORD}@127.0.0.1:${PG_PORT}/connect"
+PIX_URL="postgresql+psycopg://connect:${DEMO_PG_PASSWORD}@127.0.0.1:${PG_PORT}/pix_lab_demo"
 
 pids=()
 cleanup() {
@@ -61,7 +64,8 @@ export M15_ENV=dev M15_CONNECT_ENABLED=true M15_CONNECT_CONTENT_KEY_ACTIVE=v1 \
        M15_SESSION_COOKIE_PATH=/painel-soprolife PYTHONDONTWRITEBYTECODE=1 \
        M15_CONNECT_OUTBOX_WORKER=true M15_CONNECT_SOPRANA_KB_SOURCE=published \
        M15_CONNECT_SOPRANA_LLM_PROVIDER=mock M15_CONNECT_OMNICHANNEL_LAB=true \
-       M15_COMMERCIAL_LAB_DATABASE_URL="$DB_URL"
+       M15_COMMERCIAL_LAB_DATABASE_URL="$DB_URL" \
+       M15_CONNECT_PIX_LAB=true M15_PIX_LAB_DATABASE_URL="$PIX_URL" M15_PIX_LAB_WORKERS=true
 
 cd "$CORE"
 "$(dirname "$PY")/alembic" upgrade head >/dev/null
@@ -77,9 +81,15 @@ done
 "$PY" scripts/connect_seed_cloud_sintetico.py
 "$PY" scripts/connect_seed_omnichannel_sintetico.py
 "$PY" scripts/connect_seed_comercial_sintetico.py
+# CONNECT-INTEGRATION-03 — Pix de laboratório: banco PRÓPRIO pix_lab_demo (mesmo contêiner).
+"$TOOL" exec "$PG_NAME" psql -q -U connect -d connect -c "CREATE DATABASE pix_lab_demo" >/dev/null
+M15_DATABASE_URL="$PIX_URL" "$(dirname "$PY")/alembic" upgrade head >/dev/null
+"$PY" scripts/pix_lab_seed_sintetico.py --preparador operacional@connect.local --aprovador gestor@connect.local
 
 "$PY" -m app.serve > "$WORK/api.log" 2>&1 & pids+=($!)
 "$PY" -m app.connect.commercial_lab --port "$COMMERCIAL_PORT" > "$WORK/commercial.log" 2>&1 & pids+=($!)
+# Laço do worker Pix: nasce PAUSADO (o painel retoma); um executor por vez.
+"$PY" -m app.pix_lab.worker --loop --interval 15 > "$WORK/pix-worker.log" 2>&1 & pids+=($!)
 cd "$ROOT"
 SOPROLIFE_PANEL_HOST=127.0.0.1 SOPROLIFE_PANEL_PORT=$PANEL_PORT \
 SOPROLIFE_M15_UPSTREAM="http://127.0.0.1:$API_PORT/api/v1" \
@@ -95,6 +105,7 @@ SoproLife Connect — demonstração UNIFICADA, LOCAL e SINTÉTICA
   Comercial:  http://127.0.0.1:$COMMERCIAL_PORT/   (API 07-A; exige token de operador)
   Canais:     WhatsApp (simulado), Instagram Direct e chat dos sites (laboratório 08-B)
   Soprana:    base publicada + redação assistida (provedor mock; nada externo)
+  Pix (lab):  Connect · Pix · laboratório — exceções, aprovação por outra pessoa, workers pausados (PSP simulado, NÃO PAGÁVEL)
   Logins:     operacional · gestor · admin · medico  @connect.local (senha: CONNECT_DEMO_SENHA)
   Banco:      PostgreSQL efêmero $PG_NAME em 127.0.0.1:$PG_PORT (removido ao sair)
   Pasta:      $WORK

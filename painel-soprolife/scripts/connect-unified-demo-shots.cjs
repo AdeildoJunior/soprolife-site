@@ -1,4 +1,4 @@
-/* CONNECT-INTEGRATION-02 — capturas da demonstração unificada (dados sintéticos).
+/* CONNECT-INTEGRATION-02/03 — capturas da demonstração unificada (dados sintéticos).
  *
  *   PLAYWRIGHT_MODULE=/…/playwright node painel-soprolife/scripts/connect-unified-demo-shots.cjs \
  *     http://127.0.0.1:18766/painel-soprolife/ /pasta/de/saida
@@ -65,6 +65,24 @@ const shot = (page, name) => page.screenshot({ path: path.join(out, name) });
     await g.locator("#soprana .si-llm-usage").waitFor();
     await g.locator("#soprana .si-llm-usage").scrollIntoViewIfNeeded();
     await shot(g, "06-consumo-llm-e-aprendizado.png");
+    // CONNECT-INTEGRATION-03 — Pix de laboratório (só leitura: exceções, cobrança ativa, workers).
+    await g.evaluate(() => window.SoproBootGate.navegar("connect-pix"));
+    await g.locator("#connect-pix .px-exc").first().waitFor({ timeout: 15000 });
+    await g.evaluate(() => window.scrollTo(0, 0));
+    await shot(g, "07-pix-excecoes.png");
+    await g.click("#connect-pix .px-tab[data-tab=charges]");
+    await g.click("#connect-pix .px-chip[data-filter=active]");
+    await g.locator("#connect-pix .px-chip.is-on[data-filter=active]").waitFor();
+    await g.locator("#connect-pix .px-item").first().click();
+    await g.locator("#connect-pix .px-qr img").waitFor();
+    await shot(g, "08-pix-cobranca-ativa-qr-teste.png");
+    const a = await login(browser, "admin");
+    await a.locator(".nav-item[data-section=connect-pix]").waitFor({ state: "visible", timeout: 15000 });
+    await a.evaluate(() => window.SoproBootGate.navegar("connect-pix"));
+    await a.locator("#connect-pix .px-kpis").waitFor();
+    await a.click("#connect-pix .px-tab[data-tab=workers]");
+    await a.locator("#connect-pix .px-workers").waitFor();
+    await shot(a, "09-pix-workers-pausados.png");
     console.log("Capturas: " + out);
   } finally {
     await browser.close();

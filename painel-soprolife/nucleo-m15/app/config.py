@@ -84,6 +84,13 @@ class Settings(BaseSettings):
     # memória de processo e recusado quando env=prod. Independente do
     # receptor WhatsApp acima, que continua com seu próprio portão.
     connect_omnichannel_lab: bool = False
+    # CONNECT-INTEGRATION-03 — painel operacional do laboratório Pix (09-C). Banco
+    # PRÓPRIO `pix_lab_*` em loopback (nunca o banco do núcleo), chave HMAC do PSP
+    # simulado e workers. Tudo desligado por padrão e recusado em prod.
+    connect_pix_lab: bool = False
+    pix_lab_database_url: SecretStr | None = None
+    pix_lab_signing_key: SecretStr | None = None
+    pix_lab_workers: bool = False
     connect_enabled: bool = False
     connect_mode: Literal["simulation"] = "simulation"
     connect_sim_secret: SecretStr | None = None
@@ -645,6 +652,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _regras_de_prod(self) -> "Settings":
+        if (self.connect_pix_lab or self.pix_lab_workers) and (
+            self.env == "prod" or not self.pix_lab_database_url or not self.pix_lab_signing_key
+            or len(self.pix_lab_signing_key.get_secret_value().encode()) < 32
+        ):
+            raise ValueError("Pix lab exige ambiente não produtivo, banco pix_lab_* e chave de laboratório.")
         if self.connect_omnichannel_lab and (
             self.env == "prod" or self.connect_cloud_transport != "simulated"
             or self.connect_persistence != "database"
