@@ -1,12 +1,15 @@
 """Cobrança Pix simulada: concorrência, idempotência, webhook e reconciliação."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.pix_lab.lab import (LedgerEntry, PixLab, PixLabError, SimulatedPixProvider,
-                             SyntheticFinancialLedger)
+from app.models import FinancialEntry
+from app.pix_lab.financial import SyntheticFinancialLedger
+from app.pix_lab.lab import LedgerEntry, PixLab, PixLabError, SimulatedPixProvider
 
 
 def make_lab(*, entries=None):
@@ -64,9 +67,26 @@ def test_financial_link_cannot_cross_tenant():
 
 def test_different_key_cannot_create_second_active_charge_for_entry():
     lab, _, provider = make_lab()
+
+    def attempt(index):
+        try:
+            return create(lab, key=f"lab_idem_{index}").status
+        except PixLabError as exc:
+            return exc.code
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        outcomes = list(pool.map(attempt, range(16)))
+    assert outcomes.count("active") == 1
+    assert outcomes.count("active_charge_exists") == 15
+    assert provider.create_count == 1
+
+
+def test_same_key_cannot_replay_with_a_changed_approver():
+    lab, _, provider = make_lab()
     create(lab)
-    with pytest.raises(PixLabError, match="active_charge_exists"):
-        create(lab, key="lab_idem_002")
+    with pytest.raises(PixLabError, match="idempotency_conflict"):
+        lab.create_charge(tenant="soprolife", financial_entry_id="lab_fin_001", amount="123.45",
+                          idempotency_key="lab_idem_001", approved_by="lab_user_002")
     assert provider.create_count == 1
 
 
@@ -78,9 +98,12 @@ def test_webhook_marks_canonical_entry_once_and_deduplicates():
     duplicate = lab.receive_webhook(event, signature)
     assert result["result"] == "paid"
     assert duplicate["result"] == "duplicate"
-    entry = ledger.get_entry(charge.financial_entry_id)
-    assert (entry.status, entry.payment_method, entry.payment_reference) == ("Pago", "pix", "lab_e2e_001")
-    assert ledger.mark_count == 1
+    entry = ledger.canonical_entry(charge.financial_entry_id)
+    assert isinstance(entry, FinancialEntry)
+    assert entry.id == charge.financial_entry_id
+    assert (entry.status, entry.forma_pagamento, entry.valor) == ("Recebido", "Pix", Decimal("123.45"))
+    paid_at = datetime.fromisoformat(event["paid_at"])
+    assert entry.data_recebimento == paid_at.astimezone(ZoneInfo("America/Sao_Paulo")).date()
 
 
 def test_concurrent_webhook_replay_applies_single_financial_baixa():
@@ -91,7 +114,7 @@ def test_concurrent_webhook_replay_applies_single_financial_baixa():
         results = list(pool.map(lambda _: lab.receive_webhook(event, signature), range(20)))
     assert sum(result["result"] == "paid" for result in results) == 1
     assert sum(result["result"] == "duplicate" for result in results) == 19
-    assert ledger.mark_count == 1
+    assert ledger.get_entry(charge.financial_entry_id).status == "Recebido"
 
 
 def test_bad_signature_and_mismatched_amount_do_not_mark_finance_paid():
@@ -105,7 +128,6 @@ def test_bad_signature_and_mismatched_amount_do_not_mark_finance_paid():
     result = lab.receive_webhook(event, signature)
     assert result["status"] == "reconciliation_required"
     assert ledger.get_entry(charge.financial_entry_id).status == "Pendente"
-    assert ledger.mark_count == 0
 
 
 def test_webhook_event_id_cannot_be_reused_with_different_signed_payload():
@@ -128,7 +150,6 @@ def test_timeout_after_provider_acceptance_is_uncertain_then_reconciled():
     reconciled = lab.reconcile(charge.id)
     assert reconciled.status == "active"
     assert provider.create_count == 1
-    assert ledger.mark_count == 0
 
 
 def test_reconcile_provider_paid_state_applies_canonical_payment_once():
@@ -137,5 +158,76 @@ def test_reconcile_provider_paid_state_applies_canonical_payment_once():
     provider.simulate_payment(charge.txid, event_id="lab_evt_reconcile", end_to_end_id="lab_e2e_reconcile")
     result = lab.reconcile(charge.id)
     assert result.status == "paid"
-    assert ledger.get_entry(charge.financial_entry_id).status == "Pago"
-    assert ledger.mark_count == 1
+    assert ledger.get_entry(charge.financial_entry_id).status == "Recebido"
+    assert lab.receive_webhook(*provider.simulate_payment(charge.txid)) == {
+        "result": "reconciliation_required", "status": "paid",
+    }
+    assert lab.reconcile(charge.id).reason == "additional_payment"
+
+
+def test_webhook_waits_for_provider_confirmation(monkeypatch):
+    lab, ledger, provider = make_lab()
+    charge = create(lab)
+    event, signature = provider.simulate_payment(charge.txid)
+    with monkeypatch.context() as context:
+        context.setattr(provider, "lookup", lambda txid: None)
+        assert lab.receive_webhook(event, signature)["result"] == "reconciliation_required"
+        assert ledger.get_entry(charge.financial_entry_id).status == "Pendente"
+    assert lab.reconcile(charge.id).status == "paid"
+    assert ledger.get_entry(charge.financial_entry_id).status == "Recebido"
+
+
+def test_webhook_can_recover_timeout_before_reconciliation():
+    lab, ledger, provider = make_lab()
+    provider.timeout_after_create = True
+    charge = create(lab)
+    assert charge.status == "uncertain"
+    assert lab.receive_webhook(*provider.simulate_payment(charge.txid))["status"] == "paid"
+    assert ledger.get_entry(charge.financial_entry_id).status == "Recebido"
+    assert provider.create_count == 1
+
+
+def test_same_settlement_under_new_event_id_is_duplicate():
+    lab, _, provider = make_lab()
+    charge = create(lab)
+    event, signature = provider.simulate_payment(charge.txid)
+    assert lab.receive_webhook(event, signature)["result"] == "paid"
+    redelivery = dict(event, event_id="lab_evt_redelivery")
+    assert lab.receive_webhook(redelivery, provider.sign_event(redelivery))["result"] == "duplicate"
+
+
+def test_settlement_reference_cannot_clear_another_obligation():
+    lab, ledger, provider = make_lab(entries=[
+        LedgerEntry("lab_fin_001", "soprolife", Decimal("123.45")),
+        LedgerEntry("lab_fin_002", "soprolife", Decimal("123.45")),
+    ])
+    first = create(lab)
+    second = create(lab, entry_id="lab_fin_002", key="lab_idem_002")
+    payment_ref = "lab_e2e_same_reference"
+    assert lab.receive_webhook(*provider.simulate_payment(first.txid, end_to_end_id=payment_ref))["status"] == "paid"
+    assert lab.receive_webhook(*provider.simulate_payment(second.txid, end_to_end_id=payment_ref))["status"] == (
+        "reconciliation_required"
+    )
+    assert ledger.get_entry(second.financial_entry_id).status == "Pendente"
+
+
+def test_subcent_values_are_not_rounded_into_approval_or_settlement():
+    lab, ledger, provider = make_lab()
+    with pytest.raises(PixLabError, match="amount_invalid"):
+        create(lab, amount="123.451")
+    charge = create(lab)
+    assert lab.receive_webhook(*provider.simulate_payment(charge.txid, amount="123.451"))["status"] == (
+        "reconciliation_required"
+    )
+    assert ledger.get_entry(charge.financial_entry_id).status == "Pendente"
+
+
+def test_payment_outside_validity_requires_reconciliation():
+    lab, ledger, provider = make_lab()
+    charge = create(lab)
+    paid_at = datetime.fromisoformat(charge.expires_at) + timedelta(seconds=1)
+    assert lab.receive_webhook(*provider.simulate_payment(charge.txid, paid_at=paid_at))["status"] == (
+        "reconciliation_required"
+    )
+    assert lab.reconcile(charge.id).reason == "payment_outside_validity"
+    assert ledger.get_entry(charge.financial_entry_id).status == "Pendente"

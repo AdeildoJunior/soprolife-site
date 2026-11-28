@@ -7,7 +7,8 @@ import hmac
 import json
 import threading
 import uuid
-from dataclasses import asdict, dataclass
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Protocol
@@ -20,15 +21,12 @@ class PixLabError(Exception):
         self.status = status
 
 
-@dataclass
+@dataclass(frozen=True)
 class LedgerEntry:
     id: str
     tenant: str
     amount: Decimal
     status: str = "Pendente"
-    payment_method: str | None = None
-    received_at: str | None = None
-    payment_reference: str | None = None
 
 
 class FinancialLedger(Protocol):
@@ -36,37 +34,18 @@ class FinancialLedger(Protocol):
 
     def get_entry(self, entry_id: str) -> LedgerEntry | None: ...
 
-    def mark_pix_paid(self, entry_id: str, amount: Decimal, paid_at: str, reference: str) -> bool: ...
+    def mark_pix_paid(self, entry_id: str, tenant: str, amount: Decimal, paid_at: datetime) -> bool: ...
 
 
-class SyntheticFinancialLedger:
-    """Fake em memória para teste; não conecta a SQLAlchemy ou banco algum."""
-
-    def __init__(self, entries: list[LedgerEntry] | None = None):
-        self.entries = {entry.id: entry for entry in (entries or [])}
-        self.mark_count = 0
-        self._lock = threading.RLock()
-
-    def get_entry(self, entry_id: str) -> LedgerEntry | None:
-        with self._lock:
-            row = self.entries.get(entry_id)
-            return LedgerEntry(**asdict(row)) if row else None
-
-    def mark_pix_paid(self, entry_id: str, amount: Decimal, paid_at: str, reference: str) -> bool:
-        with self._lock:
-            row = self.entries.get(entry_id)
-            if not row or row.amount != amount:
-                return False
-            if row.status == "Pago":
-                return row.payment_method == "pix" and row.payment_reference == reference
-            if row.status != "Pendente":
-                return False
-            row.status = "Pago"
-            row.payment_method = "pix"
-            row.received_at = paid_at
-            row.payment_reference = reference
-            self.mark_count += 1
-            return True
+def exact_amount(value: str | Decimal) -> Decimal:
+    try:
+        raw = Decimal(str(value))
+        cents = raw.quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        raise PixLabError("amount_invalid", 400) from None
+    if not raw.is_finite() or raw != cents or not 0 < cents <= Decimal("9999999999.99"):
+        raise PixLabError("amount_invalid", 400)
+    return cents
 
 
 @dataclass
@@ -210,6 +189,7 @@ class SimulatedPixProvider:
 
     def __init__(self, signing_key: bytes = b"pix-lab-only-key-not-a-secret"):
         self._key = signing_key
+        self._lock = threading.Lock()
         self.charges_by_txid: dict[str, ProviderCharge] = {}
         self.by_idempotency: dict[str, str] = {}
         self.create_count = 0
@@ -217,9 +197,13 @@ class SimulatedPixProvider:
 
     def create_charge(self, *, tenant: str, txid: str, amount: Decimal,
                       idempotency_key: str) -> ProviderCharge:
+        with self._lock:
+            return self._create_charge(tenant, txid, amount, idempotency_key)
+
+    def _create_charge(self, tenant: str, txid: str, amount: Decimal, idempotency_key: str) -> ProviderCharge:
         previous_txid = self.by_idempotency.get(f"{tenant}:{idempotency_key}")
         if previous_txid:
-            return self.charges_by_txid[previous_txid]
+            return deepcopy(self.charges_by_txid[previous_txid])
         payload = f"PIX-LAB-NOT-PAYABLE|{tenant}|{txid}|{amount:.2f}"
         row = ProviderCharge(
             account_id=f"{self.account_prefix}-{tenant}", txid=txid, amount=f"{amount:.2f}",
@@ -231,25 +215,32 @@ class SimulatedPixProvider:
         if self.timeout_after_create:
             self.timeout_after_create = False
             raise TimeoutError("simulated response timeout after provider acceptance")
-        return row
+        return deepcopy(row)
 
     def lookup(self, txid: str) -> ProviderCharge | None:
-        return self.charges_by_txid.get(txid)
+        with self._lock:
+            return deepcopy(self.charges_by_txid.get(txid))
 
     def sign_event(self, event: dict) -> str:
         raw = json.dumps(event, sort_keys=True, separators=(",", ":")).encode()
         return hmac.new(self._key, raw, hashlib.sha256).hexdigest()
 
     def simulate_payment(self, txid: str, *, amount: str | None = None,
-                         event_id: str = "lab_evt_001", end_to_end_id: str = "lab_e2e_001") -> tuple[dict, str]:
-        charge = self.lookup(txid)
-        if charge is None:
-            raise PixLabError("provider_charge_not_found", 404)
-        event = {"event_id": event_id, "account_id": charge.account_id, "txid": txid,
-                 "status": "paid", "amount": amount or charge.amount, "currency": "BRL",
-                 "paid_at": datetime.now(timezone.utc).isoformat(), "end_to_end_id": end_to_end_id}
-        charge.status = "paid"
-        charge.payment_event = event
+                         event_id: str | None = None, end_to_end_id: str | None = None,
+                         paid_at: datetime | None = None) -> tuple[dict, str]:
+        with self._lock:
+            charge = self.charges_by_txid.get(txid)
+            if charge is None:
+                raise PixLabError("provider_charge_not_found", 404)
+            event = {
+                "event_id": event_id or "lab_evt_" + uuid.uuid4().hex,
+                "account_id": charge.account_id, "txid": txid, "status": "paid",
+                "amount": charge.amount if amount is None else amount, "currency": "BRL",
+                "paid_at": (paid_at or datetime.now(timezone.utc)).isoformat(),
+                "end_to_end_id": end_to_end_id or "lab_e2e_" + uuid.uuid4().hex,
+            }
+            charge.status = "paid"
+            charge.payment_event = event.copy()
         return event, self.sign_event(event)
 
 
@@ -301,18 +292,9 @@ class PixLab:
             raise PixLabError("synthetic_reference_required", 400)
         if not isinstance(idempotency_key, str) or not idempotency_key.startswith("lab_idem_") or len(idempotency_key) > 64:
             raise PixLabError("idempotency_key_invalid", 400)
-        try:
-            value = Decimal(str(amount)).quantize(Decimal("0.01"))
-        except (InvalidOperation, ValueError):
-            raise PixLabError("amount_invalid", 400) from None
-        if not value.is_finite() or value <= 0:
-            raise PixLabError("amount_invalid", 400)
-        entry = self.ledger.get_entry(financial_entry_id)
-        if not entry or entry.tenant != tenant:
-            raise PixLabError("financial_entry_not_found", 404)
-        if entry.amount != value:
-            raise PixLabError("amount_mismatch", 409)
-        fingerprint = hashlib.sha256(f"{tenant}|{financial_entry_id}|{value:.2f}|BRL".encode()).hexdigest()
+        value = exact_amount(amount)
+        approval = (tenant, financial_entry_id, str(value), "BRL", approved_by)
+        fingerprint = hashlib.sha256(json.dumps(approval).encode()).hexdigest()
         key = (tenant, idempotency_key)
         with self._lock:
             previous_id = self.by_idempotency.get(key)
@@ -320,7 +302,12 @@ class PixLab:
                 previous = self.charges[previous_id]
                 if previous.fingerprint != fingerprint:
                     raise PixLabError("idempotency_conflict", 409)
-                return previous
+                return replace(previous)
+            entry = self.ledger.get_entry(financial_entry_id)
+            if not entry or entry.tenant != tenant:
+                raise PixLabError("financial_entry_not_found", 404)
+            if entry.amount != value:
+                raise PixLabError("amount_mismatch", 409)
             if entry.status != "Pendente":
                 raise PixLabError("financial_entry_not_pending", 409)
             previous_id = self.by_entry.get((tenant, financial_entry_id))
@@ -332,6 +319,7 @@ class PixLab:
                 id="lab_charge_" + uuid.uuid4().hex, tenant=tenant,
                 financial_entry_id=financial_entry_id, amount=f"{value:.2f}", currency="BRL",
                 txid=txid, idempotency_key=idempotency_key, fingerprint=fingerprint,
+                account_id=f"{self.provider.account_prefix}-{tenant}",
                 status="creating", approved_by=approved_by, created_at=now.isoformat(),
                 expires_at=(now + timedelta(minutes=15)).isoformat())
             self.charges[charge.id] = charge
@@ -343,19 +331,34 @@ class PixLab:
             except TimeoutError:
                 charge.status = "uncertain"
                 charge.reason = "provider_timeout_after_request"
-                return charge
+                return replace(charge)
+            if not self._matches_charge(charge, remote):
+                self._flag(charge, "provider_charge_mismatch")
+                return replace(charge)
             self._copy_provider(charge, remote)
             charge.status = "active"
-            return charge
+            return replace(charge)
+
+    @staticmethod
+    def _matches_charge(charge: PixCharge, remote: ProviderCharge) -> bool:
+        return (remote.account_id, remote.txid, remote.currency, remote.amount, remote.idempotency_key) == (
+            charge.account_id, charge.txid, charge.currency, charge.amount, charge.idempotency_key)
 
     @staticmethod
     def _copy_provider(charge: PixCharge, remote: ProviderCharge) -> None:
-        charge.account_id = remote.account_id
         charge.copy_paste = remote.copy_paste
         charge.qr_svg = remote.qr_svg
 
+    @staticmethod
+    def _flag(charge: PixCharge, reason: str) -> dict:
+        if charge.status != "paid":
+            charge.status = "reconciliation_required"
+        charge.reason = reason
+        return {"result": "reconciliation_required", "status": charge.status}
+
     def receive_webhook(self, event: dict, signature: str) -> dict:
-        if not isinstance(event, dict) or not hmac.compare_digest(self.provider.sign_event(event), signature):
+        if (not isinstance(event, dict) or not isinstance(signature, str) or not signature.isascii()
+                or not hmac.compare_digest(self.provider.sign_event(event), signature)):
             raise PixLabError("webhook_signature_invalid", 401)
         event_id = event.get("event_id")
         if not isinstance(event_id, str) or not event_id.startswith("lab_evt_"):
@@ -377,24 +380,20 @@ class PixLab:
                 self.event_fingerprints[event_id] = payload_hash
             if (event.get("account_id") != charge.account_id or event.get("status") != "paid"
                     or event.get("currency") != "BRL"):
-                charge.status, charge.reason = "reconciliation_required", "provider_event_identity_mismatch"
-                return {"result": "reconciliation_required", "status": charge.status}
+                return self._flag(charge, "provider_event_identity_mismatch")
             try:
-                received = Decimal(str(event.get("amount", ""))).quantize(Decimal("0.01"))
-            except (InvalidOperation, ValueError):
-                received = Decimal("-1")
+                received = exact_amount(event.get("amount", ""))
+            except PixLabError:
+                return self._flag(charge, "payment_amount_mismatch")
             if received != Decimal(charge.amount):
-                charge.status, charge.reason = "reconciliation_required", "payment_amount_mismatch"
-                return {"result": "reconciliation_required", "status": charge.status}
+                return self._flag(charge, "payment_amount_mismatch")
             payment_ref = event.get("end_to_end_id")
             if not isinstance(payment_ref, str) or not payment_ref.startswith("lab_e2e_"):
-                charge.status, charge.reason = "reconciliation_required", "synthetic_payment_reference_required"
-                return {"result": "reconciliation_required", "status": charge.status}
+                return self._flag(charge, "synthetic_payment_reference_required")
             previous = self.payment_refs.get(payment_ref)
             if previous:
                 if previous != charge.id:
-                    charge.status, charge.reason = "reconciliation_required", "duplicate_payment_reference"
-                    return {"result": "reconciliation_required", "status": charge.status}
+                    return self._flag(charge, "duplicate_payment_reference")
                 return {"result": "duplicate", "status": charge.status}
             paid_at = event.get("paid_at")
             try:
@@ -404,13 +403,22 @@ class PixLab:
                 if timestamp.tzinfo is None:
                     raise ValueError
             except ValueError:
-                charge.status, charge.reason = "reconciliation_required", "payment_timestamp_missing"
-                return {"result": "reconciliation_required", "status": charge.status}
+                return self._flag(charge, "payment_timestamp_invalid")
+            if not datetime.fromisoformat(charge.created_at) <= timestamp <= datetime.fromisoformat(charge.expires_at):
+                return self._flag(charge, "payment_outside_validity")
+            remote = self.provider.lookup(charge.txid)
+            confirmed = remote.payment_event if remote and remote.status == "paid" else None
+            settlement_fields = ("account_id", "txid", "status", "currency", "amount", "end_to_end_id", "paid_at")
+            if (not remote or not self._matches_charge(charge, remote) or not confirmed
+                    or any(confirmed.get(field) != event.get(field) for field in settlement_fields)):
+                return self._flag(charge, "payment_not_confirmed_by_provider")
+            if charge.status == "paid":
+                return self._flag(charge, "additional_payment")
             if charge.status not in {"active", "uncertain", "reconciliation_required"}:
-                return {"result": "reconciliation_required", "status": charge.status}
-            if not self.ledger.mark_pix_paid(charge.financial_entry_id, received, paid_at, payment_ref):
-                charge.status, charge.reason = "reconciliation_required", "canonical_financial_entry_conflict"
-                return {"result": "reconciliation_required", "status": charge.status}
+                return self._flag(charge, "charge_not_settleable")
+            if not self.ledger.mark_pix_paid(charge.financial_entry_id, charge.tenant, received, timestamp):
+                return self._flag(charge, "canonical_financial_entry_conflict")
+            self._copy_provider(charge, remote)
             self.payment_refs[payment_ref] = charge.id
             charge.status, charge.paid_at, charge.end_to_end_id, charge.reason = "paid", paid_at, payment_ref, None
             return {"result": "paid", "status": charge.status, "financial_entry_id": charge.financial_entry_id}
@@ -422,18 +430,21 @@ class PixLab:
                 raise PixLabError("charge_not_found", 404)
             remote = self.provider.lookup(charge.txid)
             if remote is None:
-                charge.status, charge.reason = "reconciliation_required", "provider_charge_not_found"
-                return charge
+                self._flag(charge, "provider_charge_not_found")
+                return replace(charge)
+            if not self._matches_charge(charge, remote):
+                self._flag(charge, "provider_charge_mismatch")
+                return replace(charge)
             self._copy_provider(charge, remote)
             if remote.status == "paid" and remote.payment_event:
                 event = remote.payment_event
                 signature = self.provider.sign_event(event)
                 self.receive_webhook(event, signature)
-            elif remote.status == "active" and charge.status in {"uncertain", "reconciliation_required"}:
+            elif remote.status == "active" and charge.status == "uncertain":
                 charge.status, charge.reason = "active", None
-            elif remote.status in {"cancelled", "expired"}:
+            elif remote.status in {"cancelled", "expired"} and charge.status != "paid":
                 charge.status, charge.reason = remote.status, None
-            return charge
+            return replace(charge)
 
     def snapshot(self) -> dict:
         """Redacted aggregate for the isolated prototype's test/status view."""

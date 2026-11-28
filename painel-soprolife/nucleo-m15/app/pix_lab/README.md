@@ -1,7 +1,9 @@
 # Pix Lab
 
-Laboratório somente em memória para exercitar a fronteira de uma futura integração Pix. Não é instalado no app, não tem router, banco, cliente HTTP nem transporte para PSP. `SimulatedPixProvider` devolve texto `PIX-LAB-NOT-PAYABLE` codificado em um QR válido de teste (byte mode) e marcado “TESTE - NAO PAGAVEL”; o payload não é um BR Code Pix e não pode iniciar pagamento.
+Laboratório local com provedor simulado. O QR codifica o texto `PIX-LAB-NOT-PAYABLE` e exibe a marca “TESTE - NAO PAGAVEL”. A chamada ao webhook e a consulta ao provedor ocorrem dentro do processo.
 
-`FinancialLedger` é a porta para o lançamento financeiro canônico (ID, tenant, valor e baixa idempotente). `SyntheticFinancialLedger` existe somente para fixtures; qualquer referência de entrada, operador, txid, evento e end-to-end precisa do prefixo `lab_`. Integração com `FinancialEntry` real, persistência, tarifas e cobrança pagável ficam fora deste módulo.
+`SyntheticFinancialLedger` cria uma base SQLite privada em memória com o modelo canônico `FinancialEntry` e carrega apenas receitas sintéticas. Cada baixa condicional atualiza a receita existente com `Recebido`, `Pix` e a data de recebimento no fuso de São Paulo. O adaptador resolve o tenant pela associação definida nas fixtures. A porta financeira é `FinancialLedger`.
 
-O fluxo exige aprovação sintética, um lançamento pendente, tenant/valor iguais, chave idempotente e ausência de outra cobrança ativa. Timeout após aceite deixa a cobrança `uncertain`; `reconcile()` consulta apenas o provedor simulado. Webhook usa HMAC de teste, dedupe por evento e end-to-end e só baixa a porta financeira fake após verificar conta, txid, BRL e valor exato.
+O fluxo recebe o identificador de um aprovador sintético e vincula a aprovação ao valor, tenant e receita na chave idempotente. Timeout após aceite deixa a cobrança `uncertain` e a conciliação consulta o mesmo txid. A baixa exige HMAC de teste, correspondência de conta, txid, moeda, valor exato, validade e confirmação no provedor simulado. A deduplicação cobre o ID do evento e o ID de liquidação.
+
+O estado e as travas são por processo. Persistência transacional de cobrança e inbox, autorização humana no painel, outbox e pagamento parcial ficam para as etapas seguintes.
