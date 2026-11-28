@@ -40,6 +40,12 @@ Regras que valem em todo o documento:
    health `/api/v1/health` (API) e do proxy.
 5. Quality gate e `check-access.sh` verdes no commit; regressão PostgreSQL do
    release registrada no relatório.
+6. **HOTFIX-413 presente** (invariante 17 do MASTER): rodar
+   `python3 painel-soprolife/scripts/test_command_center_m15_proxy.py` e conferir
+   que só `POST .../laudos/assinatura-externa/enviar` multipart usa o teto de
+   26 MiB. Na VPS, o proxy em serviço já tem a correção aplicada localmente:
+   comparar com a candidata e preservar a cópia em serviço até a reconciliação
+   (procedimento na skill `soprolife-vps-deploy-safe`).
 
 ## B. Backup recuperável
 

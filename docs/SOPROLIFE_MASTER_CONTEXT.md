@@ -9,7 +9,51 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-RC-02: RC-01 + RC-SECURITY integrados, painel de saúde, ensaios; base `77c8a5f`).
+Última atualização: 2026-11-28 (CONNECT-RC-02 com o HOTFIX-413 de produção incorporado; RC-01 + RC-SECURITY integrados, painel de saúde, ensaios; base produtiva `77c8a5f`).
+
+## Hotfix HTTP 413 da assinatura externa — 28/11/2026
+
+O proxy M15 aplicava o teto genérico de 1 MiB ao envio de laudos assinados em
+lote. O commit `3fdb2254e0a572b6081bdd89e7c9b73c66df2108`, na branch
+`codex/hotfix-http-413-producao` baseada em `77c8a5f`, coloca apenas
+`POST /painel-soprolife/api/m15/laudos/assinatura-externa/enviar` multipart
+no teto de upload de 26 MiB por requisição. O FastAPI mantém 25 MiB por
+arquivo enviado. O commit inclui regressões de encaminhamento do corpo e
+da resposta da API, excesso de tamanho e rotas, métodos e formatos fora
+da exceção.
+
+O arquivo do proxy corresponde ao hotfix aplicado diretamente na VPS em
+28/11/2026 às 21:42 UTC. Seu SHA-256 é
+`288aaee01c19c8ebc76e02d07ca76c0eb0b41befc5c2a1d4c925cac9f4a1536e`.
+O checkout produtivo foi deixado com essa alteração local sobre `77c8a5f`.
+Painel e health retornaram HTTP 200 pelo Tailscale. Multipart sintético acima
+de 1 MiB sem credenciais chegou à autenticação e recebeu HTTP 401.
+
+**Incorporado à candidata CONNECT-RC-02** (`claude/connect-rc-02`) por cherry-pick
+`-x` de `3fdb225` e `77c50fb`, sobre `c7e1a9b`; preservação permanente no
+invariante 17 (§13) e na regressão de rota exata do proxy.
+
+**Integração do Connect e próximo deploy.** Trazer o commit do hotfix para
+a candidata com merge ou cherry-pick, rodar
+`python3 painel-soprolife/scripts/test_command_center_m15_proxy.py` e
+confirmar a exceção exata da rota antes de reconciliar a alteração local na
+VPS. Preservar uma cópia do proxy em serviço durante a transição. Se o
+commit for reaplicado com outro hash ou o proxy receber mudanças adicionais,
+validar a rota e os limites pelos testes, além do diff. O cherry-pick
+foi ensaiado em cópia descartável do RC-02 `c7e1a9b`, sem conflitos,
+com os 62 testes do proxy aprovados.
+
+O backup anterior ao hotfix fica em
+`/var/backups/soprolife-hotfix-http413-20261128T214207Z-h3dqz_vx/proxy-original.py`,
+SHA-256
+`e76233c725f426aac4781b977aa1b7980fe85affbe3198aa233b9ca9225cdda7`.
+Para rollback deste hotfix, conferir o backup com o manifesto do diretório,
+restaurar somente o proxy com seu modo e proprietário e reiniciar, em
+sequência, `soprolife-painel-loopback.service` e `soprolife-painel.service`.
+Confirmar painel e health HTTP 200 pelo Tailscale. Se já houver mudanças
+posteriores no proxy, preparar a reversão apenas do hotfix sobre a versão
+em uso antes de qualquer restauração. Procedimento de liberação na
+[skill de deploy da VPS](../.claude/skills/soprolife-vps-deploy-safe/SKILL.md).
 
 ## SoproLife Connect — estado vigente (28/11/2026, CONNECT-RC-02)
 
@@ -1017,6 +1061,9 @@ Skills de usuário (`~/.claude/skills/`, fora do repo): `soprolife-router`,
 14. Migrations com downgrade que recusa apagar evidência fiscal; backup antes de upgrade em produção.
 15. Fail-closed: credencial ausente, regra ambígua ou fato mudado ⇒ bloqueio.
 16. Mudança de JS/CSS ⇒ bump de cache-buster.
+17. HOTFIX-413 permanente: no proxy do painel, `POST .../laudos/assinatura-externa/enviar`
+    multipart tem o teto de upload (26 MiB); JSON e demais rotas ficam em 1 MiB. Toda
+    release preserva a regra e roda `test_command_center_m15_proxy.py` (no quality gate).
 
 ## 14. Pendências atuais
 

@@ -50,6 +50,11 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - Painel `js/connect-health.js` + ensaio `/connect/monitoring/drills`: cenário
   novo = entrada em `SCENARIOS` e caso em `simulate()`; nunca ler/gravar dados.
 - Rollback para antes do RC-SECURITY perde a pausa por canal: fechar por flag.
+- HOTFIX-413 (permanente em toda release): o proxy
+  `painel-soprolife/scripts/command-center-local-server.py` aceita multipart de
+  até 26 MiB em `POST /laudos/assinatura-externa/enviar` (além de `/laudos` e
+  das rotas EEG). Ao integrar ou mexer no proxy, manter a regra e rodar
+  `test_command_center_m15_proxy.py`.
 - UI da caixa: nunca recriar controles clicáveis na releitura automática;
   atualizar no lugar (clique perdido no Firefox).
 - Validação conjunta de falhas: `tests/test_connect_integration_04.py`
