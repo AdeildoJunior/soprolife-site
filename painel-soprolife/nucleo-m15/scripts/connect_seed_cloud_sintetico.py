@@ -36,7 +36,8 @@ def main() -> int:
     engine = build_simulation(sim, key).with_store(SqlStore(session, keyring_from_settings(s, other_secrets=(sim, key))))
     if s.connect_soprana_kb_source == "published":       # CONNECT-05-B: rascunhos da base publicada
         from app.connect.learning import PublishedKnowledge
-        engine = engine.with_knowledge(PublishedKnowledge(session))
+        from app.routers.connect import _composer      # CONNECT-05-D — redação assistida, se configurada
+        engine = engine.with_knowledge(PublishedKnowledge(session, composer=_composer(session, s)))
     cloud = engine.adapters["whatsapp_cloud"]
     now = datetime.now(timezone.utc)
     num = CLOUD_NUMBERS[0]

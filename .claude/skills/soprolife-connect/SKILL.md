@@ -234,6 +234,21 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
   fila responder; `report-workflow.css` libera `#soprana-revisao-medica`.
 - Guardas são heurísticas — nunca descrever como anonimização.
 
+## Soprana LLM (CONNECT-05-D)
+- Ordem inviolável: triagem fixa → RAG da marca → prompt em 3 blocos →
+  provedor → `check_grounding` → senão texto literal. Nunca chamar modelo
+  antes da triagem nem sem trecho publicado.
+- Nunca concatenar conteúdo recebido nas instruções; usar `build_request`
+  (neutraliza e mascara). Nada de `tools` em payload de provedor.
+- `LLM_AUTHORIZED = {"mock"}`: ativar `local`/`external` exige etapa própria
+  (DPA, LGPD, SDK oficial `anthropic`, orçamento). Testes de provedor real só
+  com `httpx.MockTransport`.
+- Rascunho assistido tem `llm:<id>` em `facts`; revalidação confere versões e
+  números. Não trocar para comparação de texto literal.
+- Gestor: só `OPERATIONAL_TEMPLATES`. Atendimento: só sinal sem texto.
+- `report-workflow.js` e `.css` sobem de versão JUNTOS, com o pino em
+  `test_m25_29e_pos_assinatura_downloads.py`.
+
 ## Persistência (CONNECT-02-A)
 - Conteúdo (mensagem, rascunho, preferência) só entra no banco por
   `SqlStore.seal`; nunca coluna de texto claro, índice, busca ou cache.

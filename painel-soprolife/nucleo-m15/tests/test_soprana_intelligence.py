@@ -331,7 +331,8 @@ def test_migration_additive_reversible_and_guarded(tmp_path, monkeypatch, reques
     assert set(inspect(eng).get_table_names()) - before == {"soprana_articles", "soprana_article_versions",
                                                              "soprana_personas", "soprana_feedback",
                                                              "soprana_facts", "soprana_proposals",
-                                                             "soprana_unit_authorizations"}   # 05-A + 05-B + 05-C
+                                                             "soprana_unit_authorizations",
+                                                             "soprana_llm_usage"}   # 05-A + 05-B + 05-C + 05-D
     command.downgrade(cfg, "c271127pst")
     assert set(inspect(eng).get_table_names()) == before
     command.upgrade(cfg, "head")

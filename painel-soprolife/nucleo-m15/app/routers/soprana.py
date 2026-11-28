@@ -126,6 +126,8 @@ def overview(tenant: Tenant = "soprolife", db: Session = Depends(get_db),
     from ..connect.facts import FACT_NOTES
     from ..connect.intelligence import CHANGE_REASONS, PROPOSAL_REASONS
     out["change_reasons"], out["fact_notes"], out["proposal_reasons"] = CHANGE_REASONS, FACT_NOTES, PROPOSAL_REASONS
+    from ..connect.intelligence import OPERATIONAL_TEMPLATES
+    out["operational_templates"] = OPERATIONAL_TEMPLATES          # CONNECT-05-D — caminho administrativo
     out["kb_source"] = get_settings().connect_soprana_kb_source
     out["category_labels"] = CATEGORIES
     return out
@@ -331,11 +333,9 @@ class ProposalFields(BaseModel):
     article_id: str | None = Field(default=None, max_length=36)
     category: str | None = Field(default=None, max_length=20)
     slug: str | None = Field(default=None, max_length=60)
-    title: str = Field(max_length=200)
-    body: str = Field(max_length=4000)
+    title: str | None = Field(default=None, max_length=200)
+    body: str | None = Field(default=None, max_length=4000)
     note: str | None = Field(default=None, max_length=400)
-    # Só para conferência (nada da conversa é gravado na proposta).
-    conversation_id: str | None = Field(default=None, max_length=36)
 
 
 class ProposalReview(BaseModel):
@@ -363,22 +363,16 @@ def clinical_queue(tenant: Tenant = "soprolife", db: Session = Depends(get_db), 
 
 
 @router.post("/proposals")
-def proposal_create(payload: ProposalFields, request: Request, tenant: Tenant = "soprolife",
+def proposal_create(payload: ProposalFields, tenant: Tenant = "soprolife",
                     db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
-    """Proposta de aprendizado (ex.: a partir de uma correção). O texto é revisado pelo atendente:
-    nada de dado de paciente — a guarda recusa número, contato, link, marcadores de dado pessoal e,
-    na correção, qualquer trecho copiado das mensagens recebidas naquela conversa."""
+    """CONNECT-05-D — do atendimento sai só SINAL (referência + motivo, sem texto).
+    Proposta com texto institucional é ato editorial da central: exige gestor."""
     from ..connect.learning import Learning
-    from .connect import _locked
     t = _tenant(tenant, user)
-    received = None
-    if payload.conversation_id:
-        with _locked(request, db) as engine:     # mesma marca; outra marca == 404
-            c = engine.get(t, payload.conversation_id)
-        # Recebidas E enviadas: a proposta não pode copiar a conversa nem a resposta individual.
-        received = [getattr(m.text, "value", m.text) for m in c.messages if m.text is not None]
-    fields = payload.model_dump(exclude={"conversation_id"})
-    return _run(db, lambda b: Learning(db).propose(t, fields, user.id, received=received), write=True)
+    fields = payload.model_dump()
+    if fields.get("origin") != "draft_correction" and ROLE_GESTOR not in user_effective_roles(user):
+        raise HTTPException(403, "Permissão insuficiente.")
+    return _run(db, lambda b: Learning(db).propose(t, fields, user.id), write=True)
 
 
 @router.post("/proposals/{proposal_id}/review")

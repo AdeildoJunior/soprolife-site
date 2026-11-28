@@ -322,6 +322,21 @@
     var vf = el("input", { type: "date", name: "valid_from", value: base.valid_from || "" });
     var vu = el("input", { type: "date", name: "valid_until", value: base.valid_until || "" });
     var note = choiceSelect("change_note", state.overview && state.overview.change_reasons, null, "Motivo da alteração");
+    // CONNECT-05-D — nas categorias operacionais, o gestor aprova só TEXTO PADRÃO; texto livre vai para médico.
+    var tplPick = el("select", { name: "template", "aria-label": "Texto padrão operacional" });
+    function fillTemplates() {
+      var catNow = (cat && cat.value) || (state.detail && state.detail.category) || "";
+      var t = (state.overview && state.overview.operational_templates || {})[catNow] || {};
+      tplPick.textContent = "";
+      tplPick.appendChild(el("option", { value: "", text: Object.keys(t).length ? "Texto livre (revisão médica)" : "Texto livre" }));
+      Object.keys(t).forEach(function (k) { tplPick.appendChild(el("option", { value: k, text: t[k] })); });
+      tplPick.disabled = !Object.keys(t).length;
+    }
+    tplPick.addEventListener("change", function () {
+      var catNow = (cat && cat.value) || (state.detail && state.detail.category) || "";
+      var t = (state.overview && state.overview.operational_templates || {})[catNow] || {};
+      if (tplPick.value && t[tplPick.value]) { bodyTa.value = t[tplPick.value]; bodyTa.dispatchEvent(new Event("input")); }
+    });
     var linked = base.fact_slugs || [];
     var factBox = el("fieldset", { class: "si-factpick" }, el("legend", { text: "Fatos verificados ligados (valores vêm daqui, nunca do texto)" }));
     var pubFacts = (state.facts || []).filter(function (x) { return x.state === "published"; });
@@ -338,6 +353,9 @@
       "telefone, e-mail ou link: descreva a política e deixe o valor para uma pessoa ou para uma fonte canônica." }));
     f.appendChild(el("div", { class: "si-grid2" }, field("Categoria", cat), field("Identificador", slug)));
     f.appendChild(field("Título", title));
+    fillTemplates();
+    cat.addEventListener("change", fillTemplates);
+    f.appendChild(field("Texto padrão operacional", tplPick));
     f.appendChild(field("Texto aprovado", bodyTa, null));
     f.appendChild(counter);
     f.appendChild(el("div", { class: "si-grid2" }, field("Palavras-chave", kw), field("Fonte (obrigatória)", source)));
@@ -375,13 +393,21 @@
 
   // ------------------------------------------------------------------ Laboratório
   function drawLab(body) {
+    // CONNECT-05-D — redação assistida só aparece quando o provedor está ligado e autorizado.
+    var prov = el("select", { class: "si-lab-provider", name: "provider", "aria-label": "Modo de resposta" },
+      el("option", { value: "local", text: "Texto literal da base" }));
+    ((state.overview && state.overview.providers) || []).forEach(function (p) {
+      if (p.id === "llm" && p.enabled) prov.appendChild(el("option", { value: "llm", text: "Redação assistida (" + p.kind + ")" }));
+    });
+    prov.value = state.labProvider || "local";
+    prov.addEventListener("change", function () { state.labProvider = prov.value; });
     var q = el("textarea", { class: "si-lab-q", rows: "3", maxlength: "500", "aria-label": "Pergunta de teste",
       placeholder: "Ex.: Quanto custa a espirometria? Vocês aceitam PIX?" });
     var form = el("form", { class: "si-lab-form", onsubmit: function (e) {
       e.preventDefault();
       if (!q.value.trim()) return;
-      busy(post("/lab", { question: q.value, provider: "local" }).then(function (r) { state.lab = r; draw(); }));
-    } }, q, el("div", { class: "si-actions" },
+      busy(post("/lab", { question: q.value, provider: prov.value }).then(function (r) { state.lab = r; draw(); }));
+    } }, q, el("div", { class: "si-actions" }, prov,
       el("span", { class: "si-hint", text: "Processamento local · a pergunta não é gravada · não afeta o atendimento" }),
       el("button", { type: "submit", class: "si-primary", "data-act": "lab-run", text: "Testar" })));
     body.appendChild(el("div", { class: "si-lab" }, el("div", { class: "si-col" }, form, state.lab ? labResult(state.lab) : null)));
@@ -391,6 +417,9 @@
     var card = el("section", { class: "si-result si-d-" + r.decision, "data-decision": r.decision, "aria-live": "polite" });
     card.appendChild(el("header", null, el("strong", { text: DECISION[r.decision] || r.decision }),
       el("span", { class: "si-pill", text: "provedor: " + r.provider }),
+      r.llm ? el("span", { class: "si-pill", "data-llm-mode": r.llm.mode, text: r.llm.mode === "llm"
+        ? "redação assistida · " + (r.llm.input_tokens + r.llm.output_tokens) + " tokens"
+        : "texto literal (" + (r.llm.fallback_reason || "queda") + ")" }) : null,
       r.requires_human_confirmation ? el("span", { class: "si-pill si-pill-warn", text: "valor confirmado por pessoa" }) : null));
     card.appendChild(r.answer ? el("div", { class: "si-answer" },
       el("span", { class: "si-answer-who", text: r.persona.display_name }), el("p", { class: "si-text", text: r.answer }))
@@ -550,8 +579,10 @@
     (state.proposals || []).forEach(function (p) {
       var acts = el("span", { class: "si-actions" });
       if (can("approve") && p.status === "pending" && p.created_by !== me()) {
-        acts.appendChild(el("button", { type: "button", class: "si-primary", "data-act": "proposal-approve", text: "Aprovar como nova versão",
-          onclick: function () { reviewProposal(p.id, "approved"); } }));
+        var signal = p.origin === "draft_correction";
+        acts.appendChild(el("button", { type: "button", class: "si-primary", "data-act": "proposal-approve",
+          text: signal ? "Aceitar sinal" : "Aprovar como nova versão",
+          onclick: function () { reviewProposal(p.id, "approved", null, signal); } }));
         acts.appendChild(el("button", { type: "button", class: "si-ghost", "data-act": "proposal-reject", text: "Recusar",
           onclick: function () { reviewProposal(p.id, "rejected"); } }));
       }
@@ -560,7 +591,9 @@
           el("span", { class: "si-pill", text: P_STATE[p.status] }),
           p.origin_ref ? el("span", { class: "si-pill", text: p.origin_ref.replace("kb:", "") }) : null, acts),
         p.route === "medico" ? el("span", { class: "si-pill", "data-route": "medico", text: "revisão médica" }) : null,
-        p.body ? el("p", { class: "si-text", text: p.body })
+        p.origin === "draft_correction" && p.status === "pending"
+          ? el("p", { class: "si-muted", text: "Sinal do atendimento: " + (p.note || "correção") + ". Aceitar = revisar o artigo na aba Conhecimento (nenhum texto vem da conversa)." })
+          : p.body ? el("p", { class: "si-text", text: p.body })
           : el("p", { class: "si-muted", text: p.redacted ? "Conteúdo descartado na decisão (o aprovado vive na nova versão)."
             : "Conteúdo visível só para quem revisa." }),
         el("small", { text: fmt(p.created_at) })));
@@ -588,22 +621,44 @@
         el("div", { class: "si-kpi" }, el("strong", { text: String(m.total_suggested) }), el("span", { text: "sugestões" })),
         el("div", { class: "si-kpi", "data-kpi": "gaps" }, el("strong", { text: String(m.total_gaps) }), el("span", { text: "lacunas" }))),
       el("div", { class: "si-table-wrap" }, table), el("h4", { text: "Ausência de conhecimento (por intenção)" }), gaps,
-      el("p", { class: "si-hint", text: "Métricas da trilha de auditoria: só referências e contagens, nunca texto de conversa." }));
+      el("p", { class: "si-hint", text: "Métricas da trilha de auditoria: só referências e contagens, nunca texto de conversa." }),
+      llmUsage(m.llm));
     body.appendChild(el("div", { class: "si-fb si-learning" }, props, metrics));
   }
 
-  function reviewProposal(id, decision, renew) {
+  // CONNECT-05-D — consumo da redação assistida (só contagens).
+  function llmUsage(u) {
+    if (!u) return null;
+    var rows = el("tbody");
+    (u.providers || []).forEach(function (p) {
+      rows.appendChild(el("tr", { "data-llm-provider": p.provider }, el("td", { text: p.provider }),
+        el("td", { text: String(p.requests) }), el("td", { text: String(p.input_tokens + p.output_tokens) }),
+        el("td", { text: String(p.fallbacks) }), el("td", { text: String(p.rejected) })));
+    });
+    if (!(u.providers || []).length) rows.appendChild(el("tr", null, el("td", { colspan: "5", class: "si-muted", text: "Sem uso no período." })));
+    return el("div", { class: "si-llm-usage", "data-llm": u.provider_configured },
+      el("h4", { text: "Redação assistida (" + (u.provider_configured === "off" ? "desligada" : u.provider_configured) + ")" }),
+      el("p", { class: "si-hint", text: "Hoje: " + u.today_tokens + " de " + u.daily_budget + " tokens. Ao passar do limite, " +
+        "falhar ou não se fundamentar na base, a Soprana usa o texto literal publicado." }),
+      el("div", { class: "si-table-wrap" }, el("table", { class: "si-cands si-metrics" },
+        el("thead", null, el("tr", null, ["Provedor", "Req.", "Tokens", "Quedas", "Reprov."].map(function (h) {
+          return el("th", { text: h, scope: "col" }); }))), rows)));
+  }
+
+  function reviewProposal(id, decision, renew, signal) {
     var body = { decision: decision };
     if (renew) body.renew_until = renew;
     busy(post("/proposals/" + encodeURIComponent(id) + "/review", body).catch(function (err) {
       // Vigência nunca some: base vencida só com nova validade DECIDIDA por quem revisa.
       if (decision === "approved" && !renew && /soprana_proposal_base_expired/.test((err && err.message) || "")) {
         var until = window.prompt("A validade do artigo venceu. Nova validade (AAAA-MM-DD) para aprovar:", "");
-        if (until) return reviewProposal(id, decision, until);
+        if (until) return reviewProposal(id, decision, until, signal);
       }
       throw err;
     }).then(function () {
-      announce(decision === "approved" ? "Proposta aprovada: nova versão criada (publique na aba Conhecimento)." : "Proposta recusada.", "ok");
+      announce(decision !== "approved" ? "Proposta recusada." : signal
+        ? "Sinal aceito: revise o artigo na aba Conhecimento (nova versão, quatro olhos)."
+        : "Proposta aprovada: nova versão criada (publique na aba Conhecimento).", "ok");
       return Promise.all([loadLearning(), refresh()]);
     }));
   }

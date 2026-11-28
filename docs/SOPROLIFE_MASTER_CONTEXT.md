@@ -9,7 +9,18 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-27 (CONNECT-05-C: segurança final da Soprana; base `77c8a5f`).
+Última atualização: 2026-11-27 (CONNECT-05-D: Soprana LLM com provedor simulado; base `77c8a5f`).
+
+## SoproLife Connect (CONNECT-05-D) — 27/11/2026
+
+Redação assistida por LLM, sempre rascunho e fundamentada só na base
+publicada (`app/connect/llm.py`, migration `c271127llm`). Provedores
+intercambiáveis: `mock` (único autorizado), `local` (loopback) e `external`
+(Messages API) preparados e bloqueados. Prompt em blocos separados
+(instruções / conhecimento autorizado / conteúdo recebido), checagem de
+fundamentação e queda para o texto literal; orçamento diário e consumo por
+marca. Gestor aprova só texto padrão operacional; atendimento envia só sinal
+sem texto. Padrão `M15_CONNECT_SOPRANA_LLM_PROVIDER=off`. Contrato §3J.
 
 ## SoproLife Connect (CONNECT-05-C) — 27/11/2026
 

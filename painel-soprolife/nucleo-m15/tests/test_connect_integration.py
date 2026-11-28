@@ -92,7 +92,7 @@ def test_kb_draft_is_revalidated_at_send_time(backend):
     brain = Brain(s, clock=clock)
     art = next(d for d in brain.published_docs("soprolife") if d.slug == "valores")
     v2 = brain.new_version("soprolife", art.article_id, {"title": "Valores dos exames", "source": FONTE,
-                           "body": "Os valores dependem do exame e do local. Confira abaixo; a equipe confirma.",
+                           "template": "valor_equipe",      # 05-D: gestor só aprova texto padrão
                            "keywords": ["valor", "preço", "quanto custa"], "fact_slugs": ["preco-domicilio"]},
                            author.id)
     vid = next(v["id"] for v in v2["versions"] if v["version"] == 2)
@@ -181,52 +181,40 @@ def test_proposal_cannot_copy_the_conversation():
                        "soprana_body")
 
 
-def test_correction_proposal_requires_the_conversation_check(backend):
+def test_attendance_correction_is_a_textless_signal(backend):
+    """CONNECT-05-D — nada escrito a partir de uma conversa entra na base: o atendimento só sinaliza."""
     _, _, Session = backend
     s = Session()
     clock = Clock(T0)
     author, reviewer, _, oper = team(s)
     priced(s, author, reviewer, clock=clock)
     learn = Learning(s, clock=clock)
-    base = {"origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores",
-            "body": "O valor depende do exame e do local; a equipe confirma antes do agendamento."}
-    with pytest.raises(IntelError, match="soprana_proposal_conversation_required"):
-        learn.propose("soprolife", base, oper.id)
-    with pytest.raises(IntelError, match="soprana_note_invalid"):       # 05-C: motivo é vocabulário fechado
-        learn.propose("soprolife", {**base, "note": "Pedido da senhora Marta"}, oper.id, received=[])
-    ok = learn.propose("soprolife", base, oper.id, received=["Quanto custa a espirometria em casa?"])
+    base = {"origin": "draft_correction", "origin_ref": "kb:valores@1"}
+    with pytest.raises(IntelError, match="soprana_signal_has_no_text"):
+        learn.propose("soprolife", {**base, "body": "O valor depende do exame e do local.", "note": "incompleto"},
+                      oper.id)
+    with pytest.raises(IntelError, match="soprana_note_invalid"):       # motivo é vocabulário fechado
+        learn.propose("soprolife", {**base, "note": "Pedido da senhora Marta"}, oper.id)
+    ok = learn.propose("soprolife", {**base, "note": "incompleto"}, oper.id)
     row = s.get(SopranaProposal, ok["id"])
-    assert row.origin_ref == "kb:valores@1" and not hasattr(row, "conversation_id")   # conversa não é gravada
+    assert (row.title, row.body, row.note) == (None, None, "Resposta incompleta")
 
 
-def test_api_proposal_checks_conversation_of_the_same_brand(enabled, client, auth, db, monkeypatch):
-    from app.config import get_settings
+def test_api_attendance_sends_only_signals(enabled, client, auth, db):
     from app.models import User
-    from tests.test_connect import api_post, payload
     gestor_u = db.scalar(select(User).where(User.email == "gestor@teste.local"))
     admin_u = db.scalar(select(User).where(User.email == "admin@teste.local"))
     priced(db, gestor_u, admin_u)
-    monkeypatch.setattr(get_settings(), "connect_soprana_kb_source", "published")
     api = "/api/v1/connect"
-    r = api_post(client, auth, "sim-soprolife-wa", payload(
-        "sim-soprolife-wa", "+552100009921", ext="int-api-1",
-        text="Quanto custa a espirometria em casa para minha mãe Lindalva de setenta anos?"))
-    cid = r.json()["conversations"][0]
     oper = auth("operacional")
-    body = {"origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores dos exames",
-            "conversation_id": cid}
-    copied = client.post(f"{api}/soprana/proposals?tenant=soprolife", headers=oper, json={
-        **body, "body": "Informar valor para minha mãe Lindalva de setenta anos com a equipe."})
-    assert copied.status_code == 422 and "soprana_body" in copied.text
-    missing = client.post(f"{api}/soprana/proposals?tenant=soprolife", headers=oper, json={
-        **body, "conversation_id": None, "body": "O valor depende do exame e do local; a equipe confirma."})
-    assert missing.status_code == 422 and "conversation_required" in missing.text
-    other = client.post(f"{api}/soprana/proposals?tenant=eeglife", headers=auth("admin"), json={
-        **body, "body": "O valor depende do exame e do local; a equipe confirma."})
-    assert other.status_code == 404                                     # conversa de outra marca == inexistente
-    ok = client.post(f"{api}/soprana/proposals?tenant=soprolife", headers=oper, json={
-        **body, "body": "O valor depende do exame e do local; a equipe confirma antes do agendamento."})
-    assert ok.status_code == 200 and "Lindalva" not in ok.text
+    base = {"origin": "draft_correction", "origin_ref": "kb:valores@1", "note": "incompleto"}
+    assert client.post(f"{api}/soprana/proposals?tenant=soprolife", headers=oper, json={
+        **base, "body": "Informar valor para minha mãe Lindalva de setenta anos."}).status_code == 422
+    assert client.post(f"{api}/soprana/proposals?tenant=soprolife", headers=oper, json={
+        "origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+        "body": "O valor depende do exame e do local; a equipe confirma."}).status_code == 403   # editorial = gestor
+    ok = client.post(f"{api}/soprana/proposals?tenant=soprolife", headers=oper, json=base)
+    assert ok.status_code == 200 and ok.json().get("body") is None
 
 
 # ------------------------------------------------------------------ retenção
@@ -313,8 +301,7 @@ def test_trail_has_no_proposal_or_conversation_text(backend):
     fixed = "O valor depende do exame e do local; a equipe confirma antes do agendamento."
     ce.reply("soprolife", cid, fixed, oper.id, EMPTY, reply_key=uuid.uuid4(), corrects_draft_id=draft.id)
     Learning(s, clock=clock).propose("soprolife", {"origin": "draft_correction", "origin_ref": "kb:valores@1",
-                                                   "title": "Valores", "body": fixed}, oper.id,
-                                     received=["Quanto custa a espirometria em casa? SINT_MARCA_XYZ"])
+                                                   "note": "desatualizado"}, oper.id)
     s.commit()
     dump = " ".join(str(d) for d in s.scalars(select(AuditLog.detalhes)))
     assert "SINT_MARCA_XYZ" not in dump and "equipe confirma" not in dump

@@ -4460,7 +4460,11 @@ class SopranaProposal(Base):
         CheckConstraint("status IN ('pending','approved','rejected','expired')", name="status"),
         CheckConstraint("status IN ('pending','expired') OR (reviewed_by IS NOT NULL AND reviewed_by <> created_by)",
                         name="reviewed_by_other"),
-        CheckConstraint("(status = 'pending' AND title IS NOT NULL AND body IS NOT NULL AND redacted_at IS NULL) OR "
+        # CONNECT-05-D — sinal do atendimento nunca tem texto; editorial só enquanto pendente.
+        CheckConstraint("(status = 'pending' AND origin = 'draft_correction' AND title IS NULL AND body IS NULL "
+                        "AND redacted_at IS NULL) OR "
+                        "(status = 'pending' AND origin <> 'draft_correction' AND title IS NOT NULL "
+                        "AND body IS NOT NULL AND redacted_at IS NULL) OR "
                         "(status <> 'pending' AND title IS NULL AND body IS NULL AND note IS NULL "
                         "AND redacted_at IS NOT NULL)", name="content_only_while_pending"),
         CheckConstraint("article_id IS NOT NULL OR (category IS NOT NULL AND slug IS NOT NULL)", name="target"),
@@ -4486,6 +4490,25 @@ class SopranaProposal(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resulting_version_id: Mapped[str | None] = mapped_column(String(UUID_LEN))
     redacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SopranaLLMUsage(Base):
+    """CONNECT-05-D — consumo da redação assistida por marca/dia/provedor (só contagens)."""
+
+    __tablename__ = "soprana_llm_usage"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("requests >= 0 AND input_tokens >= 0 AND output_tokens >= 0 AND fallbacks >= 0 "
+                        "AND rejected >= 0", name="non_negative"),
+    )
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20), primary_key=True)
+    requests: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    fallbacks: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    rejected: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
 
 class SopranaUnitAuthorization(Base):

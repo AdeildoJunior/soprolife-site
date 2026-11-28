@@ -420,7 +420,11 @@ class ConnectEngine:
         knowledge_score, knowledge_gap = None, False
         if (self.knowledge is not None and ev.text is not None and t.handoff is None and not t.opt_out
                 and not stale):
-            found = self.knowledge.suggest(ev.tenant, ev.text.value, t.topics)
+            # CONNECT-05-D — contexto da conversa (só o que ainda está legível e dentro da
+            # retenção) para a redação assistida; o compositor mascara e limita.
+            context = [(m.direction, getattr(m.text, "value", m.text)) for m in c.messages[-12:]
+                       if m.text is not None and not m.cleared and not m.unreadable]
+            found = self.knowledge.suggest(ev.tenant, ev.text.value, t.topics, context=context)
             if found is not None:
                 t = dataclasses.replace(t, draft_text=found.text, draft_ref=found.ref, draft_facts=found.facts)
                 knowledge_score = found.score
@@ -1265,5 +1269,7 @@ def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool =
                           or (knowledge.get(d.source) or {}).get("category"),
                           # CONNECT-05-B — de onde veio a sugestão (base publicada): título, versão, fonte, fatos.
                           "knowledge": knowledge.get(d.source),
+                          # CONNECT-05-D — rascunho redigido por LLM (qual provedor), fundamentado na base.
+                          "assisted": next((x[4:] for x in (d.facts or ()) if str(x).startswith("llm:")), None),
                           "content": _content_state(d)} for d in c.drafts]
     return out

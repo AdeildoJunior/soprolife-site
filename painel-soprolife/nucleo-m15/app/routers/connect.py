@@ -136,8 +136,19 @@ def _engine(request: Request, db: Session | None):
     if s.connect_soprana_kb_source == "published":
         # CONNECT-05-B — rascunhos a partir da base PUBLICADA (mesma sessão da requisição).
         from ..connect.learning import PublishedKnowledge
-        bound = bound.with_knowledge(PublishedKnowledge(db))
+        bound = bound.with_knowledge(PublishedKnowledge(db, composer=_composer(db, s)))
     return bound
+
+
+def _composer(db, s):
+    """CONNECT-05-D — redação assistida só com provedor configurado E autorizado; senão, texto literal."""
+    if s.connect_soprana_llm_provider == "off":
+        return None
+    from ..connect.llm import GroundedComposer, LLMRefused
+    try:
+        return GroundedComposer.from_settings(db, s)
+    except LLMRefused:
+        return None
 
 
 def _tenant(tenant: Tenant, user: User) -> str:

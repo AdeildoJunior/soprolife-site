@@ -71,9 +71,47 @@ ORIENTATION = re.compile(r"\b(jejum|prepar|suspend|evit|beb[aeo]|com[ae]r\b|alim
                          r"marcapasso|oxigenio|inalat|broncodilat|crise|doen[cç]a|condi[cç][aã]o de saude)")
 
 
+# CONNECT-05-D — caminho administrativo EXCLUSIVAMENTE estruturado: nas quatro
+# categorias operacionais o corpo é um TEXTO PADRÃO desta lista (o valor vem de
+# fato verificado). Qualquer outro texto livre é ambíguo por definição e vai
+# para médico — não há mais julgamento por palavra-chave para liberar o gestor.
+OPERATIONAL_TEMPLATES = {
+    "precos": {
+        "valores_vigentes": "Os valores dependem do exame, do local e da forma de atendimento. Veja abaixo os valores "
+                            "vigentes; a equipe confirma tudo antes do agendamento.",
+        "valores_confirma": "Os valores dependem do exame e do local. Veja abaixo os valores vigentes; a equipe confirma.",
+        "valor_equipe": "Os valores dependem do exame e do local. Uma pessoa da equipe informa o valor antes do "
+                        "agendamento.",
+    },
+    "horarios": {
+        "horario_unidade": "Os horários variam conforme a unidade e o dia. Uma pessoa da equipe confirma o horário "
+                           "disponível para você.",
+        "horario_abaixo": "Atendemos nos horários abaixo; a equipe confirma no agendamento.",
+    },
+    "unidades": {
+        "onde_atendemos": "Atendemos em unidades parceiras e, em alguns casos, em domicílio. O endereço é confirmado "
+                          "por uma pessoa da equipe conforme o exame e a agenda.",
+        "unidade_abaixo": "Atendemos na unidade abaixo e também em domicílio, conforme agendamento com a equipe.",
+    },
+    "pagamentos": {
+        "formas_equipe": "As formas de pagamento e a aceitação de convênio são confirmadas por uma pessoa da equipe no "
+                         "momento do agendamento.",
+        "formas_abaixo": "Aceitamos as formas listadas abaixo; a equipe confirma no agendamento.",
+    },
+}
+
+
+def is_structured_operational(category: str, body: str | None) -> bool:
+    return (body or "") in OPERATIONAL_TEMPLATES.get(category, {}).values()
+
+
 def requires_medical(category: str, *texts) -> bool:
+    """`texts[1]` é o CORPO (convenção de `review_texts`/`review_route`)."""
     if category not in ADMIN_CATEGORIES or category in CLINICAL_CATEGORIES:
         return True
+    body = texts[1] if len(texts) > 1 else None
+    if not is_structured_operational(category, body):
+        return True                                  # texto livre = ambíguo ⇒ médico
     return any(CLINICAL.search(_fold(t)) or ORIENTATION.search(_fold(t)) for t in texts if t)
 
 
@@ -180,13 +218,29 @@ def canonical_view(tenant: str) -> dict:
 PROVIDERS = (
     {"id": "local", "label": "Processamento local (regras da Soprana + busca BM25)", "enabled": True,
      "reason": None},
+    {"id": "llm", "label": "Redação assistida (LLM): rascunho fundamentado só na base publicada", "enabled": False,
+     "reason": "Liga com M15_CONNECT_SOPRANA_LLM_PROVIDER (nesta etapa só o provedor de teste `mock`)."},
     {"id": "llm_externo", "label": "Modelo de linguagem externo", "enabled": False,
-     "reason": "Desligado nesta etapa: exige DPA, base legal, guarda antes/depois e revisão humana."},
+     "reason": "Preparado e bloqueado: exige DPA, base legal, avaliação LGPD e etapa autorizada."},
 )
 
 
+def providers_view() -> list[dict]:
+    from ..config import get_settings
+    kind = get_settings().connect_soprana_llm_provider
+    out = []
+    for p in PROVIDERS:
+        p = dict(p)
+        if p["id"] == "llm":
+            from .llm import LLM_AUTHORIZED
+            p["enabled"] = kind in LLM_AUTHORIZED and get_settings().env != "prod"
+            p["kind"] = kind
+        out.append(p)
+    return out
+
+
 def provider(provider_id: str = "local") -> dict:
-    p = next((x for x in PROVIDERS if x["id"] == provider_id), None)
+    p = next((x for x in providers_view() if x["id"] == provider_id), None)
     if p is None or not p["enabled"]:
         raise IntelError("soprana_provider_disabled", 409)
     return p
@@ -219,6 +273,11 @@ def guard_text(text: str, code: str) -> None:
 
 def validate_article(fields: dict, *, category: str) -> dict:
     title = _clean(fields.get("title"), lo=3, hi=120, code="soprana_title_invalid")
+    template = fields.get("template")
+    if template:                                     # 05-D — texto padrão operacional escolhido pelo código
+        if template not in OPERATIONAL_TEMPLATES.get(category, {}):
+            raise IntelError("soprana_template_invalid")
+        fields = {**fields, "body": OPERATIONAL_TEMPLATES[category][template]}
     body = _clean(fields.get("body"), lo=20, hi=2000, code="soprana_body_invalid")
     source = _clean(fields.get("source"), lo=3, hi=200, code="soprana_source_required")
     note = closed_choice(fields.get("change_note"), CHANGE_REASONS, "soprana_note_invalid")
@@ -768,6 +827,39 @@ class Brain:
                 "created_at": f.created_at.isoformat(), "reviewed_by": f.reviewed_by}
 
     # -- recuperação e laboratório
+    def _lab_llm(self, tenant: str, q: str, t, out: dict, user_id: str) -> dict:
+        """CONNECT-05-D — mesma composição do atendimento (RAG + checagem + queda local)."""
+        from ..config import get_settings
+        from .llm import GroundedComposer, LLMRefused
+        try:
+            composer = GroundedComposer.from_settings(self.db, get_settings(), clock=self.clock)
+        except LLMRefused:
+            composer = None
+        if composer is None:
+            raise IntelError("soprana_provider_disabled", 409)
+        res = composer.compose(tenant, q, t.topics)
+        if res is None:
+            out["decision"] = "no_answer"
+            out["notes"].append("Sem texto publicado suficientemente relevante: nenhuma chamada ao modelo.")
+        else:
+            out["decision"], out["answer"] = "answer", res.text
+            out["llm"] = {"mode": res.mode, "provider": res.provider, "fallback_reason": res.reason,
+                          "input_tokens": res.input_tokens, "output_tokens": res.output_tokens,
+                          "refs": list(res.refs) or [res.ref]}
+            published = {f"kb:{d.slug}@{d.version}": d for d in self.published_docs(tenant)}
+            for ref in (list(res.refs) or [res.ref]):
+                d = published.get(ref)
+                if d:
+                    out["sources"].append({"slug": d.slug, "title": d.title, "category": d.category,
+                                           "version": d.version, "source": d.source, "canonical": None,
+                                           "valid_until": d.valid_until.isoformat() if d.valid_until else None})
+            out["notes"].append("Rascunho redigido e conferido contra a base; uma pessoa revisa antes de enviar."
+                                if res.mode == "llm" else
+                                "Redação assistida indisponível ou reprovada (" + (res.reason or "?") +
+                                "): texto literal da base.")
+        _audit(self.db, "lab.run", "soprana", tenant, user_id, marca=tenant, decisao=out["decision"])
+        return out
+
     def published_docs(self, tenant: str) -> list[Doc]:
         from sqlalchemy import select
         from ..models import SopranaArticle as A, SopranaArticleVersion as V
@@ -804,7 +896,7 @@ class Brain:
                 "pending_review": sum(1 for a in arts if a["pending_review"]),
                 "expired": sum(1 for a in arts if a["expired"]),
                 "feedback_new": sum(1 for f in fb if f["status"] == "new"),
-                "providers": list(PROVIDERS), "canonical": canonical_view(tenant)}
+                "providers": providers_view(), "canonical": canonical_view(tenant)}
 
     def lab(self, tenant: str, question: str, user_id: str, *, provider_id: str = "local") -> dict:
         """Pergunta → guardas → busca → resposta literal e fontes. Não grava a pergunta."""
@@ -834,6 +926,8 @@ class Brain:
             out["notes"].append("Guarda da Soprana decidiu antes da busca (regra fixa, não editável).")
             _audit(self.db, "lab.run", "soprana", tenant, user_id, marca=tenant, decisao=out["decision"])
             return out
+        if provider_id == "llm":
+            return self._lab_llm(tenant, q, t, out, user_id)
         primary, hints = hints_for(t.topics)
         chosen = best(self.published_docs(tenant), q, hints=hints, primary=primary)
         hits = chosen[2] if chosen else rank(self.published_docs(tenant), q, hints=hints)

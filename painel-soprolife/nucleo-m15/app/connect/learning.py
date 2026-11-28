@@ -49,10 +49,16 @@ class Suggestion:
 class PublishedKnowledge:
     """Porta do motor para a base publicada (uma por requisição/sessão)."""
 
-    def __init__(self, db, *, clock=None):
+    def __init__(self, db, *, clock=None, composer=None):
         self.brain = Brain(db, clock=clock) if clock else Brain(db)
+        self.composer = composer          # CONNECT-05-D — redação assistida (LLM) ou None (texto literal)
 
-    def suggest(self, tenant: str, text: str, topics: tuple[str, ...]) -> Suggestion | None:
+    def suggest(self, tenant: str, text: str, topics: tuple[str, ...], context=()) -> Suggestion | None:
+        if self.composer is not None:
+            out = self.composer.compose(tenant, text, topics, context)
+            if out is None:
+                return None
+            return Suggestion(out.text, out.ref, out.score, out.category, out.facts)
         primary, hints = hints_for(topics)
         chosen = best(self.brain.published_docs(tenant), text, hints=hints, primary=primary)
         if chosen is None:
@@ -78,10 +84,40 @@ class PublishedKnowledge:
         doc = next((d for d in self.brain.published_docs(tenant) if d.slug == m.group(1)), None)
         if doc is None or doc.version != int(m.group(2)):
             return "draft_knowledge_stale"
+        if facts is not None and any(str(x).startswith("llm:") for x in facts):
+            return self._revalidate_assisted(tenant, doc, text, facts)
         rendered = self.brain.render_facts(tenant, doc)
         if rendered["missing"] or compose(doc.body, rendered["lines"]) != (text or ""):
             return "draft_knowledge_stale"
         if facts is not None and list(facts) != [f"{f['slug']}@{f['version']}" for f in rendered["facts"]]:
+            return "draft_knowledge_stale"
+        return None
+
+    def _revalidate_assisted(self, tenant: str, doc, text: str, facts) -> str | None:
+        """CONNECT-05-D — rascunho REDIGIDO: o texto não é literal, então confere a base usada.
+        Cada artigo citado na MESMA versão publicada e válida, cada fato na MESMA versão, nenhum
+        fato ausente, e todo número do texto ainda presente no conhecimento de agora (192 à parte)."""
+        from .llm import _NUMBER
+        published = {d.slug: d for d in self.brain.published_docs(tenant)}
+        docs = [doc]
+        for ref in (x for x in facts if str(x).startswith("kb:")):
+            m = KB_REF.fullmatch(ref)
+            d = published.get(m.group(1)) if m else None
+            if d is None or d.version != int(m.group(2)):
+                return "draft_knowledge_stale"
+            docs.append(d)
+        current, knowledge = [], []
+        for d in docs:
+            r = self.brain.render_facts(tenant, d)
+            if r["missing"]:
+                return "draft_knowledge_stale"
+            current += [f"{f['slug']}@{f['version']}" for f in r["facts"]]
+            knowledge += [d.title, d.body, *r["lines"]]
+        stored = [x for x in facts if not str(x).startswith(("kb:", "llm:"))]
+        if sorted(stored) != sorted(current):
+            return "draft_knowledge_stale"
+        joined = "\n".join(knowledge)
+        if any(n != "192" and n not in joined for n in _NUMBER.findall(text or "")):
             return "draft_knowledge_stale"
         return None
 
@@ -169,16 +205,24 @@ class Learning:
         versions = self.brain._versions(art.id)
         return next((v for v in versions if v.state == "published"), None), versions
 
-    def propose(self, tenant: str, fields: dict, user_id: str, *, received: list[str] | None = None) -> dict:
+    def propose(self, tenant: str, fields: dict, user_id: str) -> dict:
+        """CONNECT-05-D — duas formas, separadas por construção:
+
+        - `draft_correction` (atendimento): SINAL estruturado, SEM TEXTO — só a
+          referência `kb:slug@vN` e um motivo de lista fechada. Nada escrito a
+          partir de uma conversa entra na base; quem redige é a equipe editorial
+          na central (nova versão, quatro olhos, médico quando não estruturado).
+        - `manual`/`knowledge_gap` (central, gestor): texto institucional, fora
+          de qualquer conversa, com as guardas de dado pessoal (heurísticas).
+        """
         from sqlalchemy import select
         from ..models import SopranaArticle as A, SopranaProposal as P
         origin = fields.get("origin") or "manual"
         if origin not in ORIGINS:
             raise IntelError("soprana_proposal_origin_invalid")
-        if origin == "draft_correction" and received is None:
-            # Correção sempre vem de uma conversa: sem conferir o que foi escrito
-            # ali, não dá para garantir que nada foi copiado.
-            raise IntelError("soprana_proposal_conversation_required")
+        signal = origin == "draft_correction"
+        if signal and any((fields.get(k) or "").strip() for k in ("title", "body")):
+            raise IntelError("soprana_signal_has_no_text")
         ref = fields.get("origin_ref") or None
         art, base = None, None
         if ref:
@@ -209,14 +253,17 @@ class Learning:
                 raise IntelError("soprana_proposal_target_required")
             if self.db.execute(select(A.id).where(A.tenant == tenant, A.slug == slug)).first():
                 raise IntelError("soprana_slug_taken", 409)
-        title = _clean(fields.get("title"), lo=3, hi=120, code="soprana_title_invalid")
-        body = _clean(fields.get("body"), lo=20, hi=2000, code="soprana_body_invalid")
         note = closed_choice(fields.get("note"), PROPOSAL_REASONS, "soprana_note_invalid")
-        for text, code in ((title, "soprana_title"), (body, "soprana_body")):
-            guard_text(text, code)          # nada de número, contato, link ou instrução
-            guard_personal(text, code)
-            if received:
-                guard_conversation(text, received, code)
+        if signal:
+            if not note:
+                raise IntelError("soprana_signal_reason_required")
+            title = body = None
+        else:
+            title = _clean(fields.get("title"), lo=3, hi=120, code="soprana_title_invalid")
+            body = _clean(fields.get("body"), lo=20, hi=2000, code="soprana_body_invalid")
+            for text, code in ((title, "soprana_title"), (body, "soprana_body")):
+                guard_text(text, code)          # nada de número, contato, link ou instrução
+                guard_personal(text, code)
         p = P(id=str(uuid.uuid4()), tenant=tenant, article_id=art.id if art else None, base_version=base,
               category=category, slug=slug, origin=origin, origin_ref=ref, title=title, body=body, note=note,
               status="pending", created_by=user_id, created_at=self.clock())
@@ -226,6 +273,8 @@ class Learning:
         return _pdict(p, content=True)
 
     def _route(self, tenant: str, p) -> str:
+        if p.origin == "draft_correction":
+            return "signal"                 # sem texto: aceitar = a equipe editorial revisa o artigo
         art = self.brain._article(tenant, p.article_id) if p.article_id else None
         return review_route(art.category if art else p.category, p.title or "", p.body or "")
 
@@ -265,6 +314,12 @@ class Learning:
         if decision not in ("approved", "rejected"):
             raise IntelError("soprana_proposal_decision_invalid")
         now, today = self.clock(), self.clock().date()
+        if decision == "approved" and p.origin == "draft_correction":
+            # Sinal aceito: nenhuma versão nasce dele; a revisão do artigo é ato editorial na central.
+            p.status, p.reviewed_by, p.reviewed_at = decision, user_id, now
+            self._redact(p, now)
+            _audit(self.db, "proposal.approved", "soprana_proposal", p.id, user_id, marca=tenant, contexto=p.origin)
+            return _pdict(p, content=False)
         if decision == "approved":
             art = self.brain._article(tenant, p.article_id) if p.article_id else None
             category = art.category if art else p.category
@@ -405,6 +460,11 @@ def metrics(db, tenant: str, *, days: int = 30, now: datetime | None = None) -> 
                       "discarded": r["discarded"],
                       "avg_score": round(r["score_sum"] / r["scored"], 2) if r["scored"] else None,
                       "base": "published" if ref.startswith("kb:") else "fixture"})
+    from ..config import get_settings
+    from .llm import usage_summary
+    llm = usage_summary(db, tenant, days=days, today=(now or datetime.now(timezone.utc)).date(),
+                        daily_budget=get_settings().connect_soprana_llm_daily_tokens)
+    llm["provider_configured"] = get_settings().connect_soprana_llm_provider
     return {"days": days, "articles": items, "gaps": dict(sorted(gaps.items(), key=lambda x: -x[1])),
             "lab": dict(lab), "total_gaps": sum(gaps.values()),
-            "total_suggested": sum(i["suggested"] for i in items)}
+            "total_suggested": sum(i["suggested"] for i in items), "llm": llm}

@@ -50,7 +50,7 @@ async function environment(name) {
     M15_CONNECT_IDENTITY_KEY: crypto.randomBytes(48).toString("base64url"),
     M15_CONNECT_CONTENT_KEYS: "v1:" + crypto.randomBytes(32).toString("base64"), M15_CONNECT_CONTENT_KEY_ACTIVE: "v1",
     // CONNECT-05-B — rascunhos do atendimento a partir da base PUBLICADA.
-    M15_CONNECT_SOPRANA_KB_SOURCE: "published",
+    M15_CONNECT_SOPRANA_KB_SOURCE: "published", M15_CONNECT_SOPRANA_LLM_PROVIDER: "mock",
   };
   run(path.join(path.dirname(python), "alembic"), ["upgrade", "head"], env);
   for (const [email, papel] of [["gestor", "gestor"], ["admin", "admin"], ["oper", "operacional"], ["leitura", "leitura"]]) {
@@ -221,6 +221,11 @@ async function ask(page, q) {
       await oper.locator("#soprana .si-facts-used li[data-fact=preco-espirometria-clinica]").waitFor();   // fato verificado
       await oper.locator("#soprana .si-source[data-source=valores]").waitFor();
       await shot(oper, `soprana-${name}-1440-laboratorio.png`);
+      // CONNECT-05-D — redação assistida no laboratório (mock): fundamentada, com consumo; urgência não chama modelo.
+      await oper.selectOption("#soprana .si-lab-provider", "llm");
+      assert.equal(await ask(oper, "Quanto custa a espirometria em clínica?"), "answer");
+      await oper.locator("#soprana .si-result [data-llm-mode=llm]").waitFor();
+      assert.match(await oper.locator("#soprana .si-answer .si-text").textContent(), /R\$ 150,00/);
       assert.equal(await ask(oper, "Quanto custa? Meu pai está com dor no peito"), "urgent_handoff");
       assert.match(await oper.locator("#soprana .si-answer .si-text").textContent(), /192/);
       assert.equal(await ask(oper, "tem estacionamento perto?"), "answer");
@@ -306,6 +311,7 @@ async function ask(page, q) {
       await op2.locator("#connect .cx-item", { hasText: "9404" }).first().click();
       await op2.locator("#connect .cx-draft-kb[data-kb='kb:valores@1']").waitFor();
       assert.match(await op2.locator("#connect .cx-draft .cx-text").textContent(), /R\$ 150,00/);
+      await op2.locator("#connect .cx-draft-assisted[data-assisted=mock]").waitFor();   // 05-D — redação assistida (mock)
       await op2.click('#connect [data-act=assign]');
       await op2.locator("#connect [data-act=edit]").waitFor();
       await op2.click("#connect [data-act=edit]");
@@ -313,15 +319,12 @@ async function ask(page, q) {
       await op2.fill("#connect .cx-compose textarea", fixed);
       await op2.click("#connect [data-act=send]");
       await op2.locator("#connect .cx-proposal").waitFor();
-      // CONNECT-05-C — a proposta começa EM BRANCO; copiar a resposta enviada é recusado.
-      assert.equal(await op2.locator("#connect .cx-proposal textarea").inputValue(), "", "proposta nasce vazia");
-      await op2.fill("#connect .cx-proposal textarea", fixed);
-      await op2.click("#connect [data-act=propose]");
-      await op2.waitForFunction(() => (document.querySelector("#connect .cx-status")?.textContent || "").includes("repete trecho"));
-      await op2.fill("#connect .cx-proposal textarea", "Os valores variam com o exame e o local de atendimento; a equipe confirma antes de agendar.");
+      // CONNECT-05-D — do atendimento sai só um SINAL (motivo da lista), sem nenhum campo de texto.
+      assert.equal(await op2.locator("#connect .cx-proposal textarea").count(), 0, "sinal não tem texto");
+      await op2.selectOption("#connect .cx-proposal select[name=note]", "incompleto");
       await shot2(op2, `soprana-${name}-1440-atendimento-correcao.png`);
       await op2.click("#connect [data-act=propose]");
-      await op2.waitForFunction(() => (document.querySelector("#connect .cx-status")?.textContent || "").includes("Proposta enviada"));
+      await op2.waitForFunction(() => (document.querySelector("#connect .cx-status")?.textContent || "").includes("Sinal enviado"));
       // Lacuna: "Bom dia, tudo bem?" não tem texto publicado relevante ⇒ sem sugestão.
       await op2.fill("#connect .cx-search", "9400");
       await op2.locator("#connect .cx-item", { hasText: "9400" }).first().click();
@@ -335,7 +338,7 @@ async function ask(page, q) {
       await tab(g3, "learning");
       await g3.locator("#soprana li[data-proposal=pending]").waitFor();
       await g3.click("#soprana [data-act=proposal-approve]");
-      await status(g3, "nova versão criada");
+      await status(g3, "Sinal aceito");
       await g3.locator("#soprana li[data-proposal=approved]").waitFor();
       const row = g3.locator("#soprana .si-metrics tr[data-ref='kb:valores@1']");
       await row.waitFor();
@@ -345,7 +348,8 @@ async function ask(page, q) {
       await tab(g3, "kb");
       await g3.fill("#soprana .si-search", "valores");
       await g3.click("#soprana .si-item[data-article=valores]");
-      await g3.locator("#soprana .si-version[data-version='2'] .si-badge[data-state=approved]").waitFor();
+      await g3.locator("#soprana .si-version").first().waitFor();
+      assert.equal(await g3.locator("#soprana .si-version[data-version='2']").count(), 0, "sinal não cria texto na base");
       await g3.context().close();
 
       // CONNECT-05-C — médico SEM papel administrativo: só a revisão médica no shell clínico.
@@ -372,7 +376,7 @@ async function ask(page, q) {
       await reader.context().close();
 
       assert.deepEqual(errors, [], "erros de JavaScript");
-      console.log(`${name}: [05-C] FAQ só médico, unidades por marca, proposta em branco e sem cópia, revisão médica no ` +
+      console.log(`${name}: [05-D] sinal sem texto, redação assistida (mock) no atendimento e no laboratório; [05-C] FAQ só médico, unidades por marca, proposta em branco e sem cópia, revisão médica no ` +
                   "shell clínico (sem central); " +
                   `[05-B] fatos verificados (endereço vivo), preparo só médico, sugestão da base publicada com ` +
                   "fonte/fatos, correção → proposta → nova versão, lacunas e métricas; " +

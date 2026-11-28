@@ -17,7 +17,8 @@ from sqlalchemy import select
 
 from app.connect.engine import ConnectError
 from app.connect.facts import FactBook, render, validate_fact
-from app.connect.intelligence import Brain, IntelError, validate_article, validate_feedback, validate_persona
+from app.connect.intelligence import (OPERATIONAL_TEMPLATES as TPL, Brain, IntelError, validate_article,
+                                      validate_feedback, validate_persona)
 from app.connect.learning import PROPOSAL_TTL, Learning, PublishedKnowledge
 from app.models import AuditLog, SopranaArticleVersion, SopranaFact, SopranaProposal, User
 from app.security import ensure_roles_exist, get_role, hash_password, issue_token, user_effective_roles
@@ -48,7 +49,9 @@ def test_f1_panel_starts_the_proposal_blank_and_never_carries_the_sent_reply():
     form = js[js.index("function proposalForm(p)"):js.index("function PROPOSAL_ERR")]
     assert "ta.value =" not in form and "p.text" not in form              # nada pré-preenchido
     assert re.search(r"state\.proposal = \{ cid: d\.id, ref: corr\.source, title: corr\.knowledge\.title \}", js)
-    assert "conversation_id: p.cid" in form                               # conferência no servidor
+    # 05-D — mais forte: o sinal não tem campo de texto nem envia título/corpo.
+    assert "textarea" not in form
+    assert 'origin: "draft_correction", origin_ref: p.ref, note: reason.value }' in form   # payload completo
 
 
 def test_f1_individualized_text_never_reaches_table_listing_or_version(backend):
@@ -63,33 +66,30 @@ def test_f1_individualized_text_never_reaches_table_listing_or_version(backend):
     reply = "Rosilene, o valor depende do local; para domicílio confirmamos o deslocamento com você."
     ce.reply("soprolife", cid, reply, oper.id, EMPTY, reply_key=uuid.uuid4(), corrects_draft_id=draft.id)
     learn = Learning(s, clock=clock)
-    base = {"origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores dos exames"}
-    received = _texts(ce, cid)
-    # Copiar a resposta individual ou a mensagem do contato: recusado.
-    for body, code in ((reply, "copies_conversation|contains_personal_data"),
-                       ("O valor depende do local; para domicílio confirmamos o deslocamento com você.",
-                        "copies_conversation"),
-                       ("Rosilene tem asma grave e o valor depende do local de atendimento.", "contains_personal_data"),
-                       ("Explicar à senhora Bastos que o valor depende do local.", "contains_personal_data")):
-        with pytest.raises(IntelError, match=code):
-            learn.propose("soprolife", {**base, "body": body}, oper.id, received=received)
+    # 05-D — o atendimento não escreve NADA na proposta: qualquer texto, copiado ou não, é recusado.
+    for body in (reply, "Rosilene tem asma grave e o valor depende do local de atendimento.",
+                 "Os valores variam conforme o local de atendimento."):
+        with pytest.raises(IntelError, match="soprana_signal_has_no_text"):
+            learn.propose("soprolife", {"origin": "draft_correction", "origin_ref": "kb:valores@1", "body": body,
+                                        "note": "incompleto"}, oper.id)
     assert s.scalar(select(SopranaProposal.id).where(SopranaProposal.created_by == oper.id)) is None   # nada gravado
-    # Heurística NÃO é anonimização: um nome que não aparece na conversa passa a guarda...
-    leaked = learn.propose("soprolife", {**base, "body": "Para a Marlene Prado, os preços variam conforme o atendimento escolhido."},
-                           oper.id, received=received)
+    # Texto só no caminho EDITORIAL (gestor, central, sem conversa). Heurística NÃO é anonimização:
+    base = {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores dos exames"}
+    leaked = learn.propose("soprolife", {**base, "body": "Para a Marlene Prado, os preços variam conforme o "
+                                                         "atendimento escolhido."}, author.id)
     s.commit()
-    # ...mas fica contido: o atendente não lê de volta, só quem revisa, e a decisão apaga.
+    # ...mas fica contido: texto livre vai para MÉDICO, o atendente não lê de volta e a decisão apaga.
+    assert next(x for x in learn.list("soprolife", "pending") if x["id"] == leaked["id"])["route"] == "medico"
     listed = learn.list("soprolife", content=False)
     assert all("body" not in x and "title" not in x for x in listed)
-    learn.review("soprolife", leaked["id"], "rejected", reviewer.id, user_effective_roles(reviewer))
+    learn.review("soprolife", leaked["id"], "rejected", medico.id, user_effective_roles(medico))
     s.commit()
     row = s.get(SopranaProposal, leaked["id"])
     assert (row.title, row.body, row.note, row.status) == (None, None, None, "rejected") and row.redacted_at
     assert not s.scalars(select(SopranaArticleVersion).where(SopranaArticleVersion.body.like("%Marlene%"))).all()
-    # Condição de saúde (sem nome) numa categoria operacional: só médico decide.
-    cond = learn.propose("soprolife", {**base, "body": "Pessoas com asma pagam o mesmo valor; a equipe confirma no agendamento."},
-                         oper.id, received=received)
-    assert next(x for x in learn.list("soprolife", "pending") if x["id"] == cond["id"])["route"] == "medico"
+    # Condição de saúde, sem nome: gestor recusado.
+    cond = learn.propose("soprolife", {**base, "body": "Pessoas com asma pagam o mesmo valor; a equipe confirma no "
+                                                       "agendamento."}, author.id)
     with pytest.raises(IntelError, match="soprana_clinical_approval_required"):
         learn.review("soprolife", cond["id"], "approved", reviewer.id, user_effective_roles(reviewer))
 
@@ -131,7 +131,7 @@ def test_f1_pending_expires_and_derivatives_are_tracked_and_discarded(backend):
     assert row.status == "expired" and row.body is None and row.redacted_at is not None
     # Aprovada: conteúdo da proposta apagado; o derivado (versão) é rastreado.
     ok = learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
-                                     "body": "Os valores mudam conforme o local; a equipe confirma no agendamento."},
+                                     "body": TPL["precos"]["valor_equipe"]},
                        oper.id)
     done = learn.review("soprolife", ok["id"], "approved", reviewer.id, user_effective_roles(reviewer))
     s.commit()
@@ -309,15 +309,15 @@ def test_f4_learning_preserves_validity_and_requires_explicit_renewal(backend):
     author, reviewer, _, oper = team(s)
     until = (T0 + timedelta(days=5)).date()
     b = Brain(s, clock=clock)
-    a = b.create("soprolife", "pagamentos", "formas", {"title": "Formas de pagamento", "body": "Aceitamos as formas "
-                 "listadas pela equipe no agendamento.", "source": FONTE, "valid_until": until.isoformat()}, author.id)
+    a = b.create("soprolife", "pagamentos", "formas", {"title": "Formas de pagamento", "body": TPL["pagamentos"]["formas_equipe"],
+                 "source": FONTE, "valid_until": until.isoformat()}, author.id)
     vid = a["versions"][0]["id"]
     b.approve("soprolife", vid, reviewer.id, user_effective_roles(reviewer))
     b.publish("soprolife", vid, reviewer.id)
     s.commit()
     learn = Learning(s, clock=clock)
     fields = {"origin": "manual", "origin_ref": "kb:formas@1", "title": "Formas de pagamento",
-              "body": "Aceitamos as formas informadas pela equipe durante o agendamento."}
+              "body": TPL["pagamentos"]["formas_abaixo"]}
     keep = learn.propose("soprolife", fields, oper.id)
     done = learn.review("soprolife", keep["id"], "approved", reviewer.id, user_effective_roles(reviewer))
     assert s.get(SopranaArticleVersion, done["resulting_version_id"]).valid_until == until   # não some
@@ -325,7 +325,7 @@ def test_f4_learning_preserves_validity_and_requires_explicit_renewal(backend):
     s.commit()
     # Proposta pendente cujo artigo VENCE antes da decisão: só com renovação explícita.
     late = learn.propose("soprolife", {**fields, "origin_ref": "kb:formas@2",
-                                       "body": "As formas de pagamento são confirmadas pela equipe no agendamento."},
+                                       "body": TPL["pagamentos"]["formas_equipe"]},
                          oper.id)
     clock.at = T0 + timedelta(days=7)
     with pytest.raises(IntelError, match="soprana_proposal_base_expired"):
@@ -348,15 +348,15 @@ def test_f4_future_start_is_preserved(backend):
     author, reviewer, _, oper = team(s)
     start = (T0 + timedelta(days=3)).date()
     b = Brain(s, clock=clock)
-    a = b.create("soprolife", "horarios", "horario-novo", {"title": "Horário novo", "body": "O novo horário vale a "
-                 "partir da data indicada; a equipe confirma.", "source": FONTE, "valid_from": start.isoformat()},
+    a = b.create("soprolife", "horarios", "horario-novo", {"title": "Horário novo", "body": TPL["horarios"]["horario_unidade"],
+                 "source": FONTE, "valid_from": start.isoformat()},
                  author.id)
     b.approve("soprolife", a["versions"][0]["id"], reviewer.id, user_effective_roles(reviewer))
     b.publish("soprolife", a["versions"][0]["id"], reviewer.id)
     s.commit()
     learn = Learning(s, clock=clock)
     p = learn.propose("soprolife", {"origin": "manual", "article_id": a["id"], "title": "Horário novo",
-                                    "body": "O novo horário começa na data indicada; a equipe confirma."}, oper.id)
+                                    "body": TPL["horarios"]["horario_abaixo"]}, oper.id)
     done = learn.review("soprolife", p["id"], "approved", reviewer.id, user_effective_roles(reviewer))
     assert s.get(SopranaArticleVersion, done["resulting_version_id"]).valid_from == start
 
@@ -377,7 +377,7 @@ def test_f5_proposal_is_bound_to_the_exact_published_version(backend):
     # Publicação concorrente depois da proposta: v2 vira a base.
     b = Brain(s, clock=clock)
     d = b.new_version("soprolife", aid, {"title": "Valores dos exames", "source": FONTE, "keywords": ["valor"],
-                                         "body": "Os valores dependem do exame e do local; confira abaixo.",
+                                         "body": TPL["precos"]["valor_equipe"],
                                          "fact_slugs": ["preco-domicilio"]}, author.id)
     v2 = next(v["id"] for v in d["versions"] if v["version"] == 2)
     b.approve("soprolife", v2, reviewer.id, user_effective_roles(reviewer))
@@ -480,8 +480,7 @@ def test_physician_only_gets_the_clinical_queue_and_nothing_else(enabled, client
     b = Brain(db)
     faq = b.create("soprolife", "faq", "acompanhante", {"title": "Acompanhante", "body": "Você pode vir com uma "
                    "pessoa acompanhante ao atendimento.", "source": FONTE}, gestor_u.id)
-    op = b.create("soprolife", "precos", "valores", {"title": "Valores", "body": "Os valores dependem do exame e "
-                  "do local; a equipe confirma.", "source": FONTE}, gestor_u.id)
+    op = b.create("soprolife", "precos", "valores", {"title": "Valores", "body": TPL["precos"]["valor_equipe"], "source": FONTE}, gestor_u.id)
     db.commit()
     med, h = _medico_only(db)
     for path in ("/overview", "/articles", "/facts", "/units", "/proposals", "/metrics", "/persona"):

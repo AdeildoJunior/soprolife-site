@@ -18,7 +18,7 @@ from app.connect.facts import FactBook, payment_vocabulary, render, services, va
 from app.connect.intelligence import Brain, IntelError, is_clinical
 from app.connect.learning import Learning, PublishedKnowledge, describe_refs, metrics
 from app.ids import allocate_public_code
-from app.models import AuditLog, Partner, PartnerUnit, SopranaArticleVersion, SopranaFact, User
+from app.models import AuditLog, Partner, PartnerUnit, SopranaArticleVersion, SopranaFact, SopranaProposal, User
 from app.schemas import FormaPagamento
 from app.security import ensure_roles_exist, get_role, hash_password, user_effective_roles
 from tests import test_connect_persistence as tp
@@ -294,25 +294,39 @@ def test_correction_proposal_approval_new_version_and_metrics(backend):
     assert ("connect.draft.corrected", "kb:valores@1") in acts and ("connect.message.out", "human_text") in acts
 
     learn = Learning(s, clock=clock)
-    received = ["Qual o valor da espirometria em casa?"]     # o que o contato escreveu (conferência, nunca gravado)
+    # CONNECT-05-D — do atendimento sai só SINAL: referência + motivo, nenhum texto.
+    with pytest.raises(IntelError, match="soprana_signal_has_no_text"):
+        learn.propose("soprolife", {"origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores",
+                                    "body": fixed, "note": "desatualizado"}, oper.id)
+    with pytest.raises(IntelError, match="soprana_signal_reason_required"):
+        learn.propose("soprolife", {"origin": "draft_correction", "origin_ref": "kb:valores@1"}, oper.id)
+    sig = learn.propose("soprolife", {"origin": "draft_correction", "origin_ref": "kb:valores@1",
+                                      "note": "desatualizado"}, oper.id)
+    s.commit()
+    assert sig["status"] == "pending" and sig["base_version"] == 1 and sig["article_id"] == aid
+    assert s.get(SopranaProposal, sig["id"]).body is None                   # nada da conversa gravado
+    with pytest.raises(IntelError, match="soprana_four_eyes_required"):
+        learn.review("soprolife", sig["id"], "approved", oper.id, user_effective_roles(oper))
+    accepted = learn.review("soprolife", sig["id"], "approved", reviewer.id, user_effective_roles(reviewer))
+    assert accepted["status"] == "approved" and accepted["resulting_version_id"] is None   # sinal não vira texto
+    # A redação nova é ato EDITORIAL (central, gestor): proposta com texto padrão operacional.
+    from app.connect.intelligence import OPERATIONAL_TEMPLATES
+    text = OPERATIONAL_TEMPLATES["precos"]["valor_equipe"]
     for bad in ("Paciente pediu ligar no 21 99999 0000 amanhã cedo.", "Mande para fulano@exemplo.com o valor.",
                 "Veja https://exemplo.com para o valor completo."):
         with pytest.raises(IntelError):
-            learn.propose("soprolife", {"origin": "draft_correction", "origin_ref": "kb:valores@1",
-                                        "title": "Valores", "body": bad}, oper.id, received=received)
-    p = learn.propose("soprolife", {"origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores",
-                                    "body": fixed}, oper.id, received=received)
+            learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+                                        "body": bad}, author.id)
+    p = learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+                                    "body": text, "note": "desatualizado"}, author.id)
     s.commit()
-    assert p["status"] == "pending" and p["base_version"] == 1 and p["article_id"] == aid
-    with pytest.raises(IntelError, match="soprana_four_eyes_required"):
-        learn.review("soprolife", p["id"], "approved", oper.id, user_effective_roles(oper))
     with pytest.raises(IntelError, match="soprana_content_approval_requires_gestor"):
         learn.review("soprolife", p["id"], "approved", medico.id, {"medico"})
     done = learn.review("soprolife", p["id"], "approved", reviewer.id, user_effective_roles(reviewer))
     s.commit()
     v2 = s.get(SopranaArticleVersion, done["resulting_version_id"])
-    assert (v2.version, v2.state, v2.author_id, v2.approved_by) == (2, "approved", oper.id, reviewer.id)
-    assert v2.body == fixed and v2.fact_slugs == ["preco-domicilio"] and v2.source == FONTE   # herda fonte e fatos
+    assert (v2.version, v2.state, v2.author_id, v2.approved_by) == (2, "approved", author.id, reviewer.id)
+    assert v2.body == text and v2.fact_slugs == ["preco-domicilio"] and v2.source == FONTE   # herda fonte e fatos
     # A versão publicada NÃO muda sozinha; publicar é ato separado.
     assert [d.version for d in Brain(s, clock=clock).published_docs("soprolife")] == [1]
     Brain(s, clock=clock).publish("soprolife", v2.id, reviewer.id)
@@ -322,13 +336,13 @@ def test_correction_proposal_approval_new_version_and_metrics(backend):
     # Lacuna vira artigo novo só por proposta aprovada; clínico exige médico.
     gap = learn.propose("soprolife", {"origin": "knowledge_gap", "category": "faq", "slug": "resultado-prazo",
                                       "title": "Prazo do resultado", "body": "O resultado é liberado pelo médico "
-                                      "responsável; avisamos quando estiver pronto."}, oper.id)
+                                      "responsável; avisamos quando estiver pronto."}, author.id)
     with pytest.raises(IntelError, match="soprana_clinical_approval_required"):
         learn.review("soprolife", gap["id"], "approved", reviewer.id, user_effective_roles(reviewer))
     ok = learn.review("soprolife", gap["id"], "approved", medico.id, user_effective_roles(medico))
     assert s.get(SopranaArticleVersion, ok["resulting_version_id"]).approved_by == medico.id
     rej = learn.propose("soprolife", {"origin": "manual", "origin_ref": "kb:valores@2", "title": "Valores",
-                                      "body": "Texto alternativo sem números para os valores do exame."}, oper.id)
+                                      "body": "Texto alternativo sem números para os valores do exame."}, author.id)
     assert learn.review("soprolife", rej["id"], "rejected", reviewer.id, {"gestor"})["status"] == "rejected"
     s.commit()
 
@@ -383,14 +397,15 @@ def test_api_flag_drafts_correction_and_learning_routes(enabled, client, auth, d
     rr = client.post(f"{API}/conversations/{cid}/reply", json={"text": "Texto corrigido pelo atendente, sem números.",
                      "corrects_draft_id": draft["id"]}, headers={**oper, "Idempotency-Key": str(uuid.uuid4())})
     assert rr.status_code == 200 and rr.json()["corrected"]["source"] == "kb:valores@1"
+    # CONNECT-05-D — do atendimento só sai SINAL sem texto; texto editorial exige gestor.
     pr = client.post(f"{API}/soprana/proposals?tenant=soprolife", headers=oper, json={
-        "origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores dos exames",
-        "conversation_id": cid, "body": "Texto corrigido pelo atendente, sem números."})
-    # CONNECT-05-C — a proposta não pode repetir a resposta individual enviada: formulação nova, do zero.
-    assert pr.status_code == 422 and "copies_conversation" in pr.text
+        "origin": "draft_correction", "origin_ref": "kb:valores@1", "body": "Texto corrigido pelo atendente."})
+    assert pr.status_code == 422 and "soprana_signal_has_no_text" in pr.text
+    assert client.post(f"{API}/soprana/proposals?tenant=soprolife", headers=oper, json={
+        "origin": "manual", "origin_ref": "kb:valores@1", "title": "Valores",
+        "body": "Os valores variam conforme o exame e o local; a equipe confirma."}).status_code == 403
     pr = client.post(f"{API}/soprana/proposals?tenant=soprolife", headers=oper, json={
-        "origin": "draft_correction", "origin_ref": "kb:valores@1", "title": "Valores dos exames",
-        "conversation_id": cid, "body": "Os valores variam conforme o exame e o local; a equipe confirma."})
+        "origin": "draft_correction", "origin_ref": "kb:valores@1", "note": "incompleto"})
     assert pr.status_code == 200
     assert client.post(f"{API}/soprana/proposals/{pr.json()['id']}/review?tenant=soprolife",
                        json={"decision": "approved"}, headers=oper).status_code == 403   # operacional não revisa
@@ -428,7 +443,8 @@ def test_migration_05b_additive_reversible_and_guarded(tmp_path, monkeypatch, re
     command.upgrade(cfg, "head")
     command.check(cfg)
     assert set(inspect(eng).get_table_names()) - before == {"soprana_facts", "soprana_proposals",
-                                                             "soprana_unit_authorizations"}   # + 05-C
+                                                             "soprana_unit_authorizations",
+                                                             "soprana_llm_usage"}   # + 05-C + 05-D
     assert {c["name"] for c in inspect(eng).get_columns("soprana_article_versions")} - cols == {"fact_slugs",
                                                                                                 "from_proposal_id"}
     command.downgrade(cfg, "c271127spi")

@@ -464,27 +464,25 @@
   // A proposta começa EM BRANCO: a resposta enviada ao contato é individual e nunca é copiada para cá.
   var PROPOSAL_REASONS = [["desatualizado", "Informação desatualizada"], ["incompleto", "Resposta incompleta"],
     ["confuso", "Texto pouco claro"], ["outro", "Outro motivo institucional"]];
+  // CONNECT-05-D — do atendimento sai só um SINAL: a sugestão (kb:artigo@versão) e um motivo da lista.
+  // Nenhum texto: o que foi escrito a partir de uma conversa nunca entra na base; quem redige é a
+  // equipe editorial na Soprana Intelligence.
   function proposalForm(p) {
-    var ta = el("textarea", { rows: "3", maxlength: "2000", "aria-label": "Texto proposto para a base",
-      placeholder: "Escreva do zero, em termos gerais, como a base deveria responder a qualquer pessoa." });
-    var reason = el("select", { name: "note", "aria-label": "Motivo da proposta" });
+    var reason = el("select", { name: "note", "aria-label": "Motivo do sinal" });
     PROPOSAL_REASONS.forEach(function (r) { reason.appendChild(el("option", { value: r[0], text: r[1] })); });
-    var form = el("form", { class: "cx-proposal", "aria-label": "Propor melhoria à base",
+    var form = el("form", { class: "cx-proposal", "aria-label": "Sinalizar a sugestão à base",
       onsubmit: function (e) {
         e.preventDefault();
         m15().api(tq("/connect/soprana/proposals"), { method: "POST", body: JSON.stringify({
-          origin: "draft_correction", origin_ref: p.ref, conversation_id: p.cid, title: p.title, body: ta.value,
-          note: reason.value }) })
-          .then(function () { state.proposal = null; announce("Proposta enviada para revisão. Nada muda na base até outra pessoa aprovar.", "ok"); renderDetail(true); })
+          origin: "draft_correction", origin_ref: p.ref, note: reason.value }) })
+          .then(function () { state.proposal = null; announce("Sinal enviado. A equipe editorial revisa o artigo; nada muda sozinho.", "ok"); renderDetail(true); })
           .catch(function (err) { announce(PROPOSAL_ERR(err), "error"); });
       } },
-      el("strong", { text: "Você corrigiu a sugestão “" + p.title + "”. Propor esta correção à base da Soprana?" }),
-      el("p", { class: "cx-proposal-warn", text: "Não copie a conversa nem a resposta enviada. Escreva uma orientação " +
-        "geral, sem nome, condição de saúde ou qualquer dado de quem atendeu: a base é institucional. " +
-        "Trechos da conversa, números, contatos e links são recusados." }),
-      reason, ta,
+      el("strong", { text: "Você corrigiu a sugestão “" + p.title + "”. Sinalizar à base da Soprana?" }),
+      el("p", { class: "cx-proposal-warn", text: "Só o motivo é enviado — nenhum texto da conversa ou da sua resposta." }),
+      reason,
       el("div", { class: "cx-draft-actions" },
-        el("button", { type: "submit", class: "cx-primary", "data-act": "propose", text: "Propor à base" }),
+        el("button", { type: "submit", class: "cx-primary", "data-act": "propose", text: "Sinalizar à base" }),
         el("button", { type: "button", class: "cx-ghost", "data-act": "skip-proposal", text: "Agora não",
           onclick: function () { state.proposal = null; renderDetail(true); } })));
     return form;
@@ -618,7 +616,10 @@
             ? el("span", { class: "cx-draft-kb", "data-kb": draft.source, title: "Fonte: " + draft.knowledge.source,
                            text: "Base: " + draft.knowledge.title + " · v" + draft.knowledge.version +
                                  (draft.knowledge.facts.length ? " · " + draft.knowledge.facts.length + " fato(s) verificado(s)" : "") })
-            : el("span", { title: "Entrada aprovada da base de conhecimento", text: draft.source })),
+            : el("span", { title: "Entrada aprovada da base de conhecimento", text: draft.source }),
+          // CONNECT-05-D — redação assistida: texto redigido por modelo a partir da base; confira antes de enviar.
+          draft.assisted ? el("span", { class: "cx-draft-assisted", "data-assisted": draft.assisted,
+            text: "Redação assistida (" + draft.assisted + ") · confira antes de enviar" }) : null),
         el("p", { class: "cx-text", text: draft.text || "Conteúdo indisponível." }),
         el("div", { class: "cx-draft-actions" },
           el("button", { type: "button", class: "cx-primary", "data-act": "approve", disabled: !(mine && ctx.reply_allowed && draft.text),

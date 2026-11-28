@@ -572,6 +572,57 @@ servidor responde a fila clínica (Connect desligado/prod: nunca existe; a poda
 do shell clínico continua `[laudos-espirometria]`). Métricas filtram a marca
 na consulta.
 
+## 3J. Soprana LLM — redação assistida fundamentada (CONNECT-05-D)
+
+Migration aditiva `c271127llm` (head única). Nesta etapa: **só provedor
+simulado**; nenhuma chamada externa, nenhum envio automático, nenhuma
+ferramenta de ação.
+
+**Riscos residuais da 05-C eliminados.**
+- **Caminho administrativo exclusivamente estruturado:** nas quatro
+  categorias operacionais o gestor aprova só um TEXTO PADRÃO
+  (`intelligence.OPERATIONAL_TEMPLATES`, escolhido pelo código `template`); o
+  valor vem do fato verificado. Qualquer texto livre é ambíguo ⇒ médico. O
+  vocabulário clínico só escala.
+- **Propostas sem dado individual por construção:** do atendimento sai só um
+  SINAL (`draft_correction`: `kb:slug@vN` + motivo de lista fechada, sem
+  título/corpo — CHECK no banco). Texto institucional é ato editorial da
+  central (gestor), fora de qualquer conversa. Aceitar um sinal não cria texto:
+  a equipe revisa o artigo (nova versão, quatro olhos, médico se livre).
+
+**Arquitetura (`app/connect/llm.py`).**
+- Provedores intercambiáveis: `MockLLMProvider` (determinístico, testes e
+  demo), `LocalHTTPProvider` (servidor de modelo no próprio host, só
+  loopback) e `AnthropicProvider` (Messages API: `system` separado, sem
+  `tools`, `max_tokens`, `stop_reason: refusal` tratado como falha). Local e
+  externo estão **preparados e bloqueados** (`LLM_AUTHORIZED = {"mock"}`):
+  sem `httpx.MockTransport` recusam construir. Antes de ativar o externo:
+  DPA/base legal/avaliação LGPD e preferir o SDK oficial `anthropic`.
+- Configuração: `M15_CONNECT_SOPRANA_LLM_PROVIDER` = `off` (padrão) | `mock` |
+  `local` | `external`; limites de tokens de entrada/saída, orçamento diário
+  por marca, turnos de contexto, timeout. `mock` é recusado em prod.
+- Ordem: triagem fixa (urgência 192, clínica, opt-out, injeção, humano) →
+  RAG só da base PUBLICADA da marca (correspondência forte; até 3 trechos da
+  mesma categoria) → prompt com **instruções** (sistema: persona da marca +
+  limites obrigatórios), **conhecimento autorizado** (trechos com
+  `kb:slug@vN`) e **conteúdo recebido** (mensagens como dado, neutralizadas;
+  números longos, e-mails e links mascarados) em blocos separados → contexto
+  cortado do mais antigo ao limite de tokens → provedor → **checagem de
+  fundamentação** (citação obrigatória e só de trechos fornecidos, nenhum
+  número fora do conhecimento além do 192, nenhum contato/link, nenhum termo
+  clínico/orientação que o conhecimento não traga, nenhum eco de instrução ou
+  do prompt, limite de caracteres da persona).
+- **Queda local:** reprovação, falha do provedor ou orçamento esgotado ⇒ texto
+  LITERAL da base (nunca texto não verificado). Lacuna ⇒ nenhuma chamada.
+- O resultado é rascunho (`assisted`: provedor) — envio só humano. O rascunho
+  guarda os artigos citados, as versões dos fatos e `llm:<provedor>`; antes de
+  enfileirar e de cada despacho confere versões e que todo número do texto
+  ainda está no conhecimento (`PublishedKnowledge._revalidate_assisted`).
+- Consumo em `soprana_llm_usage` (marca/dia/provedor: requisições, tokens,
+  quedas, reprovações), em `GET /connect/soprana/metrics` (`llm`). Trilha
+  `soprana.llm.run`/`soprana.llm.fallback` só com códigos.
+- Laboratório: modo "Redação assistida" (provedor `llm`) quando configurado.
+
 ## 3A. Persistência (CONNECT-02-A)
 
 | Tabela | Conteúdo | Garantias |

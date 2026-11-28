@@ -126,6 +126,22 @@ class Settings(BaseSettings):
     # `fixture` (base fixa da 02-C, padrão) ou `published` (base PUBLICADA da
     # Soprana Intelligence + fatos verificados; só com persistência database).
     connect_soprana_kb_source: Literal["fixture", "published"] = "fixture"
+    # CONNECT-05-D — redação assistida por LLM, SEMPRE como rascunho para aprovação
+    # humana, fundamentada só na base publicada. `off` (padrão) = texto literal da
+    # base. `mock` = provedor determinístico de teste (recusado em prod). `local`
+    # (servidor no próprio host) e `external` ficam PREPARADOS e bloqueados até
+    # etapa autorizada (ver app/connect/llm.py: LLM_AUTHORIZED).
+    connect_soprana_llm_provider: Literal["off", "mock", "local", "external"] = "off"
+    connect_soprana_llm_max_output_tokens: int = Field(default=400, ge=50, le=2000)
+    connect_soprana_llm_max_input_tokens: int = Field(default=4000, ge=500, le=20000)
+    connect_soprana_llm_daily_tokens: int = Field(default=200000, ge=0, le=10_000_000)
+    connect_soprana_llm_context_turns: int = Field(default=6, ge=0, le=20)
+    connect_soprana_llm_timeout_seconds: float = Field(default=20.0, ge=1.0, le=60.0)
+    connect_soprana_llm_local_url: str = "http://127.0.0.1:11434"
+    connect_soprana_llm_local_model: str = ""
+    connect_soprana_llm_external_model: str = "claude-opus-5-5"
+    connect_soprana_llm_external_effort: Literal["low", "medium", "high"] = "low"
+    connect_soprana_llm_external_api_key: SecretStr | None = None
 
     # Fiscal foundation: only the in-process mock has an implementation.
     nfse_enabled: bool = False

@@ -211,3 +211,6 @@
 #connect .cx-proposal strong { font-size: 13px; color: var(--navy, #0b2545); }
 #connect .cx-proposal textarea { min-height: 64px; padding: 6px 10px; border: 1px solid var(--line, #dbe5ef); border-radius: 8px; font: inherit; resize: vertical; }
 #connect .cx-proposal-warn { margin: 0; font-size: 12.5px; color: #8a5a0f; }
+/* CONNECT-05-D — selo de redação assistida (rascunho redigido por modelo, fundamentado na base). */
+#connect .cx-draft-assisted { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px;
+  background: #fff4e0; color: #7a4b00; font-size: .78rem; font-weight: 600; }
