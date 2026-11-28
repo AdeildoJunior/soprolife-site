@@ -284,7 +284,7 @@ def _facts(db):
 def facts(tenant: Tenant = "soprolife", db: Session = Depends(get_db), user: User = Depends(READ)):
     from ..connect.facts import KINDS, PAYMENT_LABEL, payment_vocabulary, services
     t = _tenant(tenant, user)
-    return {"itens": _run(db, lambda b: _facts(db).list(t)), "kinds": KINDS, "services": services(t),
+    return {"tenant": t, "itens": _run(db, lambda b: _facts(db).list(t)), "kinds": KINDS, "services": services(t),
             "payment_methods": {m: PAYMENT_LABEL.get(m, m) for m in payment_vocabulary()}}
 
 

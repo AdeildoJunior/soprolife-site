@@ -62,22 +62,47 @@ def test_tenant_allowlist_and_backend_brand_permission(client, users, enabled):
 
 
 def test_public_knowledge_filters_unpublished_and_private_fields():
+    approved = {"tenant": "soprolife", "slug": "horario-publico", "kind": "horario",
+                "version": 3, "label": "Atendimento", "preview": "Atendimento das 9h às 17h"}
+    public = {key: value for key, value in approved.items() if key != "tenant"}
+    row = {**public, "state": "published", "valid_from": None, "valid_until": None,
+           "author_id": "private-author", "note": "internal"}
+
     class FakeApi:
         def get_json(self, path, params=None):
-            return {"itens": [
-                {"slug": "faq-publica", "kind": "faq", "version": 3, "state": "published",
-                 "label": "Ajuda", "preview": "Conteúdo aprovado", "valid_from": None, "valid_until": None,
-                 "author_id": "private-author", "note": "internal"},
-                {"slug": "rascunho", "kind": "faq", "version": 4, "state": "draft",
-                 "preview": "Não publicar"},
-                {"slug": "vencido", "kind": "faq", "version": 1, "state": "published",
-                 "preview": "Expirado", "valid_until": "2000-01-01"},
+            return {"tenant": "soprolife", "itens": [
+                row, dict(row, slug="sem-aprovacao-publica"), dict(row, slug="outra-marca"),
+                dict(row, slug="cadastro-alterado", preview="Novo endereço de teste"),
+                dict(row, slug="rascunho", state="draft"),
+                dict(row, slug="vencido", valid_until="2000-01-01"),
+                dict(row, slug="nova-versao", version=4),
             ]}
 
-    result = LocalMcpServer(FakeApi()).call_tool("soprana_public_knowledge", {})["structuredContent"]
-    assert result["facts"] == [{"slug": "faq-publica", "kind": "faq", "version": 3,
-                                "label": "Ajuda", "preview": "Conteúdo aprovado",
-                                "valid_until": None}]
+    catalog = [approved, dict(approved, tenant="eeglife", slug="outra-marca")]
+    catalog.extend(dict(approved, slug=slug) for slug in (
+        "cadastro-alterado", "rascunho", "vencido", "nova-versao",
+    ))
+    assert LocalMcpServer(FakeApi()).call_tool("soprana_public_knowledge")["structuredContent"]["facts"] == []
+    result = LocalMcpServer(FakeApi(), public_facts=catalog).call_tool("soprana_public_knowledge")
+    assert result["structuredContent"] == {"tenant": "soprolife", "facts": [public]}
+    assert "private-author" not in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("tool", ["connect_metrics", "soprana_public_knowledge"])
+@pytest.mark.parametrize("response", [{}, {"tenant": "eeglife"}])
+def test_mcp_rejects_missing_or_mismatched_upstream_tenant(tool, response):
+    class FakeApi:
+        def get_json(self, path, params=None):
+            return response
+
+    with pytest.raises(McpToolError, match="upstream_tenant_mismatch"):
+        LocalMcpServer(FakeApi()).call_tool(tool, {"tenant": "soprolife"})
+
+
+def test_public_facts_route_declares_the_authorized_tenant(client, users, enabled):
+    api = LocalTestApi(client, _fresh_token(users, "operacional"))
+    result = LocalMcpServer(api).call_tool("soprana_public_knowledge")
+    assert result["structuredContent"] == {"tenant": "soprolife", "facts": []}
 
 
 def test_status_is_redacted_and_only_get_endpoints_are_used():

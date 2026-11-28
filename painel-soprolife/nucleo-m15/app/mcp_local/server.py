@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TextIO
 
 from .api import ApiError, M15ApiClient
+from .public_facts import TENANTS, public_catalog, published_public_facts
+from ..connect.contracts import ConversationState, HandoffReason
 
 PROTOCOL_VERSION = "2025-11-25"
-_TENANTS = {"soprolife", "eeglife"}
 
 
 class McpToolError(Exception):
@@ -34,12 +37,29 @@ TOOLS = [
 ]
 
 
+def _counts(data, keys):
+    if not isinstance(data, dict):
+        return {}
+    return {key: data[key] for key in keys if type(data.get(key)) is int and data[key] >= 0}
+
+
+def _metrics(raw, tenant):
+    data = {"tenant": tenant, **_counts(raw, ("conversations", "urgent_open"))}
+    for field, enum in (("by_state", ConversationState), ("handoffs_by_reason", HandoffReason)):
+        data[field] = _counts(raw.get(field), (item.value for item in enum))
+    median = raw.get("median_first_human_reply_s")
+    if median is None or (type(median) in (int, float) and 0 <= median <= sys.maxsize and math.isfinite(median)):
+        data["median_first_human_reply_s"] = median
+    return data
+
+
 class LocalMcpServer:
-    def __init__(self, api=None, allowed_tenants: tuple[str, ...] = ("soprolife",)):
-        if not allowed_tenants or not set(allowed_tenants) <= _TENANTS:
+    def __init__(self, api=None, allowed_tenants: tuple[str, ...] = ("soprolife",), *, public_facts=()):
+        if not allowed_tenants or not set(allowed_tenants) <= TENANTS:
             raise ValueError("invalid MCP tenant allowlist")
         self.api = api or M15ApiClient()
         self.allowed_tenants = frozenset(allowed_tenants)
+        self.public_facts = public_catalog(public_facts)
         self._calls = defaultdict(deque)
 
     def _rate_limit(self, scope: str) -> None:
@@ -69,23 +89,16 @@ class LocalMcpServer:
                 if not isinstance(tenant, str) or tenant not in self.allowed_tenants:
                     raise McpToolError(403, "tenant_not_allowed")
                 self._rate_limit(tenant)
+                path = "/connect/metrics" if name == "connect_metrics" else "/connect/soprana/facts"
+                raw = self.api.get_json(path, {"tenant": tenant})
+                if not isinstance(raw, dict) or raw.get("tenant") != tenant:
+                    raise McpToolError(502, "upstream_tenant_mismatch")
                 if name == "connect_metrics":
-                    raw = self.api.get_json("/connect/metrics", {"tenant": tenant})
-                    # Whitelist known aggregate fields; never serialize raw API output.
-                    data = {key: raw[key] for key in (
-                        "tenant", "conversations", "by_state", "urgent_open",
-                        "handoffs_by_reason", "median_first_human_reply_s") if key in raw}
+                    data = _metrics(raw, tenant)
                 else:
-                    raw = self.api.get_json("/connect/soprana/facts", {"tenant": tenant})
-                    today = datetime.now(timezone.utc).date().isoformat()
-                    data = {"tenant": tenant, "facts": [
-                        {key: fact[key] for key in ("slug", "kind", "version", "label", "preview", "valid_until")
-                         if key in fact}
-                        for fact in raw.get("itens", [])
-                        if fact.get("state") == "published" and fact.get("preview")
-                        and (not fact.get("valid_from") or fact["valid_from"] <= today)
-                        and (not fact.get("valid_until") or fact["valid_until"] >= today)
-                    ]}
+                    today = datetime.now(timezone.utc).date()
+                    data = {"tenant": tenant, "facts": published_public_facts(
+                        tenant, raw.get("itens"), self.public_facts, today)}
             else:
                 raise McpToolError(404, "tool_not_found")
         except ApiError as exc:
@@ -138,7 +151,9 @@ class LocalMcpServer:
 def main() -> None:
     import os
     tenants = tuple(t.strip() for t in os.getenv("MCP_ALLOWED_TENANTS", "soprolife").split(",") if t.strip())
-    LocalMcpServer(allowed_tenants=tenants).serve()
+    manifest = os.getenv("MCP_PUBLIC_FACTS_FILE")
+    entries = json.loads(Path(manifest).read_text(encoding="utf-8")) if manifest else ()
+    LocalMcpServer(allowed_tenants=tenants, public_facts=entries).serve()
 
 
 if __name__ == "__main__":

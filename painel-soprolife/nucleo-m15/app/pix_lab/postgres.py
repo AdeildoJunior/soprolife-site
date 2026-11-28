@@ -68,14 +68,18 @@ class PostgresSimulatedProvider:
     def sign(self, event: dict) -> str:
         return hmac.new(self._key, json_text(event).encode(), "sha256").hexdigest()
 
-    def issue(self, charge, *, timeout_after_accept=False):
+    def issue(self, charge, *, authorize, timeout_after_accept=False):
         with self.database.transaction() as conn:
+            blocked = authorize(conn)
+            if blocked is not None:
+                return blocked
             execute(conn, """
                 INSERT INTO pix_lab_psp_charges (txid, account, amount)
                 VALUES (:txid, :account, :amount) ON CONFLICT (txid) DO NOTHING
             """, txid=charge["txid"], account="pix-lab-" + charge["tenant"], amount=charge["amount"])
         if timeout_after_accept:
             raise TimeoutError("simulated timeout after independent commit")
+        return None
 
     def simulate_payment(self, txid, amount, *, paid_at: datetime | None = None, payment_ref=None):
         value = exact_amount(amount)

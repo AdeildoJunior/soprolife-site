@@ -65,13 +65,7 @@ def run_cycle(lab: PersistentPixLab, *, actor: str, budget: int = 20, manual: bo
                 "notify": _drain(lab.notify_once, budget),
                 "inbox": _drain(lab.process_inbox, budget),
             }
-            with lab.database.transaction() as conn:
-                waiting = execute(conn, """
-                    SELECT event_id FROM pix_lab_inbox WHERE outcome='waiting_provider'
-                    AND NOT EXISTS (SELECT 1 FROM pix_lab_resolutions r WHERE r.event_id=pix_lab_inbox.event_id)
-                    ORDER BY received_at LIMIT :n
-                """, n=budget).scalars().all()
-            summary["retry"] = dict(Counter(lab.process_inbox(e) for e in waiting))
+            summary["retry"] = _drain(lab.retry_waiting_once, budget)
             with lab.database.transaction() as conn:
                 summary["expired"] = execute(conn, """
                     UPDATE pix_lab_charges c SET status='expired', reason='expired_without_payment'

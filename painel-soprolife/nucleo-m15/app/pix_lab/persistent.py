@@ -51,10 +51,10 @@ class PersistentPixLab:
 
     def get(self, operator: Operator, charge_id: UUID):
         with self.database.transaction() as conn:
-            charge = self._charge(conn, charge_id, tenant=operator.tenant)
+            charge = self._charge(conn, charge_id, tenant=operator.tenant, lock=True)
             result = {field: charge[field] for field in CHARGE_FIELDS}
             result["amount"] = str(charge["amount"])
-            if charge["status"] == "active" and self.clock() <= charge["expires_at"]:
+            if self._can_present(conn, charge):
                 result["copy_paste"] = (
                     f"PIX-LAB-NOT-PAYABLE|{charge['tenant']}|{charge['txid']}|{charge['amount']:.2f}"
                 )
@@ -110,16 +110,25 @@ class PersistentPixLab:
 
     @staticmethod
     def _lock_revenue(conn, tenant, entry):
-        row = execute(conn, """
+        row = PersistentPixLab._scoped_revenue(conn, tenant, entry)
+        if row is None:
+            raise PixLabError("financial_entry_not_found", 404)
+        return row
+
+    @staticmethod
+    def _scoped_revenue(conn, tenant, entry):
+        return execute(conn, """
             SELECT f.status, f.valor FROM financial_entries f
             JOIN pix_lab_finance_scope s ON s.financial_entry_id=f.id
             WHERE s.tenant=:tenant AND f.id=:entry AND f.moeda='BRL' AND f.tipo='receita'
               AND f.partner_settlement_id IS NULL
             FOR UPDATE OF f
         """, tenant=tenant, entry=entry).mappings().one_or_none()
-        if row is None:
-            raise PixLabError("financial_entry_not_found", 404)
-        return row
+
+    def _obligation_matches(self, conn, charge):
+        canonical = self._scoped_revenue(conn, charge["tenant"], charge["financial_entry_id"])
+        return (canonical is not None and canonical["status"] == "Pendente"
+                and canonical["valor"] == charge["amount"])
 
     def approve(self, operator: Operator, charge_id: UUID, snapshot: str):
         if operator.role != "approve":
@@ -152,7 +161,7 @@ class PersistentPixLab:
         """, id=charge_id, kind=kind)
 
     def issue_once(self, *, timeout_after_accept=False):
-        """Claim with a lease and release PostgreSQL locks before calling the fake PSP."""
+        """Leave the mock PSP commit independent of the delivery acknowledgement."""
         now = self.clock()
         lease = uuid4()
         with self.database.transaction() as conn:
@@ -172,7 +181,12 @@ class PersistentPixLab:
         timed_out = False
         if now <= charge["expires_at"] and charge["status"] == "queued":
             try:
-                self.provider.issue(charge, timeout_after_accept=timeout_after_accept)
+                blocked = self.provider.issue(
+                    charge, authorize=lambda conn: self._authorize_issue(conn, charge_id, lease),
+                    timeout_after_accept=timeout_after_accept,
+                )
+                if blocked is not None:
+                    return blocked
             except TimeoutError:
                 timed_out = True
         with self.database.transaction() as conn:
@@ -190,11 +204,35 @@ class PersistentPixLab:
                 return "uncertain"
             return self._reconcile_issue(conn, charge)
 
+    def _authorize_issue(self, conn, charge_id, lease):
+        # The fake PSP shares PostgreSQL. Hold the charge and canonical revenue
+        # locks through provider acceptance, with the acknowledgement still separate.
+        charge = self._charge(conn, charge_id, lock=True)
+        lease_until = execute(conn, """
+            SELECT lease_until FROM pix_lab_outbox WHERE charge_id=:id AND kind='issue'
+              AND lease_id=:lease AND lease_until > :now FOR UPDATE
+        """, id=charge_id, lease=lease, now=self.clock()).scalar_one_or_none()
+        if lease_until is None:
+            return "lease_lost"
+        if charge["status"] != "queued" or not self._obligation_matches(conn, charge):
+            return self._reconcile_issue(conn, charge)
+        if self.clock() > charge["expires_at"]:
+            self._set_issue(conn, charge_id, "suppressed")
+            self._set_charge(conn, charge_id, "expired")
+            return "expired"
+        if self.clock() >= lease_until:
+            return "lease_lost"
+        return None
+
     def _reconcile_issue(self, conn, charge):
         matched = execute(conn, PSP_MATCH, txid=charge["txid"], account="pix-lab-" + charge["tenant"],
                           amount=charge["amount"]).scalar_one_or_none()
         charge_id = charge["id"]
         expired = self.clock() > charge["expires_at"]
+        if charge["status"] in {"queued", "uncertain", "active"} and not self._obligation_matches(conn, charge):
+            self._set_charge(conn, charge_id, "review", "canonical_obligation_mismatch")
+            self._set_issue(conn, charge_id, "done" if matched else "suppressed")
+            return "obsolete"
         if matched:
             self._set_issue(conn, charge_id, "done")
             if charge["status"] in {"queued", "uncertain"}:
@@ -204,11 +242,11 @@ class PersistentPixLab:
             elif charge["status"] == "active" and expired:
                 self._set_charge(conn, charge_id, "expired")
             return "confirmed"
-        if expired:
+        if expired or charge["status"] in {"review", "paid", "expired", "closed"}:
             if charge["status"] in {"queued", "uncertain"}:
                 self._set_charge(conn, charge_id, "expired")
             self._set_issue(conn, charge_id, "suppressed")
-            return "expired"
+            return "expired" if expired else "suppressed"
         return "pending"
 
     @staticmethod
@@ -233,21 +271,25 @@ class PersistentPixLab:
             if charge_id is None:
                 return None
             charge = self._charge(conn, charge_id)
-            deliver = charge["status"] == "active" and self.clock() <= charge["expires_at"]
-            if deliver:
-                canonical = self._lock_revenue(conn, charge["tenant"], charge["financial_entry_id"])
-                remote = execute(conn, PSP_MATCH + " FOR UPDATE", txid=charge["txid"],
-                                 account="pix-lab-" + charge["tenant"], amount=charge["amount"]).scalar_one_or_none()
-                paid = execute(conn, "SELECT 1 FROM pix_lab_psp_payments WHERE txid=:txid LIMIT 1",
-                               txid=charge["txid"]).scalar_one_or_none()
-                deliver = (remote is not None and not paid and canonical["status"] == "Pendente"
-                           and canonical["valor"] == charge["amount"])
+            deliver = self._can_present(conn, charge)
             state = "done" if deliver else "suppressed"
             execute(conn, """
                 UPDATE pix_lab_outbox SET state=:state, receipt=:receipt
                 WHERE charge_id=:id AND kind='notify' AND state='pending'
             """, state=state, receipt=f"lab_delivery_{charge_id}" if deliver else None, id=charge_id)
             return "simulated" if deliver else state
+
+    def _can_present(self, conn, charge):
+        if charge["status"] != "active" or not self._obligation_matches(conn, charge):
+            return False
+        # Lock the mock provider row before looking for payments. Payment acceptance
+        # takes the same lock, so a snapshot cannot race a committed receipt.
+        remote = execute(conn, PSP_MATCH + " FOR UPDATE", txid=charge["txid"],
+                         account="pix-lab-" + charge["tenant"], amount=charge["amount"]).scalar_one_or_none()
+        if remote is None or self.clock() > charge["expires_at"]:
+            return False
+        return execute(conn, "SELECT 1 FROM pix_lab_psp_payments WHERE txid=:txid LIMIT 1",
+                       txid=charge["txid"]).scalar_one_or_none() is None
 
     def receive_webhook(self, event: dict, signature: str):
         if not isinstance(signature, str) or not re.fullmatch(r"[0-9a-f]{64}", signature):
@@ -288,20 +330,47 @@ class PersistentPixLab:
             return "duplicate"
 
     def process_inbox(self, event_id=None):
+        return self._process_inbox(event_id, waiting=False)
+
+    def retry_waiting_once(self):
+        return self._process_inbox(None, waiting=True)
+
+    def _process_inbox(self, event_id, *, waiting):
+        automatic = event_id is None
+        state = "waiting_provider" if waiting else "received"
         with self.database.transaction() as conn:
-            if event_id is None:
-                inbox = execute(conn, """
-                    SELECT * FROM pix_lab_inbox WHERE outcome='received'
-                    ORDER BY received_at, event_id FOR UPDATE SKIP LOCKED LIMIT 1
-                """).mappings().one_or_none()
+            if automatic:
+                # Lock the charge first, like manual review, and skip waiting events
+                # that cannot advance yet so they do not consume the retry budget.
+                candidate = execute(conn, """
+                    SELECT i.event_id, c.id FROM pix_lab_inbox i
+                    JOIN pix_lab_charges c ON c.id=i.charge_id
+                    WHERE i.outcome=:state AND (NOT :waiting OR EXISTS (
+                        SELECT 1 FROM pix_lab_psp_payments p
+                        JOIN pix_lab_psp_charges remote ON remote.txid=p.txid
+                        WHERE p.txid=c.txid AND p.payment_ref=i.payload->>'payment_ref'
+                          AND remote.account=i.payload->>'account' AND remote.amount=c.amount
+                    ))
+                    ORDER BY i.received_at, i.event_id FOR UPDATE OF c SKIP LOCKED LIMIT 1
+                """, state=state, waiting=waiting).mappings().one_or_none()
+                if candidate is None:
+                    return None
+                event_id, charge_id = candidate["event_id"], candidate["id"]
+                charge = self._charge(conn, charge_id)
             else:
-                inbox = execute(conn, "SELECT * FROM pix_lab_inbox WHERE event_id=:id FOR UPDATE",
-                                id=event_id).mappings().one_or_none()
+                charge_id = execute(conn, "SELECT charge_id FROM pix_lab_inbox WHERE event_id=:id",
+                                    id=event_id).scalar_one_or_none()
+                if charge_id is None:
+                    return None
+                charge = self._charge(conn, charge_id, lock=True)
+            inbox = execute(conn, "SELECT * FROM pix_lab_inbox WHERE event_id=:id FOR UPDATE",
+                            id=event_id).mappings().one_or_none()
             if inbox is None:
+                return None
+            if automatic and inbox["outcome"] != state:
                 return None
             if inbox["outcome"] not in ("received", "waiting_provider"):
                 return inbox["outcome"]
-            charge = self._charge(conn, inbox["charge_id"], lock=True)
             outcome = self._settle(conn, charge, inbox["payload"])
             execute(conn, "UPDATE pix_lab_inbox SET outcome=:outcome WHERE event_id=:id",
                     outcome=outcome, id=inbox["event_id"])
