@@ -52,7 +52,7 @@ PHONE_A, PHONE_B = "+552100009301", "+552100009302"
 MARK = "SYNTHETIC_CONNECT02_BODY"
 CONNECT_TABLES = ("connect_erasures", "connect_suppressions", "connect_preferences", "connect_drafts",
                   "connect_messages", "connect_event_receipts", "connect_conversations",
-                  "connect_channel_addresses",
+                  "connect_channel_addresses", "connect_autonomy_policy", "connect_channel_quota",
                   # CONNECT-05-A/B — a base da Soprana também é limpa entre testes PostgreSQL.
                   "soprana_proposals", "soprana_feedback", "soprana_facts", "soprana_personas", "soprana_llm_usage",
                   "soprana_article_versions", "soprana_articles")

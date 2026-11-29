@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soprana · Laboratório de homologação</title>
+  <link rel="stylesheet" href="/lab.css">
+  <script src="/lab.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand"><span>S</span><div><strong>Soprana</strong><small>Laboratório de homologação</small></div></div>
+      <span class="scope">Simulação local</span>
+    </div>
+  </header>
+  <main>
+    <section class="intro">
+      <h1>Teste uma conversa</h1>
+      <p>Use mensagens fictícias. Revise os rascunhos da marca para liberar as respostas no laboratório.</p>
+    </section>
+    <p id="notice" role="status"></p>
+    <div class="layout">
+      <aside>
+        <section class="panel">
+          <h2>Cenário</h2>
+          <form id="setup">
+            <label>Marca <select id="tenant"><option value="soprolife">SoproLife</option><option value="eeglife">EEGLife</option></select></label>
+            <label>Canal <select id="channel"><option value="whatsapp">WhatsApp</option><option value="instagram">Instagram Direct</option><option value="webchat">Chat do site</option></select></label>
+            <label>Início <select id="outside"><option value="false">No expediente simulado</option><option value="true">Fora do expediente simulado</option></select></label>
+            <label class="check"><input id="ambiguous" type="checkbox"> Identificador compartilhado</label>
+            <button type="submit">Nova conversa</button>
+          </form>
+        </section>
+        <section class="panel">
+          <h2>Base da marca</h2>
+          <div id="knowledge"></div>
+          <details>
+            <summary>Fontes a validar</summary>
+            <ul id="pending"></ul>
+          </details>
+        </section>
+      </aside>
+      <section class="panel conversation" aria-label="Conversa">
+        <div class="conversation-header">
+          <div><h2 id="thread-title">Conversa</h2><p id="state">Escolha um cenário e inicie uma conversa.</p></div>
+          <time id="clock"></time>
+        </div>
+        <ol id="messages" aria-label="Histórico" aria-live="polite"></ol>
+        <div class="composer">
+          <div class="examples" aria-label="Sugestões de teste">
+            <button type="button" data-example="Olá">Saudação</button>
+            <button type="button" data-example="Quais serviços vocês oferecem?">Serviços</button>
+            <button type="button" data-example="Como me identifico?">Identificação</button>
+            <button type="button" data-example="Quero agendar um exame">Comercial</button>
+            <button type="button" data-example="Estou com falta de ar">Urgência</button>
+            <button type="button" data-example="Quero falar com uma pessoa">Transferência</button>
+          </div>
+          <form id="composer">
+            <label>Mensagem <textarea id="message" maxlength="1000" rows="3" required></textarea></label>
+            <div class="composer-controls">
+              <label>Como <select id="actor"><option value="patient">Contato fictício</option><option value="operator">Equipe simulada</option></select></label>
+              <label>Relógio <select id="seconds"><option value="0">Agora</option><option value="65">+1 min 5 s</option><option value="3600">+1 hora</option></select></label>
+              <button id="send" type="submit" disabled>Enviar</button>
+            </div>
+          </form>
+          <div class="operator">
+            <button id="assign" class="secondary" type="button" disabled>Assumir pela equipe</button>
+            <button id="resolve" class="secondary" type="button" disabled>Encerrar conversa</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

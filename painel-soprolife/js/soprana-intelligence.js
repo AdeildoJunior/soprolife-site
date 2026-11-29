@@ -147,7 +147,7 @@
 
   // ------------------------------------------------------------------ esqueleto
   var TABS = [["kb", "Conhecimento"], ["facts", "Fatos verificados"], ["lab", "Laboratório"], ["learning", "Aprendizado"],
-              ["persona", "Persona"], ["feedback", "Retornos"], ["sources", "Fontes e provedores"]];
+              ["persona", "Persona"], ["feedback", "Retornos"], ["autonomy", "Autonomia"], ["sources", "Fontes e provedores"]];
   // CONNECT-UX-FINAL — uma linha que diz para que serve cada aba (avaliação humana: abas ambíguas).
   var TAB_HELP = {
     kb: "Artigos que a Soprana usa para sugerir respostas. Só versão publicada e dentro da validade vale no atendimento.",
@@ -157,6 +157,7 @@
     persona: "Tom e limites da Soprana por marca.",
     feedback: "Retornos sobre a base (falta resposta, desatualizado). Quem revisa é outra pessoa.",
     sources: "Fontes canônicas e provedores de redação (somente simulados nesta etapa).",
+    autonomy: "Respostas automáticas restritas da Soprana (só simulação): por canal e intenção, com artigo publicado. Nasce pausada; admin configura, gestor acompanha.",
   };
 
   function shell() {
@@ -219,7 +220,7 @@
     body.textContent = "";
     body.dataset.tab = state.tab;
     ({ kb: drawKb, facts: drawFacts, lab: drawLab, learning: drawLearning, persona: drawPersona,
-       feedback: drawFeedback, sources: drawSources })[state.tab](body);
+       feedback: drawFeedback, sources: drawSources, autonomy: drawAutonomy })[state.tab](body);
   }
 
   // ------------------------------------------------------------------ Conhecimento
@@ -798,6 +799,84 @@
   }
 
   // ------------------------------------------------------------------ Fontes e provedores
+  // ------------------------------------------------------------------ Autonomia (CONNECT-CONSOLIDATION-FINAL)
+  // Interface da autonomia restrita do Codex (/connect/autonomy/*): o servidor valida tudo (política
+  // estrita, revisão otimista, auditoria, só simulação). A tela preserva expediente e feriados.
+  var INTENTS = { saudacao: "Saudação", servicos: "Serviços", unidades: "Unidades", horarios: "Horários", precos: "Preços",
+                  preparo: "Preparo", identificacao: "Identificação", comercial: "Comercial", transferencia: "Transferência",
+                  fora_expediente: "Fora do expediente", urgencia: "Urgência (mensagem fixa)" };
+  var MODES = { desligado: "Desligado", assistido: "Assistido (humano aprova)", automatico_restrito: "Automático restrito" };
+  function aapi(path, opts) { return m15().api(tq("/connect/autonomy" + path), opts); }
+  function drawAutonomy(body) {
+    var a = state.autonomy || (state.autonomy = { channel: "whatsapp" });
+    var box = el("div", { class: "si-autonomy" });
+    body.appendChild(box);
+    var pick = el("select", { "aria-label": "Canal", onchange: function () { a.channel = pick.value; a.policy = null; draw(); } },
+      [["whatsapp", "WhatsApp"], ["instagram", "Instagram"], ["webchat", "Chat do site"]].map(function (c) {
+        return el("option", { value: c[0], text: c[1] }); }));
+    pick.value = a.channel;
+    box.appendChild(el("div", { class: "si-list-head" }, pick));
+    if (a.error) { box.appendChild(el("p", { class: "si-empty", text: a.error })); return; }
+    if (a.metrics) {
+      var m = (a.metrics.channels || {})[a.channel] || {};
+      box.appendChild(el("p", { class: "si-hint", "data-autonomy-metrics": "", text: "Últimos 30 dias: " +
+        ["queued", "assisted", "resolved", "handoff", "suppressed"].map(function (k) { return k + " " + (m[k] || 0); }).join(" · ") }));
+    }
+    if (!a.metrics) {
+      aapi("/metrics").then(function (r) { a.metrics = r; draw(); }).catch(function (err) {
+        a.error = err && err.status === 404 ? "Autonomia desligada nesta instalação (só existe em simulação com banco)."
+          : err && err.status === 403 ? "A autonomia é acompanhada por gestor e configurada por admin." : errorText(err);
+        draw(); });
+      return;
+    }
+    if (!(m15().can && m15().can("admin"))) { box.appendChild(el("p", { class: "si-hint", text: "Configuração: somente admin." })); return; }
+    if (!a.policy) { aapi("/policy/" + a.channel).then(function (r) { a.policy = r.policy; a.revision = r.revision; draw(); })
+      .catch(function (err) { announce(errorText(err), "error"); }); return; }
+    var pol = a.policy, slugs = (state.items || []).filter(function (x) { return x.published_version; }).map(function (x) { return x.slug; });
+    box.appendChild(el("p", { class: "si-autonomy-state", "data-paused": String(!!pol.paused),
+      text: pol.paused ? "Pausada neste canal — nada sai automaticamente." : "Ativa neste canal (simulação), até " + pol.max_per_minute + " por minuto." }));
+    var rate = el("input", { type: "number", min: "1", max: "20", value: String(pol.max_per_minute), "aria-label": "Máximo por minuto" });
+    var rows = Object.keys(INTENTS).map(function (k) {
+      var r = (pol.rules || {})[k] || { mode: "desligado" };
+      var mode = el("select", { "data-intent": k, "aria-label": "Modo " + INTENTS[k] },
+        Object.keys(MODES).map(function (x) { return el("option", { value: x, text: MODES[x] }); }));
+      mode.value = r.mode;
+      var art = k === "urgencia" ? el("span", { class: "si-hint", text: "mensagem fixa (192)" })
+        : el("select", { "data-article-for": k, "aria-label": "Artigo de " + INTENTS[k] },
+            [el("option", { value: "", text: "— artigo publicado —" })].concat(slugs.map(function (x) { return el("option", { value: x, text: x }); })));
+      if (art.tagName === "SELECT") art.value = r.article || "";
+      return el("tr", null, el("th", { text: INTENTS[k] }), el("td", null, mode), el("td", null, art));
+    });
+    function collect(paused) {
+      var rules = {};
+      rows.forEach(function (tr) {
+        var mode = tr.querySelector("[data-intent]"), art = tr.querySelector("[data-article-for]");
+        if (mode.value !== "desligado" || (art && art.value)) rules[mode.dataset.intent] = art && art.value ? { mode: mode.value, article: art.value } : { mode: mode.value };
+      });
+      return { paused: paused, schedule: pol.schedule || {}, closed_dates: pol.closed_dates || [],
+               max_per_minute: Number(rate.value) || 10, rules: rules, expected_revision: a.revision };
+    }
+    function save(paused) {
+      aapi("/policy/" + a.channel, { method: "PATCH", body: JSON.stringify(collect(paused)) })
+        .then(function () { a.policy = null; a.metrics = null; announce(paused ? "Configuração salva (pausada)." : "Autonomia ativada neste canal (simulação).", "ok"); draw(); })
+        .catch(function (err) { announce(err && err.status === 409 ? "Outra pessoa mudou a configuração: recarregue." :
+          (err && err.message) || errorText(err), "error"); });
+    }
+    box.appendChild(el("div", { class: "si-table-wrap" }, el("table", { class: "si-metrics" },
+      el("thead", null, el("tr", null, el("th", { text: "Intenção" }), el("th", { text: "Modo" }), el("th", { text: "Artigo" }))),
+      el("tbody", null, rows))));
+    box.appendChild(el("div", { class: "si-actions" }, el("label", { class: "si-field" }, el("span", { text: "Máximo por minuto" }), rate),
+      el("button", { type: "button", class: "si-ghost", "data-act": "autonomy-save", text: "Salvar pausada", onclick: function () { save(true); } }),
+      el("button", { type: "button", class: "si-primary", "data-act": "autonomy-activate", text: "Salvar e ativar",
+        onclick: function () { if (window.confirm("Ativar respostas automáticas restritas neste canal (simulação)?")) save(false); } }),
+      pol.paused ? null : el("button", { type: "button", class: "si-ghost", "data-act": "autonomy-pause", text: "Pausar agora",
+        onclick: function () { aapi("/policy/" + a.channel + "/pause", { method: "POST", body: "{}" })
+          .then(function () { a.policy = null; announce("Autonomia pausada.", "ok"); draw(); })
+          .catch(function (err) { announce(errorText(err), "error"); }); } })));
+    box.appendChild(el("p", { class: "si-hint", text: "Laboratório conversacional (homologação, isolado do painel): " +
+      "python -m app.connect.soprana_homologation — conversa simulada com a mesma política, banco descartável próprio." }));
+  }
+
   function drawSources(body) {
     var o = state.overview || { canonical: { sources: [], gaps: [] }, providers: [] };
     body.appendChild(el("div", { class: "si-sources" },

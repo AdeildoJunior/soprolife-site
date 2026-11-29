@@ -9,7 +9,7 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-RC-FINAL; candidata local com EXTERNAL-READINESS, ensaios RESILIENCE e HOTFIX-413; base produtiva `77c8a5f` com o proxy corrigido).
+Última atualização em 2026-11-29 com o laboratório de homologação da Soprana. A base produtiva registrada é `77c8a5f` com HOTFIX-413.
 
 ## Hotfix HTTP 413 da assinatura externa — 28/11/2026
 
@@ -55,7 +55,15 @@ posteriores no proxy, preparar a reversão apenas do hotfix sobre a versão
 em uso antes de qualquer restauração. Procedimento de liberação na
 [skill de deploy da VPS](../.claude/skills/soprolife-vps-deploy-safe/SKILL.md).
 
-## SoproLife Connect — estado vigente (29/11/2026, CONNECT-UX-FINAL sobre CONNECT-RC-FINAL)
+## Regra permanente de testes e economia (CONNECT-CONSOLIDATION-FINAL)
+- Rodar SOMENTE os testes diretamente afetados pela mudança.
+- Conferir a coleta antes de executar (`pytest --collect-only -q <arquivos>`): nenhum diretório solto.
+- PROIBIDO executar a suíte completa sem autorização explícita do usuário.
+- Não repetir testes já aprovados na mesma entrega.
+- Toda execução com limite de duração (`timeout`) e progresso gravado em arquivo, para detectar travamento.
+- Evitar consultas repetitivas, documentação redundante e desperdício de tokens.
+
+## SoproLife Connect — estado vigente (30/11/2026, CONNECT-CONSOLIDATION-FINAL)
 
 A candidata local `codex/connect-rc-final` parte de `d9aa12d` e integra
 EXTERNAL-READINESS (`b4b87fc`, incorporado como `436966e`). O índice de
@@ -71,7 +79,7 @@ com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
 `M15_ENV=prod`), transporte Graph inalcançável
 (`activation.AUTHORIZED_UP_TO="simulated"`), LLM `off`
 (`LLM_AUTHORIZED={"mock"}`), laboratórios omnicanal/comercial desligados,
-histórico de coexistência offline. Head Alembic única `c281128rcsec`; esquemas
+histórico de coexistência offline. Head Alembic única `c291129auto`; esquemas
 de laboratório (`omni_*`, `connect_commercial_*`) fora do Alembic. Contrato
 completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 (§3A–§3L). Skill: `soprolife-connect`.
@@ -79,8 +87,16 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Núcleo** (`nucleo-m15/app/connect/`): contrato canônico, adaptadores
   (simulado, Cloud API com transporte simulado, Direct/chat de laboratório),
   motor com estados, handoff, identidade só por ato humano (telefone
-  compartilhado ⇒ candidato explícito), saída só por humano atribuído.
+  compartilhado ⇒ candidato explícito), saída por humano atribuído por padrão.
+  A [autonomia restrita](CONNECT_SOPRANA_AUTONOMY.md) é opcional no laboratório
+  PostgreSQL, com política por marca/canal/intenção, revisão da fonte no
+  transporte e pausa própria. Portões reais seguem fechados.
   Receptor `/integrations/whatsapp/*` (`w141126wa`) intocado.
+- **Homologação da Soprana:** [laboratório interativo independente](CONNECT_SOPRANA_HOMOLOGATION.md)
+  em loopback com banco efêmero e relógio sintético. Catálogos por marca
+  entram em rascunho. Revisão e publicação canônicas valem apenas para o
+  laboratório, que demonstra sequência de turnos, urgência e atendimento
+  humano sem carregar o painel.
 - **Persistência:** tabelas `connect_*`, conteúdo só cifrado (AES-256-GCM,
   AAD marca/classe/id), supressões e lápides permanentes, expurgo, rotação e
   reaplicação de eliminações após restauração (`app.cli connect`).
@@ -182,6 +198,10 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Ensaios (RC-02):** `tests/test_connect_rc02_drills.py` e
   `scripts/connect-rc-drill.sh`; rollback para código anterior ao RC-SECURITY
   ignora a pausa por canal — fechar por flag antes.
+- **Consolidação (CONNECT-CONSOLIDATION-FINAL):** UX-FINAL + autonomia restrita do Codex
+  (`2d6d54f`, head `c291129auto`, só simulação, nasce pausada) + laboratório de homologação
+  (`320b03f`, isolado em loopback). Autoria `soprana_auto` para entrega com autonomia; aba
+  "Autonomia" na Soprana Intelligence (gestor vê, admin configura/pausa).
 - **UX final (CONNECT-UX-FINAL):** menu "Atendimento" (Connect, Soprana); Pix sob Financeiro e
   Saúde sob o Núcleo; prévia da fila só com `M15_CONNECT_INBOX_PREVIEW` (padrão false; sem texto
   sensível); autoria por mensagem; busca/vínculo ao CRM; pergunta NEUTRA fixa para telefone

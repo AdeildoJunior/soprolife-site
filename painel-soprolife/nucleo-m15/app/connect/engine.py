@@ -225,6 +225,7 @@ class ConnectEngine:
     # CONNECT-05-B — base PUBLICADA da Soprana Intelligence nos rascunhos (atrás de flag).
     knowledge = None
     channel_controls = None
+    autonomy = None
 
     def with_knowledge(self, knowledge) -> "ConnectEngine":
         bound = copy.copy(self)
@@ -343,7 +344,8 @@ class ConnectEngine:
             m = last.get(c.id)
             if m is None:
                 continue
-            item = {"direction": m.direction, "by": _author_kind(m), "at": m.at.isoformat(), "text": None,
+            item = {"direction": m.direction, "by": _author_kind(m, getattr(m, "autonomous", False)),
+                    "at": m.at.isoformat(), "text": None,
                     "hidden": None}
             if c.state is S.BLOCKED:
                 item["hidden"] = "blocked"
@@ -504,7 +506,8 @@ class ConnectEngine:
             and now - ev.occurred_at < SERVICE_WINDOW and contact_block is None
         )
         knowledge_score, knowledge_gap = None, False
-        if self.knowledge is not None and ev.text is not None and t.handoff is None and not t.opt_out:
+        if (self.autonomy is None and self.knowledge is not None and ev.text is not None
+                and t.handoff is None and not t.opt_out):
             found = None
             if eligible:
                 # Só a mensagem atual; histórico não vai ao compositor (privacidade por construção).
@@ -520,8 +523,14 @@ class ConnectEngine:
         if created:
             self._trail(tx, c, "conversation.opened")
         elif c.state is S.RESOLVED and not stale:
-            self._move(c, S.NEW, detail="reopened_by_inbound", tx=tx)
-            c.priority, c.handoff_reason, c.assigned_to = "normal", None, None
+            repeated = False
+            if self.autonomy is not None:
+                from .autonomy import repeat_resolution
+                repeated = repeat_resolution(c, ev, t)
+            if not repeated:
+                self._move(c, S.NEW, detail="reopened_by_inbound", tx=tx)
+                c.flags.discard("autonomy_confirmed")
+                c.priority, c.handoff_reason, c.assigned_to = "normal", None, None
         c.identity, c.observed_identity = identity, observed
 
         text, cleared = ev.text, None
@@ -540,7 +549,11 @@ class ConnectEngine:
             return c
         if knowledge_gap:
             self._trail(tx, c, "knowledge.gap", detail=t.intent)
-        self._apply_triage(tx, c, t, allow_draft, stale, expires_at, now, score=knowledge_score)
+        if self.autonomy is None:
+            self._apply_triage(tx, c, t, allow_draft, stale, expires_at, now, score=knowledge_score)
+        else:
+            from .autonomy import on_inbound
+            on_inbound(self, tx, c, ev, t, eligible, stale, expires_at, now)
         return c
 
     def _remember_address(self, tx, key, item: ParsedInbound, erased_at, stale: bool) -> None:
@@ -620,6 +633,9 @@ class ConnectEngine:
             if msg is not None:
                 msg.provider_ref = st.provider_ref
         self._trail(tx, c, "outbox.status", None, st.status)
+        if d.autonomy is not None and st.status == "failed" and current != "failed":
+            from .autonomy import delivery_handoff
+            delivery_handoff(self, tx, c)
         return True
 
     def _record_echo(self, tx, ev, now: datetime) -> bool:
@@ -655,6 +671,9 @@ class ConnectEngine:
         c.first_human_reply_at = c.first_human_reply_at or ev.occurred_at
         self._discard_pending(c, None, now)       # sugestão da Soprana ficou velha
         self._trail(tx, c, "message.echo", None, ev.content_type)
+        if self.autonomy is not None and c.last_inbound_at and ev.occurred_at >= c.last_inbound_at:
+            from .autonomy import human_echo
+            human_echo(self, tx, c)
         return True
 
     def _block_opt_out(self, tx, c: Conversation, key, now: datetime):
@@ -1091,6 +1110,7 @@ class ConnectEngine:
                               or (d.template_ref and spec is None)):
             block = "content_unavailable"
         guard = None
+        autonomy_permit = None
         if block is None and msg is not None and msg.reply_draft_id:
             # CONNECT-05-C — antes de CADA tentativa (1ª, retry automático ou reenvio
             # humano): a resposta da base ainda é a mesma? Senão, nova revisão humana.
@@ -1100,6 +1120,16 @@ class ConnectEngine:
                 if block is None and (draft.source or "").startswith("kb:"):
                     # CONNECT-05-E — e de novo NO transporte, com a base travada (ver dispatch).
                     guard = (c.tenant, draft.source, msg.text, draft.facts)
+        if block is None and d.autonomy is not None:
+            from .autonomy import authorize
+            block, autonomy_permit = authorize(self, tx, c, d, msg)
+            ref = d.autonomy["ref"]
+            if block is None and ref.startswith("kb:"):
+                if self.knowledge is None or not hasattr(self.knowledge, "send_guard"):
+                    block = "draft_knowledge_unverifiable"
+                else:
+                    guard = (c.tenant, ref, msg.text, d.autonomy["facts"])
+                    block = self.knowledge.revalidate(*guard)
         acc = self.account(c.channel, c.account_id)
         adapter = self.adapters[acc.adapter]
         recipient = None
@@ -1110,12 +1140,16 @@ class ConnectEngine:
         if block is not None:              # bloqueio vence também na hora de entregar
             d.state, d.last_error, d.next_attempt_at = "cancelled", block, None
             self._trail(tx, c, "outbox.cancelled", None, block)
+            if d.autonomy is not None:
+                from .autonomy import delivery_handoff
+                delivery_handoff(self, tx, c)
             return None
         d.state, d.attempts, d.lease_until, d.next_attempt_at = "sending", d.attempts + 1, now + OUTBOX_LEASE, None
         text = self.templates.render(c.tenant, spec) if spec else msg.text
         out = OutboundMessage(c.tenant, acc.channel, c.account_id, c.sender_ref, text, d.author, c.id,
-                              idempotency_key=d.id, recipient=recipient, template=spec, correlation=d.id)
-        return ("send", d.attempts, acc.adapter, out, guard)
+                              idempotency_key=d.id, recipient=recipient, template=spec, correlation=d.id,
+                              autonomous=d.autonomy is not None)
+        return ("send", d.attempts, acc.adapter, out, guard, autonomy_permit)
 
     def _settle(self, tx, tenant, conversation_id, delivery_id, attempt, outcome, code, ref=None,
                 retry_after: float | None = None):
@@ -1158,6 +1192,10 @@ class ConnectEngine:
                 d.last_error, d.next_attempt_at = "needs_human", None
             else:
                 d.next_attempt_at = now + backoff(d.reconcile_attempts)
+        if d.autonomy is not None and (d.state in ("failed", "cancelled")
+                                       or (d.state == "uncertain" and d.next_attempt_at is None)):
+            from .autonomy import delivery_handoff
+            delivery_handoff(self, tx, c)
         return d.state
 
     def dispatch(self, tenant: str, conversation_id: str, delivery_id: str,
@@ -1171,7 +1209,7 @@ class ConnectEngine:
         attempt = claim[1]
         if claim[0] != "send":
             return self._reconcile(tenant, conversation_id, delivery_id, attempt, settle)
-        _, _, adapter_name, out, guard = claim
+        _, _, adapter_name, out, guard, autonomy_permit = claim
         # SECURITY-01 — o envio acontece DENTRO do portão de transporte (contato, consentimento,
         # eliminação, janela) e, para rascunho da base, também dentro da guarda editorial (05-E:
         # artigos, fatos, unidades e agora a PERSONA). O resultado só é gravado DEPOIS de soltar as
@@ -1186,16 +1224,16 @@ class ConnectEngine:
             elif guard is not None and hasattr(self.knowledge, "send_guard"):
                 with self.knowledge.send_guard(*guard) as reason:
                     result = (("retry" if reason == "send_guard_busy" else "cancel"), reason, None, None) \
-                        if reason else self._send(adapter_name, out)
+                        if reason else self._send(adapter_name, out, autonomy_permit=autonomy_permit)
             else:
-                result = self._send(adapter_name, out)
+                result = self._send(adapter_name, out, autonomy_permit=autonomy_permit)
         outcome, code, ref, retry_after = result
         state = settle(attempt, outcome, code, ref, retry_after=retry_after)
         if state != "uncertain":
             return state
         return self._reconcile(tenant, conversation_id, delivery_id, attempt, settle)
 
-    def _send(self, adapter_name, out) -> tuple:
+    def _send(self, adapter_name, out, *, autonomy_permit=None) -> tuple:
         """Chama o adaptador e devolve (resultado, código, ref, retry_after) — sem gravar nada."""
         if self.channel_controls is not None:
             from sqlalchemy.exc import SQLAlchemyError
@@ -1205,6 +1243,18 @@ class ConnectEngine:
                 return ("defer", "connect_send_rate_limited", None, None)
             except SQLAlchemyError:
                 return ("defer", "connect_send_controls_unavailable", None, None)
+        if out.autonomous:
+            from sqlalchemy.exc import SQLAlchemyError
+            try:
+                self.autonomy.take_autonomy(out.tenant, out.channel.value, autonomy_permit.limit,
+                                            autonomy_permit.urgent)
+            except QuotaExceeded:
+                return ("cancel", "autonomy_rate_limited", None, None)
+            except SQLAlchemyError:
+                return ("defer", "autonomy_quota_unavailable", None, None)
+            block = autonomy_permit.time_block(self.clock())
+            if block:
+                return ("cancel", block, None, None)
         try:
             require_send_lock()
             res = self.adapters[adapter_name].send(out)
@@ -1234,6 +1284,13 @@ class ConnectEngine:
         msg = next((m for m in c.messages if m.id == d.message_id), None)
         if msg is None or msg.cleared or msg.unreadable or not msg.text:
             return "content_unavailable"
+        if out.autonomous != (d.autonomy is not None):
+            return "delivery_superseded"
+        if out.autonomous:
+            from .autonomy import authorize
+            block, _ = authorize(self, tx, c, d, msg, lock=True)
+            if block or msg.text != out.text:
+                return block or "delivery_superseded"
         person = c.identity.person_id if c.identity else None
         if person and hasattr(directory, "lock_policy"):
             directory.lock_policy(c.tenant, person)          # pessoa/vínculo FOR SHARE (após a conversa)
@@ -1382,7 +1439,7 @@ class ConnectEngine:
                 raise ConnectError("conversation_not_found", 404)
             if c.state is not S.HUMAN_ACTIVE or c.assigned_to != user_id:
                 raise ConnectError("assign_before_reply")
-            if d is None or d.state not in ("failed", "uncertain"):
+            if d is None or d.state not in ("failed", "uncertain") or d.autonomy is not None:
                 raise ConnectError("delivery_not_retryable")
             self._replay_parked(tx, c, d, self.clock())
             if d.state == "sent":
@@ -1532,7 +1589,7 @@ def _delivery(d: Delivery | None) -> dict | None:
             "provider_status": d.provider_status, "provider_error": d.provider_error,
             "provider_status_at": d.provider_status_at.isoformat() if d.provider_status_at else None,
             "template": d.template_ref,
-            "retryable": d.state in ("failed", "uncertain"),
+            "retryable": d.autonomy is None and d.state in ("failed", "uncertain"),
             "needs_human": (d.state == "failed" or (d.state == "uncertain" and d.next_attempt_at is None)
                             or d.provider_status == "failed")}
 
@@ -1553,10 +1610,13 @@ def preview_text(text: str) -> str:
     return line if len(line) <= PREVIEW_MAX else line[:PREVIEW_MAX - 1].rstrip() + "…"
 
 
-def _author_kind(m: Message) -> str:
-    """Quem escreveu: contato, atendente, Soprana (rascunho aprovado por humano) ou app Business."""
+def _author_kind(m: Message, autonomous: bool = False) -> str:
+    """Quem escreveu: contato, atendente, Soprana (rascunho aprovado por humano), Soprana automática
+    (autonomia simulada, entrega com autorização de autonomia) ou app Business."""
     if m.direction == "in":
         return "contact"
+    if autonomous:
+        return "soprana_auto"
     if m.author is None:
         return "business_app"
     return "soprana" if m.reply_draft_id else "human"
@@ -1568,6 +1628,12 @@ def _text_of(m: Message, d: Delivery | None, tenant: str, templates) -> str | No
         spec = decode_spec(text)
         return templates.render(tenant, spec) if spec else None
     return text
+
+
+def _origin(m: Message, d: Delivery | None) -> str:
+    if d is not None and d.autonomy is not None:
+        return "soprana"
+    return "business_app" if m.direction == "out" and m.author is None else "connect"
 
 
 def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool = True,
@@ -1596,9 +1662,10 @@ def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool =
         out["suggested_person_id"] = (identity.person_id
                                       if identity.status is IdentityStatus.SUGGESTED else None)
         out["messages"] = [{"id": m.id, "direction": m.direction, "content_type": m.content_type,
-                            "at": m.at.isoformat(), "author": m.author, "by": _author_kind(m),
+                            "at": m.at.isoformat(), "author": m.author,
+                            "by": _author_kind(m, getattr(by_msg.get(m.id), "autonomy", None) is not None),
                             # Eco do app WhatsApp Business: resposta humana feita fora do Connect.
-                            "origin": "business_app" if m.direction == "out" and m.author is None else "connect",
+                            "origin": _origin(m, by_msg.get(m.id)),
                             "text": _text_of(m, by_msg.get(m.id), c.tenant, templates),
                             "untrusted": m.direction == "in",
                             "expired": m.text is None,

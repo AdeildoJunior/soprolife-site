@@ -178,3 +178,11 @@ def test_api_author_name_link_search_and_identity_question(enabled, client, auth
 def test_api_new_routes_closed_when_connect_disabled(client, auth):
     for path, body in (("/conversations/x/people", {"q": "ab"}), ("/conversations/x/identity-question", {})):
         assert client.post(BASE + path, json=body, headers=auth()).status_code == 404
+
+
+def test_autonomous_delivery_is_authored_by_soprana_auto():
+    from app.connect.engine import _author_kind
+    from app.connect.store import Message
+    out = Message("m1", "out", "text", T0, "ok", T0, None)
+    assert _author_kind(out, True) == "soprana_auto"
+    assert _author_kind(out) == "business_app"          # sem autonomia: eco do app Business

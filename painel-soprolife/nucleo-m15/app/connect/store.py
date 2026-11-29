@@ -96,7 +96,7 @@ PROVIDER_ATTENTION = "failed"
 class Delivery:
     id: str                        # também é a chave de idempotência no provedor
     message_id: str
-    author: str
+    author: str | None
     created_at: datetime
     next_attempt_at: datetime | None
     state: str = "queued"
@@ -112,6 +112,7 @@ class Delivery:
     provider_status_at: datetime | None = None
     provider_error: str | None = None       # código interno (catálogo fechado)
     template_ref: str | None = None         # nome do modelo aprovado (fora da janela)
+    autonomy: dict | None = None            # autorização simulada sem texto nem identidade
 
     @property
     def attention(self) -> bool:
@@ -261,6 +262,7 @@ TRAIL_ACTIONS = frozenset({
     "outbox.status_replayed",
     # CONNECT-05-B — base publicada no atendimento: lacuna e correção humana.
     "knowledge.gap", "draft.corrected",
+    "autonomy.queued", "autonomy.assisted", "autonomy.handoff", "autonomy.resolved", "autonomy.suppressed",
     *(f"state.{s.value}" for s in S),
 })
 _DETAIL = re.compile(r"^[a-z0-9_.@:\-]{1,80}$")
@@ -383,7 +385,9 @@ class InMemoryStore:
         for c in convs:
             live = self.get(tenant, c.id)
             if live is not None and live.messages:
-                out[c.id] = live.messages[-1]
+                m = live.messages[-1]
+                m.autonomous = any(d.message_id == m.id and d.autonomy is not None for d in live.deliveries)
+                out[c.id] = m
         return out
 
     def extras(self, tenant: str, ids: list[str], user_id: str | None) -> dict[str, dict]:
@@ -720,7 +724,8 @@ class _SqlTx:
                 d = Delivery(o.id, o.message_id, o.author_id, _aware(o.created_at), _aware(o.next_attempt_at),
                              o.state, o.attempts, _aware(o.lease_until), o.last_error, o.provider_ref,
                              o.reconcile_attempts, _aware(o.updated_at), _aware(o.sent_at),
-                             o.provider_status, _aware(o.provider_status_at), o.provider_error, o.template_ref)
+                             o.provider_status, _aware(o.provider_status_at), o.provider_error, o.template_ref,
+                             o.autonomy)
                 osnap[d.id] = copy.copy(d)
                 c.deliveries.append(d)
             self.loaded[c.id] = c
@@ -829,11 +834,15 @@ class _SqlTx:
                                     order_by=(CM.at.desc(), CM.id.desc())).label("rn")
         sub = select(CM.id, rn).where(CM.tenant == tenant, CM.conversation_id.in_(list(by_id))).subquery()
         rows = self.s.execute(select(CM).join(sub, sub.c.id == CM.id).where(sub.c.rn == 1)).scalars().all()
+        from ..models import ConnectOutbox as CO
+        auto = set(self.s.scalars(select(CO.message_id).where(
+            CO.tenant == tenant, CO.message_id.in_([m.id for m in rows]), CO.autonomy.is_not(None))))
         out = {}
         for m in rows:
             c = by_id[m.conversation_id]
             msg = Message(m.id, m.direction, m.content_type, _aware(m.at), None, _aware(m.expires_at),
                           m.author_id, m.provider_ref, None, m.reply_draft_id)
+            msg.autonomous = m.id in auto
             erased_at = self.erasure((c.tenant, c.channel, c.account_id, c.sender_ref))
             if m.content_state != "present":
                 msg.cleared = m.content_state
@@ -887,13 +896,14 @@ class _SqlTx:
 
     def outbox_due(self, now: datetime, limit: int) -> list[tuple[str, str, str]]:
         """Candidatos (sem trava): a decisão é refeita sob a trava da conversa."""
-        from sqlalchemy import and_, func, or_, select
+        from sqlalchemy import and_, case, func, or_, select
         from ..models import ConnectOutbox as CO
         when = func.coalesce(CO.next_attempt_at, CO.lease_until)
         rows = self.s.execute(select(CO.tenant, CO.conversation_id, CO.id).where(or_(
             and_(CO.state.in_(("queued", "retry_wait", "uncertain")), CO.next_attempt_at <= now),
             and_(CO.state == "sending", CO.lease_until <= now),
-        )).order_by(when, CO.id).limit(limit)).all()
+        )).order_by(case((CO.autonomy["intent"].as_string() == "urgencia", 0), else_=1),
+                    when, CO.id).limit(limit)).all()
         return [tuple(r) for r in rows]
 
     def find_for_sender(self, key: SenderKey) -> Conversation | None:
@@ -1178,7 +1188,7 @@ class _SqlTx:
             if prev is None:
                 self.s.execute(CO.__table__.insert().values(
                     id=d.id, tenant=c.tenant, conversation_id=c.id, message_id=d.message_id, author_id=d.author,
-                    created_at=d.created_at, template_ref=d.template_ref, **values))
+                    created_at=d.created_at, template_ref=d.template_ref, autonomy=d.autonomy, **values))
                 touched = True
             elif prev != d:
                 self.s.execute(update(CO).where(CO.id == d.id, CO.tenant == c.tenant).values(**values))

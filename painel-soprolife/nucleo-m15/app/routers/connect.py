@@ -56,6 +56,7 @@ from ..config import get_settings
 from ..connect import build_simulation
 from ..connect.activation import ActivationRefused, assert_stage, plan as activation_plan
 from ..connect.adapters import AdapterError
+from ..connect import autonomy
 from ..connect.cloud_config import PILOT_STAGE, CloudConfigError, describe as cloud_config_describe
 from ..connect.channel_controls import ChannelClosed, QuotaExceeded
 from ..connect.pilot_readiness import pilot_readiness
@@ -149,7 +150,7 @@ def _engine(request: Request, db: Session | None):
     # CONNECT-08-B — adaptadores Direct/chat do laboratório omnicanal (desligado por padrão).
     from ..connect.omnichannel_lab.database import bind_lab
     from ..connect.channel_controls import bind_controls
-    return bind_controls(bind_lab(bound, s, db), s, db)
+    return autonomy.bind(bind_controls(bind_lab(bound, s, db), s, db), s, db)
 
 
 def _composer(db, s):
@@ -440,6 +441,67 @@ def configure_channel(channel: str, account_id: str, payload: ChannelMode, reque
 @router.get("/rc/pilot-7192")
 def preflight_pilot(db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):
     return pilot_readiness(get_settings(), db)
+
+
+def _autonomy_enabled(db):
+    if not get_settings().connect_soprana_autonomy or db.get_bind().dialect.name != "postgresql":
+        raise HTTPException(404, "autonomy_disabled")
+
+
+@router.get("/autonomy/metrics")
+def autonomy_metrics(tenant: Tenant = "soprolife", db: Session = Depends(get_db),
+                     user: User = Depends(require_role(ROLE_GESTOR))):
+    _autonomy_enabled(db)
+    from datetime import datetime, timezone
+    return autonomy.metrics(db, _tenant(tenant, user), datetime.now(timezone.utc))
+
+
+@router.get("/autonomy/policy/{channel}")
+def autonomy_policy(channel: Literal["whatsapp", "instagram", "webchat"], tenant: Tenant = "soprolife",
+                    db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):
+    _autonomy_enabled(db)
+    revision, policy = autonomy.get_policy(db, _tenant(tenant, user), channel)
+    return {"revision": revision, "policy": policy}
+
+
+@router.patch("/autonomy/policy/{channel}")
+def autonomy_configure(channel: Literal["whatsapp", "instagram", "webchat"], payload: autonomy.PolicyUpdate,
+                       request: Request, tenant: Tenant = "soprolife", db: Session = Depends(get_db),
+                       user: User = Depends(require_role(ROLE_ADMIN))):
+    _autonomy_enabled(db)
+    tenant = _tenant(tenant, user)
+    return _autonomy_change(db, request, user, tenant, channel, payload)
+
+
+@router.post("/autonomy/policy/{channel}/pause")
+def autonomy_pause(channel: Literal["whatsapp", "instagram", "webchat"], request: Request,
+                   tenant: Tenant = "soprolife", db: Session = Depends(get_db),
+                   user: User = Depends(require_role(ROLE_ADMIN))):
+    _autonomy_enabled(db)
+    return _autonomy_change(db, request, user, _tenant(tenant, user), channel, None)
+
+
+def _autonomy_change(db, request, user, tenant, channel, payload):
+    try:
+        db.execute(text("SET LOCAL lock_timeout = '12s'"))
+        if payload is None:
+            revision = autonomy.pause(db, tenant, channel)
+            action = "paused"
+        else:
+            policy = autonomy.Policy.model_validate(payload.model_dump(exclude={"expected_revision"}))
+            revision = autonomy.set_policy(db, tenant, channel, policy, payload.expected_revision)
+            if revision is None:
+                raise HTTPException(409, "autonomy_revision_conflict")
+            action = "configured"
+        audit(db, "connect.autonomy." + action, "connect_autonomy_policy", f"{tenant}/{channel}", user.id,
+              getattr(request.state, "request_id", None), detalhes={"marca": tenant, "canal": channel})
+        db.commit()
+    except (SQLAlchemyError, HTTPException) as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(503, "autonomy_policy_unavailable") from None
+    return {"tenant": tenant, "channel": channel, "revision": revision}
 
 
 class CloudAdvance(BaseModel):

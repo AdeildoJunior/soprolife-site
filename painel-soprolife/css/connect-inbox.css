@@ -268,3 +268,4 @@
   #connect .cx-pane-head [data-act=assign] { display: none; }
 }
 #connect .cx-side .cx-identity > h3:first-child, #connect .cx-side .cx-agenda > h3:first-child { margin-top: 16px; }
+#connect .cx-author-soprana_auto { color: var(--teal-dark, #0e9d8e); font-style: italic; }

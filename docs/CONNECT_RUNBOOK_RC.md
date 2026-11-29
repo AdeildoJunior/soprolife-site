@@ -24,7 +24,8 @@ Regras que valem em todo o documento:
 | Soprana LLM | `M15_CONNECT_SOPRANA_LLM_PROVIDER=off` |
 | Pix | laboratório (`M15_CONNECT_PIX_LAB`), proibido em prod; nenhum PSP real |
 | Direct / chat | laboratório 08-B (`M15_CONNECT_OMNICHANNEL_LAB`), fora de prod |
-| Migration head | `c281128rcsec` (aditivas; downgrade recusa apagar evidência e controles de canal) |
+| Migration head | `c291129auto` (aditivas, com guardas de downgrade para evidências, controles de canal e políticas de autonomia) |
+| Autonomia da Soprana | `M15_CONNECT_SOPRANA_AUTONOMY=false`. [Ensaio e pausa por marca/canal](CONNECT_SOPRANA_AUTONOMY.md) |
 | Controles do RC | `M15_CONNECT_RC_CONTROLS` (homologação, PostgreSQL); conta sem linha = **pausada**; cotas por minuto em `connect_channel_quota` |
 | Callbacks externos | `M15_CONNECT_RC_EXTERNAL_CALLBACKS=false`; só com controles + `graph_http` + etapa de homologação |
 

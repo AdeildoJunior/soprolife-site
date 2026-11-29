@@ -1,0 +1,14 @@
+{
+  "soprolife": {
+    "body": "O catálogo institucional inclui espirometria e telemedicina.",
+    "source": "Site institucional da SoproLife",
+    "references": ["https://soprolife.com.br/servicos/", "https://soprolife.com.br/telemedicina/"],
+    "pending": ["Preço por modalidade e unidade com validade", "Expediente humano por canal e agenda por unidade", "Unidades e endereços com autorização vigente no cadastro", "Preparo versionado e aprovado para cada exame"]
+  },
+  "eeglife": {
+    "body": "O catálogo institucional inclui exames de eletroencefalografia.",
+    "source": "Contrato operacional da EEGLife",
+    "references": ["docs/EEGLIFE_OPERACIONAL.md", "painel-soprolife/nucleo-m15/app/services/eeg_modalidades.py"],
+    "pending": ["Confirmação das ofertas publicáveis da marca", "Preços vigentes e unidades autorizadas", "Expediente humano por canal", "Preparo versionado e aprovado por modalidade"]
+  }
+}

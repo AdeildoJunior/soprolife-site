@@ -171,10 +171,10 @@ class SimulatedAdapter:
         self.faults.extend(faults)
 
     def send(self, message: OutboundMessage) -> SendResult:
-        if not message.approved_by:
+        if bool(message.approved_by) == message.autonomous:
             return SendResult(False, blocked_reason="human_approval_required")
         from .send_guard import require_send_lock
-        require_send_lock()
+        require_send_lock(required=message.autonomous)
         key = message.idempotency_key
         if key and key in self._delivered:      # idempotência do provedor
             return SendResult(True, provider_ref=self._delivered[key])

@@ -103,7 +103,8 @@
   });
   var PROVIDER = { accepted: "Aceita pela Meta", sent: "Enviada ✓", delivered: "Entregue ✓✓", read: "Lida ✓✓" };
   // CONNECT-UX-FINAL — prévia AUTORIZADA da fila (o servidor decide) e autoria de cada mensagem.
-  var PREVIEW_BY = { contact: "", human: "Equipe: ", soprana: "Soprana: ", business_app: "App Business: " };
+  var PREVIEW_BY = { contact: "", human: "Equipe: ", soprana: "Soprana: ", soprana_auto: "Soprana (automática): ",
+                     business_app: "App Business: " };
   var PREVIEW_HIDDEN = { blocked: "Conversa bloqueada", sensitive: "Mensagem sensível — abra a conversa",
                          media: "Mídia recebida", unavailable: "Conteúdo indisponível", template: "Modelo aprovado enviado" };
   var IDENTITY_SHORT = { suggested: "Sugestão de cadastro", ambiguous: "Telefone compartilhado", unknown: "Sem cadastro" };
@@ -597,7 +598,8 @@
     var who = m.author && m.author === me() ? "você" : (m.author_name || "atendente");
     var text = { contact: "Contato", business_app: "App Business",
                  human: who === "você" ? "Você" : who,
-                 soprana: "Soprana · aprovada por " + who }[by] || "";
+                 soprana: "Soprana · aprovada por " + who,
+                 soprana_auto: "Soprana · automática (simulação)" }[by] || "";
     return text ? el("span", { class: "cx-author cx-author-" + by, "data-by": by, text: text }) : null;
   }
 

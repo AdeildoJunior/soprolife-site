@@ -39,7 +39,8 @@ def make_engine(settings, *, template=None):
             bound = bound.with_knowledge(PublishedKnowledge(session))
         from .omnichannel_lab.database import bind_lab
         from .channel_controls import bind_controls
-        return bind_controls(bind_lab(bound, settings, session), settings, session)
+        from .autonomy import bind as bind_autonomy
+        return bind_autonomy(bind_controls(bind_lab(bound, settings, session), settings, session), settings, session)
     return engine, bind
 
 
