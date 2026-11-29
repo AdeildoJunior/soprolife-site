@@ -755,6 +755,10 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   contas sintéticas antes das sementes (`connect_rc_channels_sintetico.py`) e usa
   senha aleatória por execução (`senha-demo.txt`, pasta 0700), só em loopback.
 - **Ensaios e jornadas.** Ver runbook §E.
+- **Demo móvel.** `connect-demo-mobile.sh` sobe a mesma demo como unit de usuário
+  persistente e publica só o painel em `https://<nó>:10443` no IP do tailnet
+  (TLS ≥ 1.2, só 100.64.0.0/10, cookie `Secure`); API, comercial e PostgreSQL
+  seguem em loopback. Nunca Funnel; `stop` destrói senha e chave TLS.
 
 ## 3Q. Release candidate local (CONNECT-RC-01)
 

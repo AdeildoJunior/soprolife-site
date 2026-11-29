@@ -73,6 +73,8 @@ export M15_ENV=dev M15_CONNECT_ENABLED=true M15_CONNECT_CONTENT_KEY_ACTIVE=v1 \
        M15_COMMERCIAL_LAB_DATABASE_URL="$DB_URL" \
        M15_CONNECT_PIX_LAB=true M15_PIX_LAB_DATABASE_URL="$PIX_URL" M15_PIX_LAB_WORKERS=true \
        M15_CONNECT_RC_CONTROLS=true
+# CONNECT-DEMO-MOBILE — servida por HTTPS (Tailscale Serve): cookie de sessão com Secure.
+[ "${CONNECT_DEMO_HTTPS:-0}" = "1" ] && export M15_SESSION_COOKIE_SECURE=true
 
 cd "$CORE"
 "$(dirname "$PY")/alembic" upgrade head >/dev/null

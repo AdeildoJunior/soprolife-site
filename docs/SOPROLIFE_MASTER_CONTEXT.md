@@ -182,6 +182,11 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Ensaios (RC-02):** `tests/test_connect_rc02_drills.py` e
   `scripts/connect-rc-drill.sh`; rollback para código anterior ao RC-SECURITY
   ignora a pausa por canal — fechar por flag antes.
+- **Demo móvel (DEMO-MOBILE):** `scripts/connect-demo-mobile.sh start|status|stop`
+  — demo sintética em units de usuário (`soprolife-connect-demo-mobile` + borda
+  `soprolife-connect-demo-edge`), HTTPS só no IP do tailnet (:10443, socat TLS,
+  só pares 100.64.0.0/10, certificado autoassinado por execução), sem root, sem
+  Funnel e sem tocar o Serve :8443; desliga sozinha em 12 h.
 - **Runbook do RC:** `docs/CONNECT_RUNBOOK_RC.md` — preflight, backup e restore
   (com reaplicação do livro de eliminações), implantação gradual, monitoramento,
   rollback e desligamento emergencial D1–D6 por flag.

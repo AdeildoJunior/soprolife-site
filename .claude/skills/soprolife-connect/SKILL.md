@@ -260,6 +260,10 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - Demo unificada: `scripts/connect-unified-demo.sh` (PostgreSQL efêmero) +
   `connect-unified-demo-shots.cjs`; seeds sintéticos usam `_composer` e a
   mesma regra de rota da aprovação (`KEYWORD_SEP`).
+- Demo pelo celular: `scripts/connect-demo-mobile.sh start|status|stop` (tailnet
+  only, sem root). `tailscale serve`/`cert` exigem root aqui (usuário não é
+  operator); por isso a borda é socat TLS no IP do tailnet. Não registrar nó
+  novo no tailnet nem usar Funnel.
 - PostgreSQL de teste: `M15_TEST_POSTGRES_URL` (+ `M15_TEST_PG_CONTAINER` para
   dump/restauração); tabela nova do Connect/Soprana entra em `CONNECT_TABLES`
   (`test_connect_persistence.py`) para o TRUNCATE entre testes.

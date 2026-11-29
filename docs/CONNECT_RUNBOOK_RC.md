@@ -233,3 +233,10 @@ Depois de qualquer D: registrar hora, motivo, quem decidiu e o estado das filas
   chave): decisão humana conferindo o app Business.
 - Cotas internas (120 callbacks, 20 envios/min por conta, 3 por destinatário)
   precisam ser validadas contra a capacidade real antes do piloto.
+
+## Demo móvel (tailnet privado)
+- Subir: `bash painel-soprolife/scripts/connect-demo-mobile.sh start` (sem sudo;
+  mostra URL e impressão digital do certificado).
+- Estado: `… status`. Desligar: `… stop` (para demo e borda, remove o banco,
+  destrói senha e chave TLS). Sem ação, desliga sozinha em 12 h.
+- Só dados sintéticos; nunca apontar para banco real; nunca `tailscale funnel`.
