@@ -257,6 +257,10 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - Laboratório: triagem antes da busca; pergunta não é gravada.
 
 ## Laboratórios, demo e testes
+- Homologação de conversação da Soprana: `python -m app.connect.soprana_homologation`
+  no Núcleo M15. Usa app independente em loopback, PostgreSQL efêmero próprio,
+  relógio e contas fictícias. A lista de conhecimento entra como rascunho e
+  qualquer aprovação é manual e local. Ver `docs/CONNECT_SOPRANA_HOMOLOGATION.md`.
 - `history_lab.py`/`.sql` é ensaio OFFLINE: não importar do app, sem
   migration para `connect_lab_*`. Esquemas `omni_*`/`connect_commercial_*`
   ficam fora do Alembic (fixture `lab` instala no banco descartável).

@@ -9,7 +9,7 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-11-29 com a autonomia simulada da Soprana sobre CONNECT-RC-FINAL. A base produtiva registrada é `77c8a5f` com HOTFIX-413.
+Última atualização em 2026-11-29 com o laboratório de homologação da Soprana. A base produtiva registrada é `77c8a5f` com HOTFIX-413.
 
 ## Hotfix HTTP 413 da assinatura externa — 28/11/2026
 
@@ -84,6 +84,11 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   PostgreSQL, com política por marca/canal/intenção, revisão da fonte no
   transporte e pausa própria. Portões reais seguem fechados.
   Receptor `/integrations/whatsapp/*` (`w141126wa`) intocado.
+- **Homologação da Soprana:** [laboratório interativo independente](CONNECT_SOPRANA_HOMOLOGATION.md)
+  em loopback com banco efêmero e relógio sintético. Catálogos por marca
+  entram em rascunho. Revisão e publicação canônicas valem apenas para o
+  laboratório, que demonstra sequência de turnos, urgência e atendimento
+  humano sem carregar o painel.
 - **Persistência:** tabelas `connect_*`, conteúdo só cifrado (AES-256-GCM,
   AAD marca/classe/id), supressões e lápides permanentes, expurgo, rotação e
   reaplicação de eliminações após restauração (`app.cli connect`).
