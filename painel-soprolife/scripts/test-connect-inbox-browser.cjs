@@ -37,7 +37,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "soprolife-connect-browser-")
 const shots = process.env.CONNECT_SCREENSHOT_DIR || temp;
 const SENHA = "connect-browser-sintetica-123";
 const XSS = '<img src=x onerror="window.__cxXss=1">Olá <b>negrito</b>';
-const SOPROLIFE_TOTAL = 40;
+const SOPROLIFE_TOTAL = 42;
 const children = [];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -62,7 +62,7 @@ async function environment(name, enabled = true) {
   for (const [email, papel] of [["oper1", "operacional"], ["oper2", "operacional"], ["admin", "admin"], ["leitura", "leitura"]]) {
     run(python, ["-m", "app.cli", "criar-usuario", "--email", `${email}@connect.local`, "--nome", `Sintético ${email}`, "--papel", papel], env);
   }
-  if (enabled) assert.match(run(python, ["scripts/connect_seed_sintetico.py"], env), /"conversas_processadas": 42/);
+  if (enabled) assert.match(run(python, ["scripts/connect_seed_sintetico.py"], env), /"conversas_processadas": 44/);
   const apiBase = `http://127.0.0.1:${apiPort}/api/v1`;
   const startApi = async () => {
     const child = cp.spawn(python, ["-m", "app.serve"], { cwd: core, env, stdio: "ignore" });
@@ -282,8 +282,11 @@ async function sendText(page, text) {
       assert.equal(await item(page, "9101").locator(".cx-unread").count(), 0, "aberta = lida");
       assert.equal(await page.locator('#connect [data-identity]').textContent(), "Sugestão de cadastro");
       await page.locator("#connect .cx-draft-head", { hasText: "Agendamento" }).waitFor();
-      assert(await page.locator('#connect [data-go=crm]').isDisabled(), "atalho exige identidade confirmada");
-      assert(await page.locator('#connect .cx-compose textarea').isDisabled(), "compositor exige assumir");
+      // CONNECT-UX-FINAL — atalhos/agenda só com identidade confirmada; sem assumir, o compositor dá
+      // lugar à próxima ação possível ("Assumir conversa").
+      assert.equal(await page.locator('#connect [data-go=crm]').count(), 0, "atalho exige identidade confirmada");
+      assert.equal(await page.locator('#connect .cx-compose textarea').count(), 0, "compositor exige assumir");
+      assert(await page.locator('#connect [data-act=assign-cta]').isVisible(), "CTA de assumir no lugar do compositor");
       await page.click('#connect [data-act=assign]');
       await headSays(page, "com você");
       await page.click('#connect [data-act=confirm]');
@@ -522,7 +525,8 @@ async function sendText(page, text) {
       await open(other, "9105");
       assert.equal(await other.locator('#connect [data-act=assign]').count(), 0);
       assert.equal(await other.locator('#connect [data-act=resolve]').count(), 0);
-      assert(await other.locator('#connect .cx-compose textarea').isDisabled());
+      assert.equal(await other.locator('#connect .cx-compose textarea').count(), 0, "sem compositor na conversa alheia");
+      await other.locator("#connect .cx-compose-note", { hasText: "outro atendente" }).waitFor();
       await headSays(other, "com outro atendente");
       assert(await item(other, "9101").locator(".cx-unread").count(), "não lidas são por atendente");
       const taken = await other.evaluate(async () => {

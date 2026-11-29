@@ -92,6 +92,10 @@ class Settings(BaseSettings):
     pix_lab_signing_key: SecretStr | None = None
     pix_lab_workers: bool = False
     connect_enabled: bool = False
+    # CONNECT-UX-FINAL — prévia da última mensagem na FILA (decisão do controlador; desligada por
+    # padrão). Mesmo ligada, some em conversa bloqueada, sensível (urgência, clínica, instrução
+    # suspeita), mídia, conteúdo expirado/eliminado; sequências longas de dígitos são mascaradas.
+    connect_inbox_preview: bool = False
     connect_mode: Literal["simulation"] = "simulation"
     connect_sim_secret: SecretStr | None = None
     connect_identity_key: SecretStr | None = None

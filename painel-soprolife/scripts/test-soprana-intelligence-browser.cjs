@@ -64,7 +64,7 @@ async function environment(name) {
     "s=get_sessionmaker()()\nu=s.query(User).filter_by(email='medico@soprana.local').one()\nu.roles.append(get_role(s,'operacional'))\ns.commit()"], env);
   assert.match(run(python, ["scripts/soprana_seed_sintetico.py", "--autor", "gestor@soprana.local", "--aprovador", "admin@soprana.local",
                             "--medico", "medico@soprana.local"], env), /"artigos_publicados": 12.*"fatos": 5/);
-  assert.match(run(python, ["scripts/connect_seed_sintetico.py"], env), /"conversas_processadas": 42/);
+  assert.match(run(python, ["scripts/connect_seed_sintetico.py"], env), /"conversas_processadas": 44/);
   const apiBase = `http://127.0.0.1:${apiPort}/api/v1`;
   children.push(cp.spawn(python, ["-m", "app.serve"], { cwd: core, env, stdio: "ignore" }));
   await wait(async () => (await fetch(apiBase + "/health")).ok);

@@ -55,7 +55,7 @@ posteriores no proxy, preparar a reversão apenas do hotfix sobre a versão
 em uso antes de qualquer restauração. Procedimento de liberação na
 [skill de deploy da VPS](../.claude/skills/soprolife-vps-deploy-safe/SKILL.md).
 
-## SoproLife Connect — estado vigente (28/11/2026, CONNECT-RC-FINAL)
+## SoproLife Connect — estado vigente (29/11/2026, CONNECT-UX-FINAL sobre CONNECT-RC-FINAL)
 
 A candidata local `codex/connect-rc-final` parte de `d9aa12d` e integra
 EXTERNAL-READINESS (`b4b87fc`, incorporado como `436966e`). O índice de
@@ -182,6 +182,11 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Ensaios (RC-02):** `tests/test_connect_rc02_drills.py` e
   `scripts/connect-rc-drill.sh`; rollback para código anterior ao RC-SECURITY
   ignora a pausa por canal — fechar por flag antes.
+- **UX final (CONNECT-UX-FINAL):** menu "Atendimento" (Connect, Soprana); Pix sob Financeiro e
+  Saúde sob o Núcleo; prévia da fila só com `M15_CONNECT_INBOX_PREVIEW` (padrão false; sem texto
+  sensível); autoria por mensagem; busca/vínculo ao CRM; pergunta NEUTRA fixa para telefone
+  compartilhado (`/identity-question`); agenda na conversa pelo funil canônico; ações por
+  estado; celular compacto. Contrato §3S.
 - **Demo móvel (DEMO-MOBILE):** `scripts/connect-demo-mobile.sh start|status|stop`
   — demo sintética em units de usuário (`soprolife-connect-demo-mobile` + borda
   `soprolife-connect-demo-edge`), HTTPS só no IP do tailnet (:10443, socat TLS,

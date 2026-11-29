@@ -735,6 +735,33 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
   teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
 
+## 3S. Experiência final do atendimento (CONNECT-UX-FINAL)
+
+- **Navegação.** Grupo "Atendimento" (Connect, Soprana) logo após o Painel Geral; Pix de
+  laboratório é subitem do Financeiro (e atalho na página); Saúde operacional é subitem do
+  Núcleo administrativo (e aba-atalho no Núcleo). Mesmos portões de antes; trilha de volta.
+- **Prévia na fila** (`M15_CONNECT_INBOX_PREVIEW`, padrão `false`; decisão do controlador):
+  `preview = {direction, by, at, text|null, hidden}`. Sem texto em conversa bloqueada,
+  sensível (urgência, clínica, instrução suspeita), mídia, modelo, conteúdo expirado/eliminado;
+  uma linha ≤ 80 caracteres com dígitos longos mascarados. Nome na fila só de cadastro
+  CONFIRMADO (inalterado).
+- **Autoria.** Cada mensagem traz `by` (`contact|human|soprana|business_app`) e
+  `author_name` (usuário interno); Soprana = rascunho aprovado por humano.
+- **CRM.** `POST /conversations/{id}/people {q}` (operacional; termo no corpo, ≤ 8 cadastros
+  elegíveis). Vincular continua sendo `/identity` (ato humano; sugerido/compartilhado só
+  aceita os próprios candidatos). "Novo cadastro" abre a Central (mensagem nunca cria pessoa).
+- **Telefone compartilhado.** `POST /conversations/{id}/identity-question` (Idempotency-Key):
+  única saída antes da escolha, texto FIXO (`IDENTITY_QUESTION`) sem nome/cadastro/quantidade;
+  valem opt-out, supressão, janela de 24 h e a política de TODOS os candidatos (arquivado,
+  não contatar, revogado), conferidos de novo no despacho e no portão de transporte.
+- **Agenda na conversa.** Reusa o funil canônico (`/funil/contatos` + evento `AGENDADO`/
+  `REMARCADO`, guarda única de reservas); nenhuma regra de agenda nova no Connect.
+- **Ações por estado.** Assumir (triagem/aguardando); Devolver e Encerrar só com a conversa;
+  com outro atendente, encerrada ou bloqueada: nenhuma ação; sem a conversa, o compositor
+  vira "Assumir conversa". Celular: cabeçalhos mínimos e conversa ocupando a tela.
+- **Testes.** `tests/test_connect_ux_final.py`; `scripts/test-connect-ux-final-browser.cjs`
+  (demo ao vivo, Chromium/Firefox, 1440/390).
+
 ## 3R. RC-02 — RC-01 × RC-SECURITY, saúde operacional e ensaios (CONNECT-RC-02)
 
 - **Integração.** 25bd1b4 (Claude, RC-01) + 5066068 (Codex, RC-SECURITY), sem

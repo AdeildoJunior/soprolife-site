@@ -329,6 +329,39 @@ class ConnectEngine:
         rows, nxt, counts, extras = self._run(op, readonly=True)
         return {"rows": rows, "next_cursor": encode_cursor(nxt), "counts": counts, "extras": extras}
 
+    def inbox_previews(self, tenant: str, rows: list[Conversation]) -> dict[str, dict]:
+        """CONNECT-UX-FINAL — prévia da última mensagem para a fila (só com `connect_inbox_preview`).
+
+        Autorizada por conversa: nada de texto em conversa bloqueada ou sensível (urgência, dúvida
+        clínica, instrução suspeita), mídia, conteúdo expirado/eliminado/ilegível. Uma linha, até
+        80 caracteres, com sequências longas de dígitos mascaradas (documento, telefone, código).
+        Sempre diz QUEM escreveu por último: contato, atendente, Soprana (aprovada) ou app Business.
+        """
+        last = self._run(lambda tx: tx.last_messages(tenant, rows), readonly=True)
+        out = {}
+        for c in rows:
+            m = last.get(c.id)
+            if m is None:
+                continue
+            item = {"direction": m.direction, "by": _author_kind(m), "at": m.at.isoformat(), "text": None,
+                    "hidden": None}
+            if c.state is S.BLOCKED:
+                item["hidden"] = "blocked"
+            elif c.handoff_reason in PREVIEW_SENSITIVE:
+                item["hidden"] = "sensitive"
+            elif m.content_type != "text":
+                item["hidden"] = "media"
+            elif m.cleared or m.unreadable or m.text is None:
+                item["hidden"] = "unavailable"
+            else:
+                raw = m.text.value if isinstance(m.text, UntrustedText) else m.text
+                if m.direction == "out" and decode_spec(raw):
+                    item["hidden"] = "template"
+                else:
+                    item["text"] = preview_text(raw)
+            out[c.id] = item
+        return out
+
     def stamp(self, tenant: str, conversation_id: str) -> int:
         """Versão do agregado: muda a cada mensagem, rascunho, estado ou entrega. Sem conteúdo nem trilha."""
         version = self._run(lambda tx: tx.stamp(tenant, conversation_id), readonly=True)
@@ -738,6 +771,74 @@ class ConnectEngine:
             return c
         return self._run(op)
 
+    def ask_identity(self, tenant: str, conversation_id: str, user_id: str, directory: ContactDirectory,
+                     reply_key: uuid.UUID | None) -> Message:
+        """CONNECT-UX-FINAL — telefone COMPARTILHADO: pergunta NEUTRA de identificação, por ato humano.
+
+        Única saída permitida antes de escolher a pessoa: texto FIXO do sistema, que não cita nome,
+        cadastro, exame nem quantas pessoas usam o número. Todos os outros bloqueios continuam
+        valendo (opt-out, supressão, cadastro arquivado, janela de 24 h) e, por cautela, qualquer
+        candidato com "não contatar", consentimento revogado ou arquivado também recusa.
+        """
+        if not user_id:
+            raise ConnectError("human_approval_required", 403)
+        if reply_key is None:
+            raise ConnectError("idempotency_key_required", 428)
+
+        def op(tx):
+            c = self._get(tx, tenant, conversation_id)
+            if c.state is S.BLOCKED:
+                raise ConnectError("conversation_blocked")
+            if c.state is not S.HUMAN_ACTIVE or c.assigned_to != user_id:
+                raise ConnectError("assign_before_reply")
+            if c.identity.status is not IdentityStatus.AMBIGUOUS:
+                raise ConnectError("identity_question_not_needed", 409)
+            previous = next((m for m in reversed(c.messages) if m.reply_key == reply_key
+                             and m.author == user_id), None)
+            if previous is not None:
+                if previous.text != IDENTITY_QUESTION:
+                    raise ConnectError("reply_key_conflict")
+                return previous, None
+            block = self._question_block(tx, c, directory)
+            if block:
+                raise ConnectError(block)
+            self._trail(tx, c, "identity.question", user_id)
+            msg = self._queue_out(tx, c, IDENTITY_QUESTION, user_id, reply_key)
+            return msg, next((x for x in c.deliveries if x.message_id == msg.id), None)
+        msg, d = self._run(op)
+        if d is not None and d.state == "queued":
+            self.dispatch(tenant, conversation_id, d.id, directory)
+        return msg
+
+    def _question_block(self, tx, c: Conversation, directory: ContactDirectory) -> str | None:
+        """Bloqueios da pergunta neutra: os de sempre, menos `identity_required` — e, no lugar
+        dele, a política de TODOS os candidatos e a janela de 24 h."""
+        block = self._outbound_block(tx, c, directory)
+        if block != "identity_required":
+            return block
+        for pid in c.observed_identity.candidate_ids:
+            p = directory.policy(c.tenant, pid)
+            if p.archived:
+                return "person_archived"
+            if p.do_not_contact:
+                return "do_not_contact"
+            if p.consent_whatsapp == "revogado":
+                return "consent_revoked"
+        return self._window_block(c)
+
+    def _message_block(self, tx, c: Conversation, directory: ContactDirectory, msg, *,
+                       template: bool = False) -> str | None:
+        """Bloqueio na hora de ENTREGAR: a pergunta neutra segue a própria regra; o resto, a geral."""
+        if (not template and msg is not None and msg.text == IDENTITY_QUESTION
+                and c.identity.status is IdentityStatus.AMBIGUOUS):
+            return self._question_block(tx, c, directory)
+        return self._outbound_block(tx, c, directory, template=template)
+
+    def _window_block(self, c: Conversation) -> str | None:
+        if not c.last_inbound_at or self.clock() - c.last_inbound_at >= SERVICE_WINDOW:
+            return "service_window_closed_template_required"
+        return None
+
     def _require_owner(self, c: Conversation, actor: str | None) -> None:
         if c.state is S.HUMAN_ACTIVE and c.assigned_to != actor:
             raise ConnectError("conversation_already_assigned")
@@ -985,7 +1086,7 @@ class ConnectEngine:
                 return None
         msg = next((m for m in c.messages if m.id == d.message_id), None)
         spec = decode_spec(msg.text) if (d.template_ref and msg is not None) else None
-        block = self._outbound_block(tx, c, directory, template=spec is not None)
+        block = self._message_block(tx, c, directory, msg, template=spec is not None)
         if block is None and (msg is None or msg.cleared or msg.unreadable or not msg.text
                               or (d.template_ref and spec is None)):
             block = "content_unavailable"
@@ -1136,8 +1237,12 @@ class ConnectEngine:
         person = c.identity.person_id if c.identity else None
         if person and hasattr(directory, "lock_policy"):
             directory.lock_policy(c.tenant, person)          # pessoa/vínculo FOR SHARE (após a conversa)
+        if (msg.text == IDENTITY_QUESTION and c.identity.status is IdentityStatus.AMBIGUOUS
+                and hasattr(directory, "lock_policy")):
+            for candidate in c.observed_identity.candidate_ids:   # pergunta neutra: todos os candidatos
+                directory.lock_policy(c.tenant, candidate)
         spec = decode_spec(msg.text) if d.template_ref else None
-        block = self._outbound_block(tx, c, directory, template=spec is not None)
+        block = self._message_block(tx, c, directory, msg, template=spec is not None)
         if block:
             return block
         if spec:
@@ -1285,7 +1390,9 @@ class ConnectEngine:
             adapter = self.adapters[self.account(c.channel, c.account_id).adapter]
             if d.state == "uncertain" and getattr(adapter, "simulated", True) is False:
                 raise ConnectError("delivery_requires_provider_confirmation")
-            block = self._outbound_block(tx, c, directory)
+            block = self._message_block(tx, c, directory,
+                                        next((m for m in c.messages if m.id == d.message_id), None),
+                                        template=bool(d.template_ref))
             if block:
                 raise ConnectError(block)
             action = "outbox.resend_confirmed" if d.state == "uncertain" else "outbox.retry"
@@ -1430,6 +1537,31 @@ def _delivery(d: Delivery | None) -> dict | None:
                             or d.provider_status == "failed")}
 
 
+# CONNECT-UX-FINAL — pergunta NEUTRA para telefone compartilhado: texto fixo do sistema, sem
+# nome, cadastro, exame ou número de pessoas. Alterar exige revisão (é a única saída antes da escolha).
+IDENTITY_QUESTION = ("Olá! Para continuarmos o atendimento com segurança, poderia nos informar o nome "
+                     "completo e a data de nascimento da pessoa que será atendida?")
+PREVIEW_SENSITIVE = frozenset({HandoffReason.URGENCY, HandoffReason.CLINICAL, HandoffReason.UNTRUSTED_INSTRUCTION})
+PREVIEW_MAX = 80
+_LONG_DIGITS = re.compile(r"\d[\d .\-/]{4,}\d")
+
+
+def preview_text(text: str) -> str:
+    """Uma linha, até PREVIEW_MAX caracteres, sem sequência longa de dígitos (documento, telefone)."""
+    line = " ".join(str(text).split())
+    line = _LONG_DIGITS.sub("•••", line)
+    return line if len(line) <= PREVIEW_MAX else line[:PREVIEW_MAX - 1].rstrip() + "…"
+
+
+def _author_kind(m: Message) -> str:
+    """Quem escreveu: contato, atendente, Soprana (rascunho aprovado por humano) ou app Business."""
+    if m.direction == "in":
+        return "contact"
+    if m.author is None:
+        return "business_app"
+    return "soprana" if m.reply_draft_id else "human"
+
+
 def _text_of(m: Message, d: Delivery | None, tenant: str, templates) -> str | None:
     text = m.text.value if isinstance(m.text, UntrustedText) else m.text
     if d is not None and d.template_ref and templates is not None:
@@ -1464,7 +1596,7 @@ def serialize(c: Conversation, *, detail: bool = False, identity_visible: bool =
         out["suggested_person_id"] = (identity.person_id
                                       if identity.status is IdentityStatus.SUGGESTED else None)
         out["messages"] = [{"id": m.id, "direction": m.direction, "content_type": m.content_type,
-                            "at": m.at.isoformat(), "author": m.author,
+                            "at": m.at.isoformat(), "author": m.author, "by": _author_kind(m),
                             # Eco do app WhatsApp Business: resposta humana feita fora do Connect.
                             "origin": "business_app" if m.direction == "out" and m.author is None else "connect",
                             "text": _text_of(m, by_msg.get(m.id), c.tenant, templates),

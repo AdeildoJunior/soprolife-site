@@ -240,3 +240,9 @@ Depois de qualquer D: registrar hora, motivo, quem decidiu e o estado das filas
 - Estado: `… status`. Desligar: `… stop` (para demo e borda, remove o banco,
   destrói senha e chave TLS). Sem ação, desliga sozinha em 12 h.
 - Só dados sintéticos; nunca apontar para banco real; nunca `tailscale funnel`.
+
+## Prévia da fila (CONNECT-UX-FINAL)
+- `M15_CONNECT_INBOX_PREVIEW` (padrão false). Ligar em produção só com decisão escrita do
+  controlador (LGPD): mostra a última mensagem na lista para a equipe. Mesmo ligada, não
+  mostra texto sensível, bloqueado, mídia nem conteúdo expirado/eliminado.
+- Desligar: remover a variável (ou `false`) e reiniciar a API; nada mais muda.

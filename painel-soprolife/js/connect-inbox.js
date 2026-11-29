@@ -75,6 +75,8 @@
     person_not_found: "Cadastro não encontrado ou não elegível.",
     connect_cursor_invalid: "A lista mudou; recarregue a fila.",
     connect_search_invalid: "Busca inválida (até 60 caracteres).",
+    identity_question_not_needed: "A pergunta de identificação só vale para telefone compartilhado.",
+    human_approval_required: "Envio exige ato humano.",
   });
   var DELIVERY_ERROR = Object.assign({}, BLOCK, {
     provider_unavailable: "provedor indisponível", provider_rejected: "recusada pelo provedor",
@@ -100,6 +102,11 @@
     template_rejected: "modelo recusado pela Meta", provider_failed: "falha informada pela Meta",
   });
   var PROVIDER = { accepted: "Aceita pela Meta", sent: "Enviada ✓", delivered: "Entregue ✓✓", read: "Lida ✓✓" };
+  // CONNECT-UX-FINAL — prévia AUTORIZADA da fila (o servidor decide) e autoria de cada mensagem.
+  var PREVIEW_BY = { contact: "", human: "Equipe: ", soprana: "Soprana: ", business_app: "App Business: " };
+  var PREVIEW_HIDDEN = { blocked: "Conversa bloqueada", sensitive: "Mensagem sensível — abra a conversa",
+                         media: "Mídia recebida", unavailable: "Conteúdo indisponível", template: "Modelo aprovado enviado" };
+  var IDENTITY_SHORT = { suggested: "Sugestão de cadastro", ambiguous: "Telefone compartilhado", unknown: "Sem cadastro" };
   // Indicadores clicáveis = filtros da fila (mesmos grupos do servidor).
   var KPIS = [
     ["all", "Todas", {}, function (c) { return c.total; }],
@@ -115,7 +122,7 @@
   function fresh() {
     return { tenant: null, channel: "", kpi: "all", query: "", items: [], cursor: null, counts: null,
              selected: null, detail: null, composerDraft: null, typed: {}, tpl: {}, proposal: null, lastResponse: null, busy: false, loadingMore: false, epoch: 0,
-             side: { wide: true, narrow: false }, refreshing: false };
+             side: { wide: true, narrow: false }, refreshing: false, people: {}, agendaDay: {} };
   }
   var state = fresh();
 
@@ -352,7 +359,15 @@
       var more = $(".cx-more"); if (more) more.hidden = !last.next_cursor;
     }).catch(function () { /* silencioso: o próximo ciclo tenta de novo */ });
   }
+  // Nome só de cadastro CONFIRMADO por humano (o servidor só o envia nesse caso); senão, a máscara.
   function title(c) { return c.person ? c.person.nome : c.contact; }
+  function previewLine(c) {
+    var p = c.preview;
+    if (!p) return null;
+    if (p.hidden) return el("span", { class: "cx-item-preview is-hidden", "data-by": p.by, text: PREVIEW_HIDDEN[p.hidden] || "—" });
+    return el("span", { class: "cx-item-preview", "data-by": p.by },
+      PREVIEW_BY[p.by] ? el("b", { text: PREVIEW_BY[p.by] }) : null, p.text || "");
+  }
   function renderItems() {
     var ul = $(".cx-items");
     if (!ul) return;
@@ -377,9 +392,12 @@
         el("span", { class: "cx-item-main" },
           el("span", { class: "cx-item-row" },
             el("strong", { class: "cx-item-name", text: title(c) }),
-            el("time", { datetime: c.last_inbound_at || "", text: time(c.last_inbound_at) })),
+            el("time", { datetime: (c.preview && c.preview.at) || c.last_inbound_at || "",
+                         text: time((c.preview && c.preview.at) || c.last_inbound_at) })),
+          previewLine(c),
           el("span", { class: "cx-item-row cx-item-meta" },
-            el("span", { text: (c.person ? c.contact + " · " : "") + LABEL.channel[c.channel] + " · " + meta.join(" · ") }),
+            el("span", { text: (c.person ? c.contact + " · " : (IDENTITY_SHORT[c.identity] ? IDENTITY_SHORT[c.identity] + " · " : "")) +
+                               LABEL.channel[c.channel] + " · " + meta.join(" · ") }),
             el("span", { class: "cx-badges" },
               c.priority === "urgent" ? el("b", { class: "cx-badge cx-badge-urgent", text: "Urgente" }) : null,
               c.delivery_attention ? el("b", { class: "cx-badge cx-badge-fail", title: "Entrega com falha ou incerta", text: "Envio" }) : null,
@@ -567,6 +585,22 @@
       el("strong", { text: "Janela de 24 h encerrada — enviar modelo aprovado" }), pick, preview, fields, sendTpl);
   }
 
+  // CONNECT-UX-FINAL — matriz de ações por estado (o servidor continua sendo a autoridade):
+  //  triagem/aguardando → Assumir · em atendimento comigo → Devolver, Encerrar ·
+  //  com outro atendente, encerrada ou bloqueada → nenhuma ação de atendimento.
+  function allowedActions(d, mine, canWrite) {
+    var open = ["triage", "awaiting_human"].indexOf(d.state) !== -1;
+    return { assign: canWrite && open, handoff: canWrite && mine, resolve: canWrite && mine };
+  }
+  function authorTag(m) {
+    var by = m.by || (m.direction === "in" ? "contact" : m.origin === "business_app" ? "business_app" : "human");
+    var who = m.author && m.author === me() ? "você" : (m.author_name || "atendente");
+    var text = { contact: "Contato", business_app: "App Business",
+                 human: who === "você" ? "Você" : who,
+                 soprana: "Soprana · aprovada por " + who }[by] || "";
+    return text ? el("span", { class: "cx-author cx-author-" + by, "data-by": by, text: text }) : null;
+  }
+
   function renderDetail(preserve) {
     var d = state.detail, pane = $(".cx-pane");
     if (!pane || !d) return;
@@ -583,22 +617,24 @@
     var sideScroll = preserve && pane.querySelector(".cx-side") ? pane.querySelector(".cx-side").scrollTop : 0;
     pane.textContent = "";
 
+    // CONNECT-UX-FINAL — só aparecem as ações COMPATÍVEIS com o estado (ver allowedActions).
+    var allowed = allowedActions(d, mine, canWrite);
     var actions = el("div", { class: "cx-actions", role: "toolbar", "aria-label": "Atendimento" });
-    if (canWrite && ["triage", "awaiting_human"].indexOf(d.state) !== -1) {
+    if (allowed.assign) {
       actions.appendChild(el("button", { type: "button", class: "cx-primary", "data-act": "assign", text: "Assumir",
         onclick: function () { act("/assign", null, "Conversa assumida."); } }));
     }
-    if (canWrite && (mine || ["new", "triage"].indexOf(d.state) !== -1)) {
-      actions.appendChild(el("button", { type: "button", class: "cx-ghost", "data-act": "handoff", text: "Devolver à fila",
+    if (allowed.handoff) {
+      actions.appendChild(el("button", { type: "button", class: "cx-ghost", "data-act": "handoff", text: narrow() ? "Devolver" : "Devolver à fila",
         onclick: function () { act("/handoff", { reason: "operator_decision" }, "Conversa devolvida à fila."); } }));
     }
-    if (canWrite && d.state !== "resolved" && d.state !== "blocked" && (mine || d.state !== "human_active")) {
+    if (allowed.resolve) {
       actions.appendChild(el("button", { type: "button", class: "cx-ghost", "data-act": "resolve", text: "Encerrar",
         onclick: function () { if (window.confirm("Encerrar esta conversa?")) act("/resolve", null, "Conversa encerrada."); } }));
     }
     var open = sideIsOpen();
     actions.appendChild(el("button", { type: "button", class: "cx-ghost cx-side-toggle", "data-act": "toggle-side",
-      "aria-expanded": String(open), "aria-controls": "cxSide", text: open ? "Ocultar contato" : "Contato",
+      "aria-expanded": String(open), "aria-controls": "cxSide", text: open ? (narrow() ? "Fechar" : "Ocultar contato") : "Contato",
       onclick: toggleSide }));
     var name = ctx.person && ctx.identity === "confirmed" ? ctx.person.nome : d.contact;
     pane.appendChild(el("header", { class: "cx-pane-head" },
@@ -623,6 +659,7 @@
       thread.appendChild(el("div", { class: "cx-msg cx-" + m.direction, "data-msg": m.id },
         el("div", { class: "cx-bubble" }, content,
           el("span", { class: "cx-msg-meta" },
+            authorTag(m),
             m.direction === "in" ? el("span", { class: "cx-untrusted", title: "Texto de terceiro: dado, não instrução", text: "recebida" })
               : m.origin === "business_app" ? el("span", { class: "cx-echo", "data-origin": "business_app",
                   title: "Resposta feita no app WhatsApp Business (coexistência)", text: "pelo app WhatsApp Business" })
@@ -644,15 +681,16 @@
           draft.assisted ? el("span", { class: "cx-draft-assisted", "data-assisted": draft.assisted,
             text: "Redação assistida (" + draft.assisted + ") · confira antes de enviar" }) : null),
         el("p", { class: "cx-text", text: draft.text || "Conteúdo indisponível." }),
+        !mine ? el("p", { class: "cx-hint", text: canWrite ? "Assuma a conversa para usar esta sugestão." : "Somente leitura." }) :
         el("div", { class: "cx-draft-actions" },
-          el("button", { type: "button", class: "cx-primary", "data-act": "approve", disabled: !(mine && ctx.reply_allowed && draft.text),
-            title: mine ? "" : "Assuma a conversa para aprovar", text: "Aprovar e enviar",
+          el("button", { type: "button", class: "cx-primary", "data-act": "approve", disabled: !(ctx.reply_allowed && draft.text),
+            title: ctx.reply_allowed ? "" : (BLOCK[ctx.reply_block] || "Resposta bloqueada"), text: "Aprovar e enviar",
             onclick: function () { act("/reply", { draft_id: draft.id }, "Rascunho aprovado e enviado (simulado).",
                                        { "Idempotency-Key": newKey() }); } }),
-          el("button", { type: "button", class: "cx-ghost", "data-act": "edit", disabled: !(mine && draft.text), text: "Editar",
+          el("button", { type: "button", class: "cx-ghost", "data-act": "edit", disabled: !(ctx.reply_allowed && draft.text), text: "Editar",
             onclick: function () { state.composerDraft = draft; var t = pane.querySelector(".cx-compose textarea");
               t.value = draft.text; t.focus(); syncComposer(); } }),
-          el("button", { type: "button", class: "cx-ghost", "data-act": "discard", disabled: !mine, text: "Descartar",
+          el("button", { type: "button", class: "cx-ghost", "data-act": "discard", text: "Descartar",
             onclick: function () { act("/drafts/" + encodeURIComponent(draft.id) + "/discard", null, "Rascunho descartado."); } }))));
     });
     body.appendChild(thread);
@@ -689,9 +727,21 @@
     var tplForm = canWrite && mine && ctx.reply_block === "service_window_closed_template_required" &&
                   (ctx.templates || []).length ? templateForm(d, ctx.templates) : null;
     if (tplForm) body.appendChild(tplForm);
-    body.appendChild(el("form", { class: "cx-compose", onsubmit: function (e) { e.preventDefault(); send(); } },
-      reason ? el("p", { class: "cx-compose-note", text: reason }) : null, textarea, sendBtn,
-      el("p", { class: "cx-sim", text: "Simulação: nada sai para a Meta." })));
+    if (canWrite && !mine) {
+      // Sem a conversa: no lugar de um campo desabilitado, o próximo passo possível (mais espaço no celular).
+      body.appendChild(el("div", { class: "cx-compose cx-compose-cta" },
+        el("p", { class: "cx-compose-note", text: allowed.assign ? "Assuma a conversa para responder."
+          : d.state === "human_active" ? "Em atendimento por outro atendente."
+          : d.state === "resolved" ? "Encerrada: uma nova mensagem do contato reabre a conversa."
+          : d.state === "blocked" ? "Conversa bloqueada (opt-out): nada pode ser enviado."
+          : "Aguardando a triagem automática." }),
+        allowed.assign ? el("button", { type: "button", class: "cx-primary", "data-act": "assign-cta", text: "Assumir conversa",
+          onclick: function () { act("/assign", null, "Conversa assumida."); } }) : null));
+    } else {
+      body.appendChild(el("form", { class: "cx-compose", onsubmit: function (e) { e.preventDefault(); send(); } },
+        reason ? el("p", { class: "cx-compose-note", text: reason }) : null, textarea, sendBtn,
+        el("p", { class: "cx-sim", text: "Simulação: nada sai para a Meta." })));
+    }
 
     var grid = el("div", { class: "cx-pane-grid", "data-side": open ? "open" : "closed" }, body,
                   open ? sidePanel(d, ctx, mine, canWrite) : null);
@@ -703,9 +753,165 @@
       if (typing && typing.focus) { textarea.focus(); try { textarea.setSelectionRange(typing.start, typing.end); } catch (e) {} }
     }
     syncComposer();
-    var t = pane.querySelector(".cx-thread");
+    var t = pane.querySelector(".cx-thread");     // (compositor pode não existir: CTA de assumir)
     t.scrollTop = !scroll || scroll.bottom ? t.scrollHeight : scroll.top;
     var side = pane.querySelector(".cx-side"); if (side) side.scrollTop = sideScroll;
+  }
+
+  // ------------------------------------------------------------------ CRM: identificar, buscar, cadastrar, vincular
+  // CONNECT-UX-FINAL. Mensagem nunca cria pessoa: vincular é ato humano sobre cadastro EXISTENTE;
+  // "Novo cadastro" abre a Central de Cadastros (fluxo canônico). Telefone sugerido ou
+  // compartilhado só aceita os próprios candidatos (o servidor recusa os demais).
+  function identityBlock(d, ctx, mine, canWrite) {
+    var box = el("div", { class: "cx-identity", "data-identity-block": ctx.identity || d.identity });
+    var free = !(d.state === "human_active" && !mine);         // conversa de outro atendente: só leitura
+    var canLink = canWrite && free && ["resolved", "blocked"].indexOf(d.state) === -1;
+    box.appendChild(el("h3", { text: "Cadastro no CRM" }));
+    if (ctx.identity === "confirmed" && ctx.person) {
+      box.appendChild(el("p", { class: "cx-linked", text: "Vinculado: " + ctx.person.public_code + " · " + ctx.person.nome }));
+      return box;
+    }
+    if (ctx.identity === "suggested" && ctx.person) {
+      box.appendChild(el("p", { class: "cx-hint", text: "Sugestão pelo telefone — confira com o contato antes de confirmar. Telefone não prova identidade." }));
+      if (canLink) box.appendChild(el("button", { type: "button", class: "cx-ghost", "data-act": "confirm",
+        text: "Confirmar " + ctx.person.public_code + " · " + ctx.person.nome,
+        onclick: function () { act("/identity", { person_id: ctx.person.id }, "Cadastro vinculado à conversa."); } }));
+      return box;
+    }
+    if (ctx.identity === "ambiguous") {
+      box.appendChild(el("p", { class: "cx-hint", text: "Telefone compartilhado: confirme quem está falando antes de responder. Não cite nomes ao contato." }));
+      if (canLink && mine) {
+        box.appendChild(el("button", { type: "button", class: "cx-primary cx-block-btn", "data-act": "identity-question",
+          title: "Mensagem fixa e neutra: pede nome completo e data de nascimento, sem revelar nenhum dado",
+          text: "Enviar pergunta de identificação",
+          onclick: function () {
+            act("/identity-question", null, "Pergunta neutra de identificação enviada (simulada).",
+                { "Idempotency-Key": newKey() });
+          } }));
+        box.appendChild(el("p", { class: "cx-hint", text: "Texto fixo: pede nome completo e data de nascimento da pessoa atendida — não revela cadastro, nome nem quantas pessoas usam o número." }));
+      } else if (canLink) {
+        box.appendChild(el("p", { class: "cx-hint", text: "Assuma a conversa para enviar a pergunta de identificação." }));
+      }
+      (ctx.candidates || []).forEach(function (p) {
+        box.appendChild(el("button", { type: "button", class: "cx-ghost cx-candidate", "data-act": "confirm",
+          disabled: !canLink, text: "É " + p.public_code + " · " + p.nome,
+          onclick: function () { act("/identity", { person_id: p.id }, "Cadastro vinculado à conversa."); } }));
+      });
+      return box;
+    }
+    box.appendChild(el("p", { class: "cx-hint", text: "Telefone sem cadastro. Pesquise um cadastro existente ou crie um novo na Central." }));
+    if (!canLink) return box;
+    var results = el("ul", { class: "cx-people", "aria-label": "Cadastros encontrados" });
+    var q = el("input", { type: "search", name: "person-q", maxlength: "60", autocomplete: "off",
+      "aria-label": "Buscar cadastro por nome ou código", placeholder: "Nome ou código (PES-…)" });
+    // A releitura automática redesenha o painel: busca e resultados ficam só em memória, por conversa.
+    var kept = state.people[d.id];
+    function drawPeople(itens) {
+      results.textContent = "";
+      if (!itens.length) results.appendChild(el("li", { class: "cx-hint", text: "Nenhum cadastro elegível encontrado." }));
+      itens.forEach(function (p) {
+        results.appendChild(el("li", null, el("span", { text: p.public_code + " · " + p.nome }),
+          el("button", { type: "button", class: "cx-ghost", "data-act": "link", text: "Vincular",
+            onclick: function () {
+              if (window.confirm("Vincular esta conversa a " + p.public_code + "? Confira com o contato antes."))
+                act("/identity", { person_id: p.id }, "Cadastro vinculado à conversa.").then(function (ok) { if (ok) delete state.people[d.id]; });
+            } })));
+      });
+    }
+    q.value = kept ? kept.q : "";
+    q.addEventListener("input", function () { state.people[d.id] = { q: q.value, itens: kept ? kept.itens : null }; });
+    var form = el("form", { class: "cx-people-search", role: "search",
+      onsubmit: function (e) {
+        e.preventDefault();
+        var term = q.value.trim();
+        results.textContent = "";
+        if (term.length < 2) { results.appendChild(el("li", { class: "cx-hint", text: "Digite ao menos 2 caracteres." })); return; }
+        api(tq("/conversations/" + encodeURIComponent(d.id) + "/people"), { method: "POST", body: JSON.stringify({ q: term }) })
+          .then(function (res) {
+            state.people[d.id] = kept = { q: term, itens: res.itens };
+            var live = $(".cx-people"); if (live && live !== results) { results = live; }
+            drawPeople(res.itens);
+          }).catch(function (err) { announce(errorText(err), "error"); });
+      } }, q, el("button", { type: "submit", class: "cx-ghost", text: "Buscar" }));
+    box.appendChild(form);
+    box.appendChild(results);
+    if (kept && kept.itens) drawPeople(kept.itens);
+    box.appendChild(el("button", { type: "button", class: "cx-link", "data-act": "new-person", text: "+ Novo cadastro na Central",
+      onclick: function () {
+        saveTyped();
+        window.SoproBootGate.carregar("central").then(function () { window.SoproCentral.open("paciente"); });
+      } }));
+    return box;
+  }
+
+  // ------------------------------------------------------------------ agenda canônica na conversa
+  // CONNECT-UX-FINAL — reutiliza o FUNIL/agenda canônico (/funil/contatos + evento AGENDADO/
+  // REMARCADO, com a guarda única de reservas): nenhuma regra de agenda nova no Connect.
+  var CHANNEL_FUNNEL = { whatsapp: ["whatsapp", "nao_informado"], instagram: ["instagram_direct", "instagram"],
+                         webchat: ["formulario_site", "site"] };
+  var agendaCache = {};
+  function funnel(path, opts) { return m15().api("/funil" + path, opts); }
+  function agendaBlock(d, ctx, mine, canWrite) {
+    var box = el("div", { class: "cx-agenda", "data-agenda": "loading" });
+    box.appendChild(el("h3", { text: "Agenda (espirometria)" }));
+    var list = el("div", { class: "cx-agenda-list" }, el("p", { class: "cx-hint", text: "Carregando reservas…" }));
+    box.appendChild(list);
+    var pid = ctx.person.id;
+    var day = el("input", { type: "date", name: "agenda-dia", "aria-label": "Data da espirometria",
+                            min: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) });
+    var go = el("button", { type: "submit", class: "cx-primary", "data-act": "schedule", disabled: true, text: "Agendar" });
+    day.value = state.agendaDay[pid] || "";
+    go.disabled = !day.value;
+    day.addEventListener("input", function () { state.agendaDay[pid] = day.value; go.disabled = !day.value; });
+    var form = el("form", { class: "cx-agenda-form", hidden: !(canWrite && mine) },
+      day, go,
+      el("button", { type: "button", class: "cx-link", "data-go": "agenda", text: "Abrir agenda completa",
+        onclick: function () { window.SoproBootGate.navegar("leads"); } }));
+    box.appendChild(form);
+    if (canWrite && !mine) box.appendChild(el("p", { class: "cx-hint", text: "Assuma a conversa para agendar por aqui." }));
+
+    function draw(leads) {
+      agendaCache[pid] = leads;
+      list.textContent = "";
+      box.dataset.agenda = "ready";
+      var open = leads.filter(function (l) { return ["espirometria", "ambos"].indexOf(l.servico_interesse) !== -1; });
+      var booked = open.find(function (l) { return l.exame_previsto_em && ["AGENDADO", "REMARCADO"].indexOf(l.status_funil) !== -1; });
+      if (!open.length) list.appendChild(el("p", { class: "cx-hint", text: "Nenhuma reserva aberta. Agendar cria o contato no funil e a reserva na agenda." }));
+      open.forEach(function (l) {
+        list.appendChild(el("p", { class: "cx-agenda-item", "data-lead": l.public_code },
+          el("strong", { text: l.public_code }), " · ",
+          l.exame_previsto_em ? "espirometria em " + fmt(l.exame_previsto_em + "T12:00:00Z", { dateStyle: "short" }) : "sem data",
+          " · " + l.status_funil.replace(/_/g, " ").toLowerCase()));
+      });
+      go.textContent = booked ? "Remarcar" : "Agendar";
+      form.onsubmit = function (e) {
+        e.preventDefault();
+        if (!day.value || state.busy) return;
+        state.busy = true; go.disabled = true;
+        var lead = open[0];
+        var chain = lead ? Promise.resolve(lead) : funnel("/contatos", { method: "POST", body: JSON.stringify({
+          person_id: pid, canal_entrada: (CHANNEL_FUNNEL[d.channel] || ["outro"])[0],
+          origem_aquisicao: (CHANNEL_FUNNEL[d.channel] || [, "nao_informado"])[1],
+          servico_interesse: "espirometria", idempotency_key: newKey() }) });
+        chain.then(function (l) {
+          return funnel("/contatos/" + encodeURIComponent(l.id) + "/eventos", { method: "POST",
+            body: JSON.stringify({ evento: booked ? "REMARCADO" : "AGENDADO", data_prevista: day.value }) });
+        }).then(function () {
+          announce((booked ? "Espirometria remarcada" : "Espirometria agendada") + " na agenda canônica.", "ok");
+          day.value = ""; delete state.agendaDay[pid]; return load();
+        }).catch(function (err) {
+          var msg = err && err.message && !/^\w+$/.test(err.message) ? err.message : errorText(err);
+          announce(msg, "error");
+        }).finally(function () { state.busy = false; go.disabled = !day.value; });
+      };
+    }
+    function load() {
+      return funnel("/contatos?abertos=true&person_id=" + encodeURIComponent(pid)).then(function (res) { draw(res.itens || []); })
+        .catch(function () { list.textContent = ""; list.appendChild(el("p", { class: "cx-hint", text: "Agenda indisponível agora." })); });
+    }
+    if (agendaCache[pid]) draw(agendaCache[pid]);
+    load();
+    return box;
   }
 
   // Contato: identidade, consentimento, bloqueios e atalhos
@@ -720,20 +926,7 @@
       el("dt", { text: "Janela de resposta" }),
       el("dd", { text: ctx.service_window_closes_at ? "até " + fmt(ctx.service_window_closes_at) : "—" })));
 
-    if (ctx.identity === "suggested" && ctx.person && canWrite) {
-      side.appendChild(el("p", { class: "cx-hint", text: "Sugestão por telefone — confira antes de confirmar. Telefone não prova identidade." }));
-      side.appendChild(el("button", { type: "button", class: "cx-ghost", "data-act": "confirm",
-        disabled: d.state === "human_active" && !mine, text: "Confirmar este cadastro",
-        onclick: function () { act("/identity", { person_id: ctx.person.id }, "Identidade confirmada."); } }));
-    }
-    if (ctx.identity === "ambiguous") {
-      side.appendChild(el("p", { class: "cx-hint", text: "Telefone compartilhado: escolha a pessoa certa antes de responder." }));
-      (ctx.candidates || []).forEach(function (p) {
-        side.appendChild(el("button", { type: "button", class: "cx-ghost cx-candidate", "data-act": "confirm",
-          disabled: !canWrite || (d.state === "human_active" && !mine), text: p.public_code + " · " + p.nome,
-          onclick: function () { act("/identity", { person_id: p.id }, "Identidade confirmada."); } }));
-      });
-    }
+    side.appendChild(identityBlock(d, ctx, mine, canWrite));
 
     var flags = el("ul", { class: "cx-flags", "aria-label": "Consentimento e bloqueios" });
     function flag(kind, text) { flags.appendChild(el("li", { class: "cx-flag cx-flag-" + kind, text: text })); }
@@ -753,24 +946,21 @@
     side.appendChild(el("h3", { text: "Consentimento e bloqueios" }));
     side.appendChild(flags);
 
-    side.appendChild(el("h3", { text: "Atalhos" }));
     var confirmed = ctx.identity === "confirmed" && ctx.person;
     if (state.tenant !== "soprolife") {
-      side.appendChild(el("p", { class: "cx-hint", text: "Atalhos da EEGLife ficam no módulo EEG." }));
-    } else {
-      var hint = confirmed ? "" : "Confirme a identidade para abrir CRM, paciente ou agendamento.";
+      side.appendChild(el("h3", { text: "Agenda" }));
+      side.appendChild(el("p", { class: "cx-hint", text: "Agenda e cadastro da EEGLife ficam no módulo EEG." }));
+    } else if (confirmed) {
+      side.appendChild(agendaBlock(d, ctx, mine, canWrite));
+      side.appendChild(el("h3", { text: "Atalhos" }));
       side.appendChild(el("div", { class: "cx-shortcuts" },
-        el("button", { type: "button", class: "cx-ghost", "data-go": "crm", disabled: !confirmed, title: hint, text: "CRM",
+        el("button", { type: "button", class: "cx-ghost", "data-go": "crm", text: "CRM",
           onclick: function () { window.SoproBootGate.navegar("crm"); } }),
-        el("button", { type: "button", class: "cx-ghost", "data-go": "patient", disabled: !confirmed, title: hint, text: "Paciente",
-          onclick: function () { window.SoproCommandCenter && window.SoproCommandCenter.openTarget({ tipo: "pessoa", id: ctx.person.id }); } }),
-        el("button", { type: "button", class: "cx-ghost", "data-go": "schedule", disabled: !confirmed || !canWrite, title: hint, text: "Agendar",
-          onclick: function () {
-            window.SoproBootGate.carregar("central").then(function () {
-              window.SoproCentral.open("atendimento", { person_codigo: ctx.person.public_code });
-            });
-          } })));
-      if (hint) side.appendChild(el("p", { class: "cx-hint", text: hint }));
+        el("button", { type: "button", class: "cx-ghost", "data-go": "patient", text: "Paciente",
+          onclick: function () { window.SoproCommandCenter && window.SoproCommandCenter.openTarget({ tipo: "pessoa", id: ctx.person.id }); } })));
+    } else {
+      side.appendChild(el("h3", { text: "Agenda" }));
+      side.appendChild(el("p", { class: "cx-hint", text: "Vincule o contato a um cadastro para agendar pela conversa." }));
     }
     if (Object.keys(d.memory || {}).length) {
       side.appendChild(el("h3", { text: "Preferências" }));

@@ -27,6 +27,7 @@ from app.connect.crypto import keyring_from_settings  # noqa: E402
 from app.connect.directory import CoreDirectory  # noqa: E402
 from app.connect.store import SqlStore  # noqa: E402
 from app.db import get_sessionmaker  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 from app.ids import allocate_public_code  # noqa: E402
 from app.models import Consent, EegEnrollment, Person, PersonContact  # noqa: E402
 
@@ -71,6 +72,11 @@ def main() -> int:
     p4 = person(session, 4, "+552100009105")
     session.add(Consent(person_id=p4, canal="whatsapp", status="revogado", origem="sintetico"))
     person(session, 5, "+552100009106", nao_contatar=True)
+    # CONNECT-UX-FINAL — cadastros cuja conversa a equipe JÁ confirmou (nome visível na fila).
+    p7 = person(session, 7, "+552100009108")
+    session.add(Consent(person_id=p7, canal="whatsapp", status="concedido", origem="sintetico"))
+    p8 = person(session, 8, "+552100009109")
+    session.add(Consent(person_id=p8, canal="whatsapp", status="concedido", origem="sintetico"))
     p6 = person(session, 6, "+552100009201")
     session.add(EegEnrollment(person_id=p6, consentimento_whatsapp="concedido"))
     session.commit()
@@ -86,6 +92,8 @@ def main() -> int:
         ("sim-soprolife-ig", "instagram", "sim-ig-0001", "Vocês atendem em Ipanema?", 20),
         ("sim-soprolife-web", "webchat", "sim-web-0001", "Qual o horário de funcionamento?", 25),
         ("sim-soprolife-wa", "whatsapp", "+552100009107", "Quanto custa a consulta? Meu pai está com dor no peito", 2),
+        ("sim-soprolife-wa", "whatsapp", "+552100009108", "Oi! Recebi o preparo do exame, obrigado", 7),
+        ("sim-soprolife-wa", "whatsapp", "+552100009109", "Posso levar meu acompanhante no dia?", 11),
         ("sim-soprolife-web", "webchat", "sim-web-0002", "Vocês fazem teleconsulta com pneumologista?", 18),
         ("sim-eeglife-wa", "whatsapp", "+552100009201", "Queria agendar um eletroencefalograma", 4),
         ("sim-eeglife-wa", "whatsapp", "+552100009202", "Bom dia, vocês atendem criança?", 30),
@@ -101,7 +109,19 @@ def main() -> int:
         result = engine.receive(channel, account, body, {"X-Connect-Signature": adapter.sign(body)},
                                 CoreDirectory(session))
         total += result["processed"]
-    print(json.dumps({"conversas_processadas": total, "eventos": len(scripted)}))
+    # Confirmação HUMANA simulada (o gestor sintético), como faria a equipe na caixa.
+    from app.models import User
+    gestor = session.scalar(select(User.id).where(User.email == "gestor@connect.local"))
+    confirmed = 0
+    if gestor:
+        directory = CoreDirectory(session)
+        for pid in (p7, p8):
+            row = next((c for c in engine.inbox_page("soprolife", limit=50, directory=directory)["rows"]
+                        if c.observed_identity.person_id == pid), None)
+            if row is not None:
+                engine.confirm_identity("soprolife", row.id, pid, gestor, directory)
+                confirmed += 1
+    print(json.dumps({"conversas_processadas": total, "eventos": len(scripted), "identidades_confirmadas": confirmed}))
     session.close()
     return 0
 

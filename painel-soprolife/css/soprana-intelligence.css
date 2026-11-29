@@ -194,3 +194,24 @@
 #soprana .si-llm-usage > * { margin: 0 0 6px; min-width: 0; }
 #soprana .si-llm-usage h4 { margin: 0; }
 #soprana .si-lab-provider { min-height: 36px; border: 1px solid #c8d3df; border-radius: 8px; padding: 4px 8px; font: inherit; }
+
+/* CONNECT-UX-FINAL — usabilidade: ajuda por aba, indicadores clicáveis, lista OU artigo no celular. */
+#soprana .si-tab-help { margin: -2px 2px 4px; font-size: 13px; color: var(--muted, #6e80a0); }
+#soprana .si-kpi { font: inherit; text-align: left; cursor: pointer; }
+#soprana .si-kpi:hover { border-color: var(--teal, #17b5a5); }
+#soprana .si-back { display: none; font: inherit; font-size: 13px; font-weight: 600; border: 0; background: none;
+  color: var(--teal-dark, #0e9d8e); padding: 4px 0 8px; cursor: pointer; text-align: left; }
+@media (max-width: 1100px) {
+  #soprana .si-back { display: block; }
+  #soprana .si-kb[data-view="list"] .si-col-detail { display: none; }
+  #soprana .si-kb[data-view="detail"] .si-col-list { display: none; }
+}
+@media (max-width: 640px) {
+  #soprana .si-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  #soprana .si-tab { flex: none; }
+  #soprana .si-cats { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  #soprana .si-chip { flex: none; }
+  #soprana .si-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  #soprana .si-kpi { padding: 6px 8px; flex-direction: column; align-items: flex-start; gap: 0; }
+  #soprana .si-kpi span { font-size: 11px; line-height: 1.2; }
+}

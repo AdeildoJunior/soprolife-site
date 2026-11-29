@@ -260,6 +260,11 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 - Demo unificada: `scripts/connect-unified-demo.sh` (PostgreSQL efêmero) +
   `connect-unified-demo-shots.cjs`; seeds sintéticos usam `_composer` e a
   mesma regra de rota da aprovação (`KEYWORD_SEP`).
+- UX final (§3S do contrato): prévia da fila atrás de `M15_CONNECT_INBOX_PREVIEW` (padrão
+  false) e sem texto sensível; telefone compartilhado só aceita a pergunta FIXA
+  `IDENTITY_QUESTION` (nunca texto livre, nunca citar nome); agenda na conversa só pelo funil
+  canônico; ações da caixa seguem `allowedActions` (estado + dono). Teste visual:
+  `scripts/test-connect-ux-final-browser.cjs` contra a demo ao vivo.
 - Demo pelo celular: `scripts/connect-demo-mobile.sh start|status|stop` (tailnet
   only, sem root). `tailscale serve`/`cert` exigem root aqui (usuário não é
   operator); por isso a borda é socat TLS no IP do tailnet. Não registrar nó

@@ -24,7 +24,8 @@ API_PORT=${CONNECT_DEMO_API_PORT:-18016}
 PANEL_PORT=${CONNECT_DEMO_PANEL_PORT:-18766}
 COMMERCIAL_PORT=${CONNECT_DEMO_COMMERCIAL_PORT:-18017}
 PG_PORT=${CONNECT_DEMO_PG_PORT:-55450}
-PG_NAME=connect-unified-demo-pg
+# CONNECT-UX-FINAL — nome configurável: uma 2ª instância (desenvolvimento) não derruba o banco da demo no ar.
+PG_NAME=${CONNECT_DEMO_PG_NAME:-connect-unified-demo-pg}
 # RC-02 — acesso privado: senha aleatória por execução, gravada só na pasta 0700 da demo
 # (ou a definida em CONNECT_DEMO_SENHA). Tudo escuta em 127.0.0.1: só este computador acessa.
 SENHA=${CONNECT_DEMO_SENHA:-}
@@ -72,7 +73,9 @@ export M15_ENV=dev M15_CONNECT_ENABLED=true M15_CONNECT_CONTENT_KEY_ACTIVE=v1 \
        M15_CONNECT_SOPRANA_LLM_PROVIDER=mock M15_CONNECT_OMNICHANNEL_LAB=true \
        M15_COMMERCIAL_LAB_DATABASE_URL="$DB_URL" \
        M15_CONNECT_PIX_LAB=true M15_PIX_LAB_DATABASE_URL="$PIX_URL" M15_PIX_LAB_WORKERS=true \
-       M15_CONNECT_RC_CONTROLS=true
+       M15_CONNECT_RC_CONTROLS=true \
+       M15_CONNECT_INBOX_PREVIEW=true
+# CONNECT-UX-FINAL — prévia da fila LIGADA só na demo sintética (em produção é decisão do controlador).
 # CONNECT-DEMO-MOBILE — servida por HTTPS (Tailscale Serve): cookie de sessão com Secure.
 [ "${CONNECT_DEMO_HTTPS:-0}" = "1" ] && export M15_SESSION_COOKIE_SECURE=true
 

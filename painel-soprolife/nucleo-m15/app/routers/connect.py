@@ -45,7 +45,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.routing import APIRoute
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -489,11 +489,18 @@ def _page(request: Request, db: Session, user: User, tenant: str, query: str | N
                      if visible[c.id] and c.identity.status.value == "confirmed" and c.identity.person_id]
         people = {p["id"]: {"public_code": p["public_code"], "nome": p["nome"]}
                   for p in directory.describe(tenant, confirmed, limit=50)}
+        # CONNECT-UX-FINAL — prévia só com a decisão do controlador ligada (padrão: desligada).
+        previews = engine.inbox_previews(tenant, page["rows"]) if get_settings().connect_inbox_preview else {}
+        itens = []
+        for c in page["rows"]:
+            item = serialize(c, identity_visible=visible[c.id], extras=page["extras"].get(c.id, {}),
+                             person=people.get(c.identity.person_id) if visible[c.id]
+                             and c.identity.status.value == "confirmed" else None)
+            if c.id in previews:
+                item["preview"] = previews[c.id]
+            itens.append(item)
         return {"tenant": tenant, "next_cursor": page["next_cursor"], "counts": page["counts"],
-                "itens": [serialize(c, identity_visible=visible[c.id], extras=page["extras"].get(c.id, {}),
-                                    person=people.get(c.identity.person_id) if visible[c.id]
-                                    and c.identity.status.value == "confirmed" else None)
-                          for c in page["rows"]]}
+                "preview_enabled": bool(get_settings().connect_inbox_preview), "itens": itens}
 
 
 @router.get("/inbox")
@@ -546,8 +553,14 @@ def conversation(conversation_id: str, request: Request, tenant: Tenant = "sopro
         visible = _identity_visible(c, directory)
         from ..connect.learning import describe_refs
         knowledge = describe_refs(db, tenant, [d.source for d in c.drafts if d.source.startswith("kb:")])
-        return {**serialize(c, detail=True, identity_visible=visible, kb=engine.kb, templates=engine.templates,
-                            knowledge=knowledge),
+        out = serialize(c, detail=True, identity_visible=visible, kb=engine.kb, templates=engine.templates,
+                        knowledge=knowledge)
+        # CONNECT-UX-FINAL — autoria humana com o nome do usuário interno (nunca do contato).
+        authors = {m["author"] for m in out["messages"] if m.get("author")}
+        names = dict(db.execute(select(User.id, User.nome).where(User.id.in_(authors))).all()) if authors else {}
+        for m in out["messages"]:
+            m["author_name"] = names.get(m.get("author"))
+        return {**out,
                 "memory": memory,
                 "contact_context": engine.contact_context(tenant, c, directory, identity_visible=visible),
                 "allowed_memory": {k: sorted(v) for k, v in MEMORY_VALUES.items()}}
@@ -678,6 +691,38 @@ def identity(conversation_id: str, payload: Identity, request: Request, tenant: 
         # O motor acaba de validar o mesmo cadastro e recorte.
         return serialize(engine.confirm_identity(_tenant(tenant, user), conversation_id, payload.person_id,
                                                  user.id, CoreDirectory(db)))
+
+
+@router.post("/conversations/{conversation_id}/identity-question")
+def identity_question(conversation_id: str, request: Request, tenant: Tenant = "soprolife",
+                      db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL)),
+                      idempotency_key: UUID | None = Header(default=None)):
+    """CONNECT-UX-FINAL — telefone compartilhado: pergunta NEUTRA de identificação (texto fixo)."""
+    with _locked(request, db) as engine:
+        directory = CoreDirectory(db)
+        msg = engine.ask_identity(_tenant(tenant, user), conversation_id[:36], user.id, directory, idempotency_key)
+        d = engine.delivery(tenant, conversation_id[:36], msg.id)
+        return {"message_id": msg.id, "delivery": d.state if d else None, "simulated": True}
+
+
+class PeopleSearch(BaseModel):
+    q: str = Field(min_length=2, max_length=60)
+
+
+@router.post("/conversations/{conversation_id}/people")
+def people_search(conversation_id: str, payload: PeopleSearch, request: Request, tenant: Tenant = "soprolife",
+                  db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    """CONNECT-UX-FINAL — procurar cadastro EXISTENTE para vincular (nome ou código; termo no corpo).
+
+    Só cadastros elegíveis da marca (mesma regra de `exists`), até 8. Vincular continua sendo
+    `/identity` (ato humano; telefone sugerido ou compartilhado só aceita os próprios candidatos).
+    """
+    with _locked(request, db) as engine:
+        c = engine.get(_tenant(tenant, user), conversation_id[:36])
+        directory = CoreDirectory(db)
+        ids = directory.search(tenant, payload.q, limit=8)
+        return {"itens": directory.describe(tenant, ids, limit=8),
+                "restricted_to_candidates": c.observed_identity.status.value in ("suggested", "ambiguous")}
 
 
 @router.post("/conversations/{conversation_id}/memory")

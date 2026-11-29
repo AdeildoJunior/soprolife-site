@@ -100,8 +100,10 @@ with Session(get_engine()) as db:
           // ocultos enquanto o Connect está desligado (padrão de produção).
           const sections=await page.locator('#lifePanelSoproLife .nav-item:not([hidden])').evaluateAll(
             nodes=>nodes.map(node=>node.dataset.section).sort());
-          assert.deepEqual(await page.locator('#lifePanelSoproLife [data-connect-entry],#lifePanelSoproLife [data-pix-entry]')
-            .evaluateAll(nodes=>nodes.map(node=>node.hidden)),[true,true,true],'Connect desligado: entradas ocultas');
+          // CONNECT-UX-FINAL — grupo "Atendimento" + Connect + Soprana; Pix no menu (sob Financeiro) e na
+          // página do Financeiro; Saúde sob o Núcleo: tudo oculto com o Connect desligado.
+          assert.deepEqual(await page.locator('#lifePanelSoproLife [data-connect-entry],#lifePanelSoproLife [data-pix-entry],#lifePanelSoproLife [data-health-entry]')
+            .evaluateAll(nodes=>nodes.map(node=>node.hidden)),[true,true,true,true,true,true],'Connect desligado: entradas ocultas');
           assert.deepEqual(sections,[
             'central-cadastros','crm','custos-investimentos','documentos','financeiro','fiscal',
             'laudos-espirometria','leads','m15-nucleo','marketing','overview','parcerias',

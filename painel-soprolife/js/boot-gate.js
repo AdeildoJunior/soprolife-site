@@ -275,6 +275,12 @@
     if (section === "laudos-espirometria" && window.SoproReports) await window.SoproReports.ready;
     document.querySelectorAll(".section").forEach(function (el) { el.classList.toggle("active", el === panel); });
     document.querySelectorAll(".nav-item").forEach(function (el) { el.classList.toggle("active", el === button); });
+    // CONNECT-UX-FINAL — subitem (Pix no Financeiro, Saúde no Núcleo): o item-pai fica marcado.
+    var parentSection = button.dataset.parent;
+    document.querySelectorAll(".nav-item").forEach(function (el) {
+      el.classList.toggle("is-parent-active", !!parentSection && el.dataset.section === parentSection);
+    });
+    document.body.dataset.ccSection = section;
     dispatching = true;
     try { if ((!options || options.dispatch !== false) && !alreadyActive && !firstClinical && !firstLegacy && section !== "parcerias-pastore" && section !== "parcerias") button.click(); } finally { dispatching = false; }
     if (section === "parcerias" && (!options || options.dispatch !== false)) await window.SoproPartnerships.show();
@@ -295,6 +301,17 @@
       if (message) message.textContent = "Não foi possível abrir o módulo. Tente novamente.";
     });
   }, true);
+  // CONNECT-UX-FINAL — atalhos dentro das páginas (Financeiro → Pix, trilhas de volta, aba do
+  // Núcleo → Saúde) usam a MESMA navegação autorizada do menu.
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest("[data-go-section]");
+    if (!link) return;
+    event.preventDefault();
+    gate.navegar(link.dataset.goSection).catch(function () {
+      var message = document.getElementById("ccAnnouncement");
+      if (message) message.textContent = "Não foi possível abrir o módulo. Tente novamente.";
+    });
+  });
   document.addEventListener("click", function (event) {
     var shortcut = event.target.closest && event.target.closest("[data-m15-central]");
     if (!shortcut || window.SoproCentral) return;

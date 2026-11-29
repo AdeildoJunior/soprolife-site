@@ -544,6 +544,7 @@
       btn.classList.add("active");
       document.getElementById("m15-nucleo").classList.add("active");
       checkApi();
+      renderTabs();          // CONNECT-UX-FINAL: a aba da Saúde depende de entrada liberada depois do boot
       render();
     });
     return btn;
@@ -774,7 +775,11 @@
     wrap.innerHTML = visible.map(function (t) {
       return '<button class="m15-tab' + (t[0] === state.tab ? " active" : "") +
         '" data-m15-tab="' + t[0] + '">' + t[1] + "</button>";
-    }).join("");
+    }).join("") +
+      // CONNECT-UX-FINAL — Saúde operacional do Connect dentro do Núcleo: aba-atalho, só quando o
+      // servidor liberou a entrada (gestor + monitoramento respondendo).
+      (document.querySelector('.nav-item[data-section="connect-saude"]:not([hidden])')
+        ? '<button class="m15-tab m15-tab-go" type="button" data-go-section="connect-saude">Saúde do Connect</button>' : "");
   }
 
   // ------------------------------------------------------------ renderização
@@ -2553,7 +2558,9 @@
     // rótulo de grupo próprio ("M15 Beta"): o botão é anexado ao final do
     // grupo estático "Sistema" (Automações, Últimos lançamentos), como mais
     // um item administrativo do mesmo grupo, não uma segunda aplicação.
-    nav.appendChild(navButton());
+    // CONNECT-UX-FINAL — a Saúde operacional do Connect é subitem do Núcleo: o item do Núcleo
+    // entra logo ANTES dela (ou no fim do menu, se ela não existir).
+    nav.insertBefore(navButton(), nav.querySelector('.nav-item[data-section="connect-saude"]'));
 
     var main = document.querySelector("main") || document.querySelector(".content");
     var anySection = document.querySelector(".section");

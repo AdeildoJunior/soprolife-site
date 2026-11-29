@@ -248,7 +248,7 @@ class StoreConflict(Exception):
 # Vocabulário fechado da trilha. O que não estiver aqui não vai para audit_logs.
 TRAIL_ACTIONS = frozenset({
     "conversation.opened", "conversation.assigned", "message.in", "message.out",
-    "draft.suggested", "draft.discarded", "memory.set", "identity.confirmed",
+    "draft.suggested", "draft.discarded", "memory.set", "identity.confirmed", "identity.question",
     "contact.erased", "content.viewed", "optout.suppressed", "reply.blocked",
     "retention.purged", "erasure.reapplied", "keys.rotated",
     # CONNECT-02-C — ciclo de vida da entrega (outbox).
@@ -375,6 +375,15 @@ class InMemoryStore:
         out = count_rows([(c.state.value, c.priority, c.assigned_to, c.channel, 1) for c in rows], user_id)
         out["unread"] = sum(1 for c in rows if unread_count(c, self.reads.get((c.id, user_id))))
         out["delivery_attention"] = sum(1 for c in rows if any(d.attention for d in c.deliveries))
+        return out
+
+    def last_messages(self, tenant: str, convs: list[Conversation]) -> dict[str, Message]:
+        """CONNECT-UX-FINAL — última mensagem de cada conversa da página (prévia da fila)."""
+        out = {}
+        for c in convs:
+            live = self.get(tenant, c.id)
+            if live is not None and live.messages:
+                out[c.id] = live.messages[-1]
         return out
 
     def extras(self, tenant: str, ids: list[str], user_id: str | None) -> dict[str, dict]:
@@ -804,6 +813,43 @@ class _SqlTx:
                 .correlate(CC).scalar_subquery())
         return exists().where(CM.conversation_id == CC.id, CM.tenant == CC.tenant, CM.direction == "in",
                               or_(mark.is_(None), CM.at > mark))
+
+    def last_messages(self, tenant: str, convs: list[Conversation]) -> dict[str, Message]:
+        """CONNECT-UX-FINAL — última mensagem de cada conversa da página (prévia da fila).
+
+        Uma consulta só (janela por conversa); mesmas regras de conteúdo de `_to_conversation`:
+        estado do conteúdo, lápide de eliminação, expiração e verificação da cifra.
+        """
+        from sqlalchemy import func, select
+        from ..models import ConnectMessage as CM
+        if not convs:
+            return {}
+        by_id = {c.id: c for c in convs}
+        rn = func.row_number().over(partition_by=CM.conversation_id,
+                                    order_by=(CM.at.desc(), CM.id.desc())).label("rn")
+        sub = select(CM.id, rn).where(CM.tenant == tenant, CM.conversation_id.in_(list(by_id))).subquery()
+        rows = self.s.execute(select(CM).join(sub, sub.c.id == CM.id).where(sub.c.rn == 1)).scalars().all()
+        out = {}
+        for m in rows:
+            c = by_id[m.conversation_id]
+            msg = Message(m.id, m.direction, m.content_type, _aware(m.at), None, _aware(m.expires_at),
+                          m.author_id, m.provider_ref, None, m.reply_draft_id)
+            erased_at = self.erasure((c.tenant, c.channel, c.account_id, c.sender_ref))
+            if m.content_state != "present":
+                msg.cleared = m.content_state
+            elif erased_at and msg.at <= erased_at:
+                msg.cleared = "erased"
+            elif msg.expires_at <= self.now:
+                msg.cleared = "expired"
+            elif m.content_type == "text":
+                try:
+                    text = self.store.unseal(m.content_key_version, m.content_nonce, m.content_ct,
+                                             c.tenant, "message", m.id)
+                    msg.text = UntrustedText(text) if m.direction == "in" else text
+                except ContentUnavailable:
+                    msg.unreadable = True
+            out[m.conversation_id] = msg
+        return out
 
     def extras(self, tenant: str, ids: list[str], user_id: str | None) -> dict[str, dict]:
         """Não lidas e entregas que pedem atenção, só para a página exibida."""

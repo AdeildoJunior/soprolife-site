@@ -148,6 +148,16 @@
   // ------------------------------------------------------------------ esqueleto
   var TABS = [["kb", "Conhecimento"], ["facts", "Fatos verificados"], ["lab", "Laboratório"], ["learning", "Aprendizado"],
               ["persona", "Persona"], ["feedback", "Retornos"], ["sources", "Fontes e provedores"]];
+  // CONNECT-UX-FINAL — uma linha que diz para que serve cada aba (avaliação humana: abas ambíguas).
+  var TAB_HELP = {
+    kb: "Artigos que a Soprana usa para sugerir respostas. Só versão publicada e dentro da validade vale no atendimento.",
+    facts: "Dados operacionais conferidos (serviços, unidades, horários, pagamentos). O texto cita o fato; uma pessoa confirma o valor.",
+    lab: "Teste uma pergunta como se fosse um contato. Nada é gravado e nada vai para o atendimento.",
+    learning: "Sinais vindos da caixa (sugestões corrigidas pela equipe) para a equipe editorial revisar.",
+    persona: "Tom e limites da Soprana por marca.",
+    feedback: "Retornos sobre a base (falta resposta, desatualizado). Quem revisa é outra pessoa.",
+    sources: "Fontes canônicas e provedores de redação (somente simulados nesta etapa).",
+  };
 
   function shell() {
     var r = root();
@@ -173,6 +183,7 @@
         brand),
       el("div", { class: "si-kpis", "aria-label": "Resumo" }),
       tabs,
+      el("p", { class: "si-tab-help" }),
       el("p", { class: "si-status", role: "status", "aria-live": "polite" }),
       el("div", { class: "si-body" })));
   }
@@ -188,8 +199,11 @@
     box.textContent = "";
     [["published", "Publicados", o.published], ["pending", "Em revisão", o.pending_review],
      ["expired", "Validade vencida", o.expired], ["feedback", "Retornos novos", o.feedback_new]].forEach(function (k) {
-      box.appendChild(el("div", { class: "si-kpi", "data-kpi": k[0] }, el("strong", { text: String(k[2]) }),
-                         el("span", { text: k[1] })));
+      // CONNECT-UX-FINAL — indicador clicável leva à aba onde se resolve.
+      var target = k[0] === "feedback" ? "feedback" : "kb";
+      box.appendChild(el("button", { type: "button", class: "si-kpi", "data-kpi": k[0], title: "Abrir " + (target === "kb" ? "Conhecimento" : "Retornos"),
+                                     onclick: function () { state.tab = target; draw(); } },
+                         el("strong", { text: String(k[2]) }), el("span", { text: k[1] })));
     });
   }
 
@@ -197,6 +211,10 @@
     Array.prototype.forEach.call(root().querySelectorAll(".si-tab"), function (b) {
       b.setAttribute("aria-selected", String(b.dataset.tab === state.tab));
     });
+    var help = $(".si-tab-help");
+    if (help) help.textContent = TAB_HELP[state.tab] || "";
+    var active = root().querySelector('.si-tab[aria-selected="true"]');
+    if (active && active.scrollIntoView && window.innerWidth <= 640) active.scrollIntoView({ block: "nearest", inline: "nearest" });
     var body = $(".si-body");
     body.textContent = "";
     body.dataset.tab = state.tab;
@@ -239,13 +257,18 @@
           onclick: function () { state.selected = null; state.editing = { mode: "create" }; draw(); } }) : null),
       cats, list);
     var pane = el("div", { class: "si-col si-col-detail" });
+    // CONNECT-UX-FINAL — no celular, lista OU artigo (o artigo não fica escondido no fim da lista).
+    var focused = !!(state.editing || state.detail);
+    if (focused) pane.appendChild(el("button", { type: "button", class: "si-back", "data-act": "back-to-list", text: "← Voltar à lista",
+      onclick: function () { state.editing = null; state.detail = null; state.selected = null; draw(); } }));
     if (state.editing) pane.appendChild(articleForm());
     else if (state.detail) pane.appendChild(articleDetail(state.detail));
     else pane.appendChild(el("div", { class: "si-empty si-hint" },
       el("strong", { text: "Selecione um artigo" }),
       el("p", { text: "Só versões publicadas e dentro da validade são usadas pela Soprana. Preço, horário e endereço " +
                       "nunca entram como texto: a resposta descreve a política e uma pessoa confirma o valor." })));
-    body.appendChild(el("div", { class: "si-kb" }, side, pane));
+    body.appendChild(el("div", { class: "si-kb", "data-view": focused ? "detail" : "list" }, side, pane));
+    if (focused && window.innerWidth <= 1100 && pane.scrollIntoView) pane.scrollIntoView({ block: "start" });
     if (typing) { search.focus(); try { search.setSelectionRange(typing.start, typing.end); } catch (e) {} }
   }
 
