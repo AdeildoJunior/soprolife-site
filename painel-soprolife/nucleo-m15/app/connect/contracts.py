@@ -164,7 +164,7 @@ class OutboundMessage:
     account_id: str
     sender_ref: str
     text: str = field(repr=False)
-    approved_by: str        # user_id humano; obrigatório — não existe envio automático
+    approved_by: str | None  # ausência de autor só é permitida na autonomia simulada
     conversation_id: str
     # CONNECT-02-C — chave de idempotência do PROVEDOR (id do item do outbox):
     # a mesma chave nunca gera duas entregas num provedor que a respeite.
@@ -174,6 +174,7 @@ class OutboundMessage:
     recipient: TransientIdentity | None = field(default=None, repr=False)
     template: "TemplateSend | None" = field(default=None, repr=False)
     correlation: str | None = None
+    autonomous: bool = False
 
 
 @dataclass(frozen=True)

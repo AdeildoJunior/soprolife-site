@@ -36,7 +36,7 @@ def test_migration_aditiva_reversivel_sem_backfill_e_sem_apagar_evidencia(tmp_pa
     # Custos analíticos (0b90ea2): a nova head preserva a cadeia EEG/MIR.
     # WhatsApp: new additive head, existing fiscal/EEG chain unchanged.
     # CONNECT-02-A: head aditiva (tabelas connect_*), cadeia abaixo intacta.
-    assert script.get_heads() == ["c281128rcsec"]
+    assert script.get_heads() == ["c291129auto"]
     assert script.get_revision("c271127llm").down_revision == "c271127sec"
     assert script.get_revision("c271127skb").down_revision == "c271127spi"
     assert script.get_revision("c271127spi").down_revision == "c271127pst"

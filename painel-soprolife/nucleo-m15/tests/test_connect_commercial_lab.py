@@ -164,8 +164,9 @@ def test_direct_commercial_flow_concurrency_and_canonical_agenda(lab, monkeypatc
         interactions = db.scalars(select(Interaction).where(Interaction.followup_id == recovery)).all()
         assert [(i.canal, i.resultado) for i in interactions] == [("instagram", "connect_simulado")]
     today = clock[0].astimezone(TZ).date().isoformat()
+    received_day = (clock[0] - timedelta(hours=3)).astimezone(TZ).date().isoformat()
     metric = api.get(BASE + "/commercial/soprolife/metrics", headers=admin,
-                     params={"start": today, "end": today}).json()
+                     params={"start": received_day, "end": today}).json()
     assert any(group["canal"] == "instagram" and group["unidade"] == "barra"
                and group["agendados"] >= 1 and group["cancelados"] >= 1 for group in metric["grupos"])
     assert api.get(path.replace("soprolife", "eeglife"), headers=operator).status_code == 403
@@ -189,8 +190,9 @@ def test_eeg_uses_its_own_reservation_and_metrics_scope(lab):
         assert db.get(CommercialLink, cid).eeg_exam_id == booking["exam_id"]
         assert not db.scalar(select(SpirometryExam.id).where(SpirometryExam.lead_id == lead))
     day = clock[0].astimezone(TZ).date().isoformat()
+    received_day = (clock[0] - timedelta(hours=3)).astimezone(TZ).date().isoformat()
     groups = api.get(BASE + "/commercial/eeglife/metrics", headers=admin,
-                     params={"start": day, "end": day}).json()["grupos"]
+                     params={"start": received_day, "end": day}).json()["grupos"]
     assert [(group["canal"], group["unidade"]) for group in groups] == [("instagram", "outra")]
     command(api, path, admin, "cancel", reason="horario")
     with Session(database) as db:

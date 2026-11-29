@@ -9,7 +9,7 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização: 2026-11-28 (CONNECT-RC-FINAL; candidata local com EXTERNAL-READINESS, ensaios RESILIENCE e HOTFIX-413; base produtiva `77c8a5f` com o proxy corrigido).
+Última atualização em 2026-11-29 com a autonomia simulada da Soprana sobre CONNECT-RC-FINAL. A base produtiva registrada é `77c8a5f` com HOTFIX-413.
 
 ## Hotfix HTTP 413 da assinatura externa — 28/11/2026
 
@@ -71,7 +71,7 @@ com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
 `M15_ENV=prod`), transporte Graph inalcançável
 (`activation.AUTHORIZED_UP_TO="simulated"`), LLM `off`
 (`LLM_AUTHORIZED={"mock"}`), laboratórios omnicanal/comercial desligados,
-histórico de coexistência offline. Head Alembic única `c281128rcsec`; esquemas
+histórico de coexistência offline. Head Alembic única `c291129auto`; esquemas
 de laboratório (`omni_*`, `connect_commercial_*`) fora do Alembic. Contrato
 completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 (§3A–§3L). Skill: `soprolife-connect`.
@@ -79,7 +79,10 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Núcleo** (`nucleo-m15/app/connect/`): contrato canônico, adaptadores
   (simulado, Cloud API com transporte simulado, Direct/chat de laboratório),
   motor com estados, handoff, identidade só por ato humano (telefone
-  compartilhado ⇒ candidato explícito), saída só por humano atribuído.
+  compartilhado ⇒ candidato explícito), saída por humano atribuído por padrão.
+  A [autonomia restrita](CONNECT_SOPRANA_AUTONOMY.md) é opcional no laboratório
+  PostgreSQL, com política por marca/canal/intenção, revisão da fonte no
+  transporte e pausa própria. Portões reais seguem fechados.
   Receptor `/integrations/whatsapp/*` (`w141126wa`) intocado.
 - **Persistência:** tabelas `connect_*`, conteúdo só cifrado (AES-256-GCM,
   AAD marca/classe/id), supressões e lápides permanentes, expurgo, rotação e

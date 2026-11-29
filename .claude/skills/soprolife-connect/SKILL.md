@@ -1,14 +1,14 @@
 ---
 name: soprolife-connect
-description: Use em qualquer mudança no SoproLife Connect (app/connect/, rotas /connect/*) ou em integração de WhatsApp, Instagram ou chat do site com o Núcleo M15 — contrato de canais, identidade por telefone, Soprana, saída só humana, LGPD e bloqueios da Meta.
+description: Use em qualquer mudança no SoproLife Connect (app/connect/, rotas /connect/*) ou em integração de WhatsApp, Instagram ou chat do site com o Núcleo M15 — contrato de canais, identidade por telefone, Soprana, autonomia simulada, LGPD e bloqueios da Meta.
 ---
 
 # Skill: SoproLife Connect
 
 ## Objetivo
 Evoluir a plataforma omnichannel própria do Centro de Comando Life sem quebrar
-o receptor WhatsApp existente, sem duplicar entidades e sem nenhum disparo
-automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
+o receptor WhatsApp existente e reutilizar as entidades canônicas. Contrato
+vigente em `docs/SOPROLIFE_CONNECT.md`.
 
 ## Antes de mexer
 1. Ler `docs/SOPROLIFE_CONNECT.md` e a seção Connect do contexto mestre.
@@ -87,8 +87,11 @@ automático. Contrato vigente: `docs/SOPROLIFE_CONNECT.md`.
 1. **Receptor WhatsApp intocado.** `/integrations/whatsapp/*` e `w141126wa`
    continuam descartando conteúdo; mudar isso exige política de armazenamento
    aprovada por escrito.
-2. **Nada sai sem humano.** Envio exige conversa `human_active` atribuída ao
-   mesmo usuário. Soprana só gera rascunho de entrada `approved`.
+2. **Saída humana por padrão.** O fluxo manual exige conversa `human_active`
+   atribuída ao mesmo usuário. A única autonomia é a simulação PostgreSQL
+   documentada em `docs/CONNECT_SOPRANA_AUTONOMY.md`, desligada por padrão,
+   autorizada por política com revisão e revalidada sob trava no transporte.
+   O outbox identifica a origem da Soprana sem forjar autor humano.
 3. **Mensagem nunca cria pessoa.** Uma correspondência é `suggested`; telefone
    compartilhado é `ambiguous`; `confirmed` só por ato humano sobre pessoa existente.
 4. **Bloqueio vence.** Opt-out, `nao_contatar`, consentimento `revogado`,

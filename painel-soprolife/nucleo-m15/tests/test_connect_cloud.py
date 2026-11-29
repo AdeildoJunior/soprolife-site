@@ -754,7 +754,7 @@ def test_migration_is_additive_reversible_and_refuses_to_drop_evidence(tmp_path,
     command.upgrade(cfg, "head")
     command.check(cfg)
     after = {c["name"] for c in inspect(eng).get_columns("connect_outbox")}
-    assert after - before == {"provider_status", "provider_status_at", "provider_error", "template_ref"}
+    assert after - before == {"provider_status", "provider_status_at", "provider_error", "template_ref", "autonomy"}
     command.downgrade(cfg, "c271127obx")
     assert {c["name"] for c in inspect(eng).get_columns("connect_outbox")} == before
     command.upgrade(cfg, "head")

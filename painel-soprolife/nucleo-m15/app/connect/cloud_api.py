@@ -642,8 +642,13 @@ class CloudApiAdapter:
 
     def send(self, message: OutboundMessage) -> SendResult:
         from .activation import assert_stage
-        if not message.approved_by:
+        if bool(message.approved_by) == message.autonomous or (
+            message.autonomous and (not self.simulated or type(self.transport) is not SimulatedGraph)
+        ):
             return SendResult(False, blocked_reason="human_approval_required")
+        if message.autonomous:
+            from .send_guard import require_send_lock
+            require_send_lock(required=True)
         num = self.numbers.get(message.account_id)
         if num is None or num.tenant != message.tenant or message.channel != Channel.WHATSAPP:
             return SendResult(False, blocked_reason="account_not_registered")

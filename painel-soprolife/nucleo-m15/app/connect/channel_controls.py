@@ -66,16 +66,20 @@ class ChannelControls:
     def verify_callback(self, db, account, peer):
         if self.mode(db, account) == "paused":
             raise ChannelClosed
-        self._take(account, (("peer", peer, PEER_REQUESTS_PER_MINUTE),))
+        self._take("|".join(_scope(account).values()), (("peer", peer, PEER_REQUESTS_PER_MINUTE),))
 
     def take_verified_callback(self, account):
-        self._take(account, (("callback", "", CALLBACKS_PER_MINUTE),))
+        self._take("|".join(_scope(account).values()), (("callback", "", CALLBACKS_PER_MINUTE),))
 
     def take_send(self, account, sender_ref):
-        self._take(account, (("send", "", SENDS_PER_MINUTE), ("pair", sender_ref, PAIR_SENDS_PER_MINUTE)))
+        self._take("|".join(_scope(account).values()),
+                   (("send", "", SENDS_PER_MINUTE), ("pair", sender_ref, PAIR_SENDS_PER_MINUTE)))
 
-    def _take(self, account, limits):
-        scope = "|".join(_scope(account).values())
+    def take_autonomy(self, tenant, channel, maximum, urgent):
+        kind = "autonomy_urgent" if urgent else "autonomy"
+        self._take(f"{tenant}|{channel}|soprana", ((kind, "", maximum),))
+
+    def _take(self, scope, limits):
         # Reserva independente para que um 403, retry ou queda não devolva a cota.
         with self.engine.begin() as db:
             db.execute(text("SET LOCAL lock_timeout = '3s'"))

@@ -4,6 +4,10 @@ Plataforma própria de comunicação omnichannel do Centro de Comando Life,
 integrada ao Núcleo M15, sobre APIs oficiais da Meta. Este documento é o
 contrato vigente; o relatório da missão fica fora do Git.
 
+**Autonomia Soprana (2026-11-29).** Ver [contrato e operação simulada](CONNECT_SOPRANA_AUTONOMY.md)
+para a exceção restrita e opcional à saída humana descrita nas etapas históricas abaixo.
+O head desta etapa é `c291129auto` e os portões de ativação externa continuam fechados.
+
 **Estado em 2026-11-27 (CONNECT-02-A):** simulação desligada por padrão
 (`M15_CONNECT_ENABLED=false`), recusada com `M15_ENV=prod`, agora com
 **persistência** em tabelas próprias `connect_*` (migration aditiva
@@ -930,7 +934,7 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
 | Conteúdo de saúde em mensagens (dado sensível, art. 11) | limite de 2000 caracteres, AES-256-GCM em repouso, expiração na leitura e expurgo em lotes, eliminação com lápide, dump sem texto claro | política aprovada pelo controlador, prazos de produção, agendamento do expurgo e custódia de chave (KMS/arquivo 0600 fora do Git) antes de uso real |
 | Telefone compartilhado | `ambiguous` transfere e impede saída até confirmação de candidato elegível | validação operacional da relação da pessoa com o número em uso real |
 | Injeção de instruções | `UntrustedText`, regras fixas, flag + handoff | guarda antes/depois do LLM (CONNECT-04) |
-| Resposta automática indevida / diagnóstico | nada sai sem humano; base aprovada | revisão médica da base; logs de aprovação |
+| Resposta automática indevida / diagnóstico | saída humana por padrão, com exceção administrativa simulada de classificador e conteúdo restritos | revisão médica da base e auditoria de autorização |
 | Opt-out / revogação | supressão persistente por remetente/conta (append-only), bloqueio imediato e sinal para registrar na marca | registro humano auditado na fonte canônica da marca |
 | Vazamento entre marcas | `tenant` obrigatório, 404 cruzado, pseudônimo distinto por tenant | RBAC granular por marca |
 | Dados para modelos/MCP externos | nenhum envio; MCP Meta só metadados de conta | DPA/base legal antes de LLM externo |

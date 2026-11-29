@@ -4152,7 +4152,7 @@ CONNECT_PROVIDER_STATUS = "('accepted','sent','delivered','read','failed')"
 
 
 class ConnectOutbox(Base):
-    """Entrega de uma resposta aprovada por humano. Sem texto: o conteúdo é o da
+    """Entrega com autorização humana ou de autonomia simulada. Sem texto: o conteúdo é o da
     mensagem (cifrado em `connect_messages`). `id` é a chave de idempotência
     enviada ao provedor; `message_id` é único, então uma mensagem tem no máximo
     uma entrega."""
@@ -4170,6 +4170,8 @@ class ConnectOutbox(Base):
         CheckConstraint("state <> 'sent' OR provider_ref IS NOT NULL", name="sent_has_ref"),
         CheckConstraint(f"provider_status IS NULL OR provider_status IN {CONNECT_PROVIDER_STATUS}",
                         name="provider_status"),
+        CheckConstraint("(author_id IS NULL) = (autonomy IS NOT NULL) "
+                        "AND (autonomy IS NULL OR template_ref IS NULL)", name="authorization"),
         Index("ix_connect_outbox_due", "state", "next_attempt_at"),
         Index("ix_connect_outbox_conversation", "conversation_id"),
         Index("ix_connect_outbox_provider_ref", "provider_ref"),
@@ -4178,7 +4180,8 @@ class ConnectOutbox(Base):
     tenant: Mapped[str] = mapped_column(String(20), nullable=False)
     conversation_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
     message_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
-    author_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    author_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    autonomy: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     state: Mapped[str] = mapped_column(String(12), nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     reconcile_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -4251,6 +4254,21 @@ class ConnectChannelQuota(Base):
     bucket: Mapped[str] = mapped_column(String(64), primary_key=True)
     expires: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class ConnectAutonomyPolicy(Base):
+    """Configuração revisada por marca e canal. Sem texto de conversas."""
+
+    __tablename__ = "connect_autonomy_policy"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+    )
+
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(12), primary_key=True)
+    revision: Mapped[str] = mapped_column(String(32), nullable=False)
+    policy: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 
 class ConnectPendingStatus(Base):

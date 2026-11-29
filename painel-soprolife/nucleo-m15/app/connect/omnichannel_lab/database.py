@@ -2,6 +2,7 @@
 import secrets
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from . import ChannelCodec, PROFILES, SITES, Refused
 from ..adapters import AdapterError
@@ -87,14 +88,24 @@ class Transport(ChannelCodec):
         with db.begin():
             active = None
             if message.channel == Channel.WEBCHAT:
-                active = query(db, """SELECT cookie FROM omni_session WHERE origin=:origin
-                    AND sender=:sender AND closed_at IS NULL AND expires>clock_timestamp() FOR SHARE""", origin=message.account_id,
-                    sender=message.sender_ref).first()
+                # O ingresso pode estar com a sessão de chat travada enquanto espera
+                # a conversa que o despachante já travou. Adiar antes de aceitar.
+                try:
+                    with db.begin_nested():
+                        active = query(db, """SELECT cookie FROM omni_session WHERE origin=:origin
+                            AND sender=:sender AND closed_at IS NULL AND expires>clock_timestamp() FOR SHARE NOWAIT""",
+                            origin=message.account_id, sender=message.sender_ref).first()
+                except DBAPIError as exc:
+                    if getattr(exc.orig, "sqlstate", None) != "55P03":
+                        raise
+                    return SendResult(False, blocked_reason="chat_session_busy", retryable=True)
             row = query(db, """SELECT o.state AS delivery_state, c.state, c.last_inbound_at FROM connect_conversations c
                 JOIN connect_outbox o ON o.conversation_id=c.id AND o.tenant=c.tenant
-                WHERE o.id=:delivery AND o.author_id=:author AND c.id=:cid AND c.tenant=:tenant
+                WHERE o.id=:delivery AND o.author_id IS NOT DISTINCT FROM :author
+                AND (o.autonomy IS NOT NULL)=:autonomous AND c.id=:cid AND c.tenant=:tenant
                 AND c.channel=:channel AND c.account_id=:account AND c.sender_ref=:sender""", delivery=message.idempotency_key, author=message.approved_by,
-                cid=message.conversation_id, tenant=message.tenant, channel=message.channel.value,
+                autonomous=message.autonomous, cid=message.conversation_id, tenant=message.tenant,
+                channel=message.channel.value,
                 account=message.account_id, sender=message.sender_ref).first()
             if not row:
                 return SendResult(False, blocked_reason="approval_required")
