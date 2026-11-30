@@ -739,6 +739,22 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
   teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
 
+## 3X. Extrator local do histórico do iPhone (CONNECT-HISTORY-EXTRACTOR)
+
+- `painel-soprolife/tools/whatsapp-history-extractor/extract.py` (standalone, Windows/Fedora, offline):
+  senha por `getpass`; `iphone_backup_decrypt==0.12.0` (MIT, auditado: sem rede, leitura binária do
+  backup) decifra SÓ `ChatStorage.sqlite` (domínio `%net.whatsapp.%`) para pasta temporária 0700,
+  sobrescrita e apagada no fim; banco aberto `mode=ro`. Esquema iOS conforme WhatsApp-Chat-Exporter
+  (MIT; não é dependência). Só conversas individuais, só texto, janela (padrão 180 d), CPF/números
+  longos mascarados, sem nomes (salvo `--manter-nomes`), dedup por `ZSTANZAID` + hash; seleção manual;
+  JSON `soprolife.whatsapp-history.v1` 0600, recusado dentro da pasta do backup.
+- `app/connect/history_import.py`: `plan` (revisão sem texto, número mascarado) → `Review(approved,
+  reviewer)` → `to_changes` (formato do webhook `history`, fases 0/1/2, blocos de 200) →
+  `history_lab.capture` (fila cifrada, dedup por id `ios:<stanza>`, bloqueios). Recusa prod. Histórico
+  não alimenta Soprana nem aprendizado. Guia: `docs/CONNECT_HISTORY_EXTRACTOR_GUIA.md`.
+- Limite: id `ios:` não coincide com WAMID da Cloud API; histórico oficial e extraído do mesmo período
+  podem duplicar entre si — escolher UMA fonte por número.
+
 ## 3W. Ferramentas, intérprete e confirmação vinculada (CONNECT-SOPRANA-TOOLS)
 
 - Novas consultas (rotas existentes, papel da rota): exames de espirometria (`/espirometrias`), exames sem

@@ -198,6 +198,9 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Ensaios (RC-02):** `tests/test_connect_rc02_drills.py` e
   `scripts/connect-rc-drill.sh`; rollback para código anterior ao RC-SECURITY
   ignora a pausa por canal — fechar por flag antes.
+- **Extrator do histórico do iPhone (CONNECT-HISTORY-EXTRACTOR):** ferramenta local
+  `tools/whatsapp-history-extractor` (só ChatStorage.sqlite, senha local, backup só leitura, seleção
+  manual, minimização) + `history_import` (revisão por conversa → fila cifrada do history_lab). §3X.
 - **Ferramentas do copiloto (CONNECT-SOPRANA-TOOLS):** exames, laudos, relatórios, CRM, financeiro
   (leitura, papel da rota); minimização de campos sensíveis; atalhos para registros; contexto e
   esclarecimento; confirmação por token HMAC de uso único vinculado à ação exata

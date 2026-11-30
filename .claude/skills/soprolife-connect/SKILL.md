@@ -83,6 +83,8 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - `app/routers/connect.py` — API com RBAC existente e `can_access_eeg`.
 - `fixtures/connect/knowledge-base.json` — base FICTÍCIA (não é aprovação real).
 
+- Histórico do iPhone (§3X): só pelo extrator local + revisão por conversa; nunca ler outro arquivo do
+  backup, nunca mudar a criptografia do aparelho, nunca enviar a LLM; uma fonte de histórico por número.
 - Copiloto (§3W): escrita só via `confirm` com token HMAC da ação exata; nova escrita = incluir em
   `WRITE_PATHS` com revisão; nunca preparo clínico/financeiro/fiscal/Pix; intérprete LLM só `mock`.
 - `app/connect/copilot.py` — copiloto interno (§3V): só rotas existentes com a credencial do usuário;
