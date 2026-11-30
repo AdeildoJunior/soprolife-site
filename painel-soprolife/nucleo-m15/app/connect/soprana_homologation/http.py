@@ -58,16 +58,28 @@ class Review(Input):
         return self
 
 
-def create_app(lab: Lab, port: int):
+def create_app(lab: Lab, port: int, *, public_origin: str | None = None, entry_key: str | None = None):
+    """`public_origin` (https://<nó do tailnet>:<porta>) só existe atrás da borda TLS da demo;
+    por ele o cookie só sai com a chave de entrada da execução (`/?k=`), nunca de graça."""
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     host = f"127.0.0.1:{port}"
-    origin = "http://" + host
+    origins = {host: "http://" + host}
+    if public_origin:
+        if not (public_origin.startswith("https://") and entry_key and len(entry_key) >= 32):
+            raise ValueError("origem publica exige https e chave de entrada")
+        origins[public_origin.removeprefix("https://")] = public_origin
     access = secrets.token_urlsafe(32)
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
-        if request.headers.get("host") != host:
+        req_host = request.headers.get("host")
+        if req_host not in origins:
             return JSONResponse({"detail": "host_local_requerido"}, status_code=403)
+        origin = origins[req_host]
+        if req_host != host and request.url.path == "/" and not secrets.compare_digest(
+                request.query_params.get("k", "").encode(), entry_key.encode()):
+            if not secrets.compare_digest(request.cookies.get(COOKIE, "").encode(), access.encode()):
+                return JSONResponse({"detail": "chave_de_entrada_requerida"}, status_code=403)
         if request.url.path.startswith("/api/"):
             if (not secrets.compare_digest(request.cookies.get(COOKIE, "").encode(), access.encode())
                     or request.headers.get("x-soprana-lab") != "1"):
@@ -99,10 +111,11 @@ def create_app(lab: Lab, port: int):
         app.add_exception_handler(error, domain_error)
 
     @app.get("/")
-    def home():
+    def home(request: Request):
         response = FileResponse(ASSETS / "index.html")
-        # Loopback HTTP. O cookie é aleatório por execução, HttpOnly e SameSite Strict.
-        response.set_cookie(COOKIE, access, httponly=True, samesite="strict")
+        # Cookie aleatório por execução, HttpOnly e SameSite Strict (Secure pela borda TLS).
+        response.set_cookie(COOKIE, access, httponly=True, samesite="strict",
+                            secure=request.headers.get("host") != host)
         return response
 
     @app.get("/lab.css")

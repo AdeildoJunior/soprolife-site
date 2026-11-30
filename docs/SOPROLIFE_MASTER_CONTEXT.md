@@ -198,6 +198,12 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Ensaios (RC-02):** `tests/test_connect_rc02_drills.py` e
   `scripts/connect-rc-drill.sh`; rollback para código anterior ao RC-SECURITY
   ignora a pausa por canal — fechar por flag antes.
+- **Conhecimento e capacidades (CONNECT-SOPRANA-KNOWLEDGE):** `GET /connect/knowledge/readiness`
+  (gestor) — contas teste/7192/1775 independentes (variáveis próprias, sem liberar etapa), janela única
+  de 24 h do histórico da coexistência (`M15_CONNECT_COEXISTENCE_ONBOARDED_AT`, importação segue
+  recusada) e mapa de capacidades da Soprana sobre 16 módulos reaproveitando rotas/MCP/papéis
+  (clínico/financeiro/fiscal = nunca). Laboratório conversacional acessível pela demo do tailnet
+  (porta 10444, chave de entrada por execução). Contrato §3U.
 - **Consolidação (CONNECT-CONSOLIDATION-FINAL):** UX-FINAL + autonomia restrita do Codex
   (`2d6d54f`, head `c291129auto`, só simulação, nasce pausada) + laboratório de homologação
   (`320b03f`, isolado em loopback). Autoria `soprana_auto` para entrega com autonomia; aba

@@ -739,6 +739,25 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
   teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
 
+## 3U. Conhecimento, contas e capacidades da Soprana (CONNECT-SOPRANA-KNOWLEDGE)
+
+- `app/connect/knowledge_map.py` + `GET /connect/knowledge/readiness` (gestor; só códigos/booleanos):
+  - **Transição de contas**: teste Meta, 7192 e 1775 com variáveis próprias
+    (`M15_CONNECT_CLOUD_TEST_*`, `..._PILOT_*`, `..._PROD_*`); exige WABA, `phone_number_id` e número
+    exibido distintos (a WABA de teste da Meta pode coincidir), sufixos 7192/1775 conferidos. A etapa
+    ativa segue em `M15_CONNECT_WHATSAPP_CLOUD_STAGE`; `AUTHORIZED_UP_TO` continua `simulated`.
+  - **Janela do histórico**: `M15_CONNECT_COEXISTENCE_ONBOARDED_AT` abre a janela única de 24 h
+    (estados `not_onboarded/open/closing(≤6 h)/expired/requested`); `ready_to_request` só sem bloqueios —
+    hoje sempre falso (`HISTORY_IMPORT_ENABLED=False`, etapa do piloto não liberada). Nada é pedido à Meta.
+  - **Capacidades**: 16 módulos do Centro de Comando → rotas EXISTENTES, papel mínimo, modo da Soprana
+    (`consulta`/`rascunho`/`nunca`), quem aprova e classe de dado. Clínico, financeiro e fiscal = `nunca`.
+    Ferramentas MCP referenciadas só as do MCP local read-only. Teste garante que toda rota existe.
+- Conhecimento institucional: segue o fluxo existente (fonte obrigatória, `canonical_ref`, revisão
+  médica no clínico, proposta escrita do zero e apagada ao decidir). Sem duplicação de base.
+- Laboratório conversacional: `--public-origin https://<nó>:10444` + `SOPRANA_LAB_ENTRY_KEY` (ambiente,
+  nunca argv); pela borda, o cookie só sai com `/?k=<chave da execução>`, `Secure`; loopback inalterado.
+  A demo móvel sobe o laboratório e a borda TLS 10444 (tailnet only) junto com o painel.
+
 ## 3T. Consolidação final (CONNECT-CONSOLIDATION-FINAL)
 
 - UX-FINAL (`dec03be`) + autonomia restrita (`2d6d54f`) + laboratório de homologação (`320b03f`).

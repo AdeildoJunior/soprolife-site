@@ -62,7 +62,10 @@ def disposable_database():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=18925)
+    parser.add_argument("--public-origin", help="https://<nó do tailnet>:<porta> atrás da borda TLS da demo")
     args = parser.parse_args()
+    # A chave de entrada vem do ambiente (arquivo 0600 da demo), nunca de argv.
+    entry_key = os.environ.pop("SOPRANA_LAB_ENTRY_KEY", None)
     if not 1024 <= args.port <= 65535:
         parser.error("porta fora do intervalo permitido")
     for name in tuple(os.environ):
@@ -71,7 +74,7 @@ def main():
     Settings.model_config["env_file"] = None
     get_settings.cache_clear()
     with disposable_database() as database:
-        app = create_app(Lab(database), args.port)
+        app = create_app(Lab(database), args.port, public_origin=args.public_origin, entry_key=entry_key)
         uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False, limit_concurrency=24,
                     proxy_headers=False)
 

@@ -215,3 +215,10 @@
   #soprana .si-kpi { padding: 6px 8px; flex-direction: column; align-items: flex-start; gap: 0; }
   #soprana .si-kpi span { font-size: 11px; line-height: 1.2; }
 }
+
+/* CONNECT-SOPRANA-KNOWLEDGE — prontidão (contas, janela de 24 h, capacidades). */
+.si-readiness { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line, #d9e2ec); border-radius: 10px; }
+.si-readiness summary { cursor: pointer; font-weight: 600; }
+.si-readiness-accounts { margin: 8px 0; padding-left: 18px; }
+.si-readiness-caps { margin: 8px 0; padding: 0; list-style: none; font-size: .85rem; }
+.si-readiness-caps li { padding: 5px 0; border-top: 1px solid var(--line, #e5ebf1); overflow-wrap: anywhere; }

@@ -438,6 +438,13 @@ def configure_channel(channel: str, account_id: str, payload: ChannelMode, reque
     return {"mode": payload.mode, "tenant": account.tenant, "channel": channel}
 
 
+@router.get("/knowledge/readiness")
+def knowledge_readiness(user: User = Depends(require_role(ROLE_GESTOR))):
+    """Contas (teste/7192/1775), janela de 24 h do histórico e mapa de capacidades — só códigos."""
+    from ..connect.knowledge_map import readiness
+    return readiness(get_settings())
+
+
 @router.get("/rc/pilot-7192")
 def preflight_pilot(db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):
     return pilot_readiness(get_settings(), db)

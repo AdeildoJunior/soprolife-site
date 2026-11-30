@@ -807,6 +807,33 @@
                   fora_expediente: "Fora do expediente", urgencia: "Urgência (mensagem fixa)" };
   var MODES = { desligado: "Desligado", assistido: "Assistido (humano aprova)", automatico_restrito: "Automático restrito" };
   function aapi(path, opts) { return m15().api(tq("/connect/autonomy" + path), opts); }
+  var STAGES = { meta_test_number: "Teste Meta", pilot_business_7192: "Piloto 7192", production_1775: "Produção 1775" };
+  var WINDOW = { not_onboarded: "coexistência ainda não feita", open: "janela aberta", closing: "janela fechando",
+    expired: "janela perdida (exige novo onboarding)", requested: "histórico pedido" };
+  var SOPRANA = { consulta: "consulta", rascunho: "rascunho para humano", nunca: "nunca (transfere)" };
+  // Prontidão (CONNECT-SOPRANA-KNOWLEDGE): contas, janela de 24 h e capacidades — só códigos, nunca identificadores.
+  function drawReadiness(box, a) {
+    if (a.readiness === undefined) {
+      a.readiness = null;
+      m15().api("/connect/knowledge/readiness").then(function (r) { a.readiness = r; draw(); })
+        .catch(function () { a.readiness = false; draw(); });
+      return;
+    }
+    if (!a.readiness) return;
+    var r = a.readiness, w = r.history_window;
+    var det = el("details", { class: "si-readiness", "data-readiness": "" }, el("summary", { text: "Prontidão: contas, histórico e capacidades" }));
+    det.appendChild(el("ul", { class: "si-readiness-accounts" }, r.transition.accounts.map(function (x) {
+      return el("li", { "data-stage": x.stage, text: STAGES[x.stage] + ": " + (x.configured ? "configurada" : "pendente (" + x.problem + ")") +
+        " · " + (x.build_authorized ? "liberada" : "bloqueada neste build") }); })));
+    det.appendChild(el("p", { class: "si-hint", "data-history-window": w.state, text: "Histórico oficial (24 h da coexistência): " +
+      WINDOW[w.state] + (w.remaining_minutes != null ? " · " + w.remaining_minutes + " min" : "") +
+      (w.blocks.length ? " · bloqueios: " + w.blocks.join(", ") : "") }));
+    det.appendChild(el("ul", { class: "si-readiness-caps" }, r.capabilities.modules.map(function (c) {
+      return el("li", { "data-module": c.module }, el("strong", { text: c.label }),
+        el("span", { text: " — " + SOPRANA[c.soprana] + " · " + c.approval })); })));
+    det.appendChild(el("ul", { class: "si-hint" }, r.capabilities.principles.map(function (t) { return el("li", { text: t }); })));
+    box.appendChild(det);
+  }
   function drawAutonomy(body) {
     var a = state.autonomy || (state.autonomy = { channel: "whatsapp" });
     var box = el("div", { class: "si-autonomy" });
@@ -829,6 +856,7 @@
         draw(); });
       return;
     }
+    drawReadiness(box, a);
     if (!(m15().can && m15().can("admin"))) { box.appendChild(el("p", { class: "si-hint", text: "Configuração: somente admin." })); return; }
     if (!a.policy) { aapi("/policy/" + a.channel).then(function (r) { a.policy = r.policy; a.revision = r.revision; draw(); })
       .catch(function (err) { announce(errorText(err), "error"); }); return; }

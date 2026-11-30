@@ -83,6 +83,9 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - `app/routers/connect.py` — API com RBAC existente e `can_access_eeg`.
 - `fixtures/connect/knowledge-base.json` — base FICTÍCIA (não é aprovação real).
 
+- `app/connect/knowledge_map.py` — contas teste/7192/1775, janela de 24 h do histórico e mapa de
+  capacidades (§3U). Toda capacidade nova reaproveita rota existente; clínico/financeiro/fiscal = `nunca`.
+
 ## Regra permanente de testes e economia (CONNECT-CONSOLIDATION-FINAL)
 - Rodar SOMENTE os testes diretamente afetados pela mudança.
 - Conferir a coleta antes de executar (`pytest --collect-only -q <arquivos>`): nenhum diretório solto.

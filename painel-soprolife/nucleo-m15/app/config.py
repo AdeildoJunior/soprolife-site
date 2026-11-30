@@ -12,6 +12,7 @@ import secrets
 import stat
 from decimal import Decimal
 from functools import lru_cache
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -128,6 +129,13 @@ class Settings(BaseSettings):
     connect_cloud_pilot_display_phone: SecretStr | None = None
     connect_cloud_pilot_recipients: SecretStr | None = None
     connect_cloud_template_registry: Path | None = None
+    # CONNECT-SOPRANA-KNOWLEDGE — conta de produção 1775 (independente do teste e
+    # do 7192) e o instante do onboarding de coexistência do 7192, que abre a
+    # janela única de 24 h para pedir o histórico oficial. Só leitura/prontidão.
+    connect_cloud_prod_waba_id: str | None = None
+    connect_cloud_prod_phone_number_id: str | None = None
+    connect_cloud_prod_display_phone: SecretStr | None = None
+    connect_coexistence_onboarded_at: datetime | None = None
     # CONNECT-03-B — transporte real (cliente HTTP da Graph) e número de TESTE
     # da Meta. Desligado: `simulated`. Mesmo com `graph_http`, a etapa
     # `meta_test_number` é recusada enquanto activation.AUTHORIZED_UP_TO não a
