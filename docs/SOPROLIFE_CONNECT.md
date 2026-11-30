@@ -739,6 +739,30 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
   teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
 
+## 3W. Ferramentas, intérprete e confirmação vinculada (CONNECT-SOPRANA-TOOLS)
+
+- Novas consultas (rotas existentes, papel da rota): exames de espirometria (`/espirometrias`), exames sem
+  laudo (`/laudos/exames?somente_sem_laudo=true`), relatório de laudos por período (`/laudos/estatisticas`),
+  EEG (`/eeg/exames`), histórico e indicadores do CRM, linha do tempo da pessoa
+  (`/crm/pacientes/{id}/timeline`), lançamentos e repasses (gestor). 503 = "módulo desligado".
+- Minimização: chaves sensíveis (CPF, telefone, e-mail, endereço, nascimento, observações, conclusões,
+  textos clínicos, segredos) saem da resposta; listas ≤ 10. Atalhos: `records` (id, rótulo, seção) →
+  "Usar na próxima pergunta" e "Abrir no painel".
+- Confirmação vinculada: todo preparo volta com `token` HMAC (chave derivada de `M15_AUTH_SECRET`)
+  sobre usuário, método, rota, corpo, campos exigidos e opções; 10 min; uso único (memória do processo).
+  `POST /connect/soprana/copilot/confirm {token, fill}` recusa outro usuário, token adulterado/expirado/
+  reusado, campo a mais/a menos e opção fora da lista; rotas de escrita permitidas: `/followups`,
+  `/crm/contatos`, `/connect/soprana/articles`. Executa com a credencial do usuário.
+  Novo preparo: registrar contato no CRM (resultado escolhido pelo humano).
+- Contexto: o cliente envia `last_tool` e os registros mostrados; "o primeiro", "dele", "e os de hoje?"
+  usam esse contexto; um único registro em foco vale para ferramentas de pessoa; empate de ferramentas
+  de módulos diferentes ⇒ `clarify`; referência ambígua ⇒ `clarify_records`.
+- Intérprete: `M15_CONNECT_SOPRANA_COPILOT_INTERPRETER=local` (padrão) | `mock`; `external` é recusado
+  (`llm.LLM_AUTHORIZED`) e cai no local com `copilot_interpreter_blocked`. O LLM só recebe a pergunta
+  mascarada (dígitos/e-mails) + esquemas de ferramentas e devolve `{tool, args}` validado contra o
+  esquema; inválido ⇒ fallback local. Nenhum dado de registro vai ao provedor.
+- Sem preparo clínico, financeiro, fiscal, Pix ou de usuários.
+
 ## 3V. Copiloto interno da Soprana (CONNECT-SOPRANA-COPILOT)
 
 - Dois contextos: **externo** (atendimento a contatos — só conhecimento publicado e os modos de §3U,

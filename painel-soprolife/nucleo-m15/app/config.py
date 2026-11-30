@@ -160,6 +160,9 @@ class Settings(BaseSettings):
     # (servidor no próprio host) e `external` ficam PREPARADOS e bloqueados até
     # etapa autorizada (ver app/connect/llm.py: LLM_AUTHORIZED).
     connect_soprana_llm_provider: Literal["off", "mock", "local", "external"] = "off"
+    # CONNECT-SOPRANA-TOOLS — intérprete do copiloto interno. `local` = roteador determinístico;
+    # LLM só escolhe ferramenta/argumentos estruturados e só `mock` está autorizado (reais bloqueados).
+    connect_soprana_copilot_interpreter: Literal["local", "mock", "external"] = "local"
     connect_soprana_llm_max_output_tokens: int = Field(default=400, ge=50, le=2000)
     connect_soprana_llm_max_input_tokens: int = Field(default=4000, ge=500, le=20000)
     connect_soprana_llm_daily_tokens: int = Field(default=200000, ge=0, le=10_000_000)

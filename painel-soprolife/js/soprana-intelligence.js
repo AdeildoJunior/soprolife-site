@@ -157,7 +157,7 @@
     persona: "Tom e limites da Soprana por marca.",
     feedback: "Retornos sobre a base (falta resposta, desatualizado). Quem revisa é outra pessoa.",
     sources: "Fontes canônicas e provedores de redação (somente simulados nesta etapa).",
-    copilot: "Copiloto interno: pergunte sobre indicadores, agenda, CRM, retornos e financeiro. Usa só as SUAS permissões; ações são preparadas e só gravam quando você confirma.",
+    copilot: "Copiloto interno: pergunte sobre indicadores, agenda, CRM, exames, laudos, relatórios e financeiro. Usa só as SUAS permissões; ações são preparadas e só gravam quando você confirma.",
     autonomy: "Respostas automáticas restritas da Soprana (só simulação): por canal e intenção, com artigo publicado. Nasce pausada; admin configura, gestor acompanha.",
   };
 
@@ -808,7 +808,7 @@
                   fora_expediente: "Fora do expediente", urgencia: "Urgência (mensagem fixa)" };
   var MODES = { desligado: "Desligado", assistido: "Assistido (humano aprova)", automatico_restrito: "Automático restrito" };
   function aapi(path, opts) { return m15().api(tq("/connect/autonomy" + path), opts); }
-  // CONNECT-SOPRANA-COPILOT — copiloto interno (permissões do próprio usuário; nada grava sem confirmar).
+  // CONNECT-SOPRANA-COPILOT/TOOLS — copiloto interno (permissões do próprio usuário; grava só a ação exata confirmada).
   var LABELS = ["nome", "name", "titulo", "title", "public_code", "status", "fila", "due_date", "data", "total"];
   function scalarLines(obj, deep) {
     var out = [];
@@ -824,13 +824,33 @@
     var list = Array.isArray(data) ? data : (data.itens || data.items || null);
     var box = el("div", { class: "si-cop-data" });
     scalarLines(Array.isArray(data) ? {} : data, true).forEach(function (t) { box.appendChild(el("div", { class: "si-hint", text: t })); });
-    if (list) box.appendChild(el("ul", null, list.slice(0, 10).map(function (it) {
+    if (list && !list.some(function (it) { return it && it.id; })) box.appendChild(el("ul", null, list.slice(0, 10).map(function (it) {
       var parts = LABELS.filter(function (k) { return it && it[k] != null && typeof it[k] !== "object"; })
         .map(function (k) { return String(it[k]); });
-      var li = el("li", { text: parts.join(" · ") || scalarLines(it).slice(0, 3).join(" · ") });
-      if (it && it.id) li.appendChild(el("code", { class: "si-cop-id", text: " " + it.id }));
-      return li; })));
+      return el("li", { text: parts.join(" · ") || scalarLines(it).slice(0, 3).join(" · ") }); })));
     return box;
+  }
+  function ask(q, extra) {
+    var c = state.copilot, last = c.log[c.log.length - 1], ctx = { last_tool: last && last.r.tool || null, records: [] };
+    if (c.focus) ctx.records = [c.focus];
+    else if (last && last.r.records) ctx.records = last.r.records.map(function (r) { return { id: r.id, label: r.label }; });
+    var body = Object.assign({ question: q, context: ctx }, extra || {});
+    return post("/copilot", body).then(function (r) { c.log.push({ q: q, r: r }); c.draft = ""; c.focus = null; draw(); })
+      .catch(function (err) { announce(errorText(err), "error"); });
+  }
+  function drawRecords(entry) {
+    var recs = entry.r.records || [];
+    if (!recs.length) return null;
+    return el("ul", { class: "si-cop-records" }, recs.map(function (rec, i) {
+      return el("li", { "data-record": rec.id }, el("span", { text: (i + 1) + ". " + rec.label }),
+        el("button", { type: "button", class: "si-ghost", "data-act": "copilot-use", text: "Usar na próxima pergunta",
+          onclick: function () { state.copilot.focus = { id: rec.id, label: rec.label }; announce(rec.label + " selecionado."); draw(); } }),
+        el("button", { type: "button", class: "si-ghost", "data-act": "copilot-open", text: "Abrir no painel",
+          onclick: function () {
+            if (!window.SoproBootGate) return;
+            window.SoproBootGate.navegar(rec.section).catch(function () { announce("Seção indisponível para seu usuário.", "error"); });
+          } }));
+    }));
   }
   function drawAction(entry) {
     var act = entry.action, inputs = {};
@@ -838,17 +858,20 @@
     card.appendChild(el("strong", { text: act.label }));
     if (act.body && act.body.body) card.appendChild(el("pre", { class: "si-cop-draft", text: act.body.body }));
     (act.requires || []).forEach(function (k) {
-      inputs[k] = el("input", { type: "text", "data-requires": k, "aria-label": k,
-        placeholder: k === "slug" ? "identificador do artigo (ex.: preparo-exame)" : "id da pessoa (use “buscar <nome>”)" });
-      card.appendChild(el("label", { class: "si-hint", text: k === "slug" ? "Identificador" : "Pessoa" }, inputs[k]));
+      var choices = (act.choices || {})[k];
+      inputs[k] = choices ? el("select", { "data-requires": k, "aria-label": k },
+          [el("option", { value: "", text: "— escolha —" })].concat(choices.map(function (x) { return el("option", { value: x, text: x.replace(/_/g, " ") }); })))
+        : el("input", { type: "text", "data-requires": k, "aria-label": k,
+            placeholder: k === "slug" ? "identificador do artigo (ex.: preparo-exame)" : "id da pessoa (use “buscar <nome>”)" });
+      card.appendChild(el("label", { class: "si-hint", text: k === "slug" ? "Identificador" : k === "resultado" ? "Resultado" : "Pessoa" }, inputs[k]));
     });
     if (entry.done) { card.appendChild(el("p", { class: "si-hint", "data-confirmed": "", text: entry.done })); return card; }
     card.appendChild(el("div", { class: "si-actions" },
       el("button", { type: "button", class: "si-primary", "data-act": "copilot-confirm", text: "Confirmar e gravar", onclick: function () {
-        var body = Object.assign({}, act.body);
-        for (var k in inputs) { if (!inputs[k].value.trim()) { announce("Preencha: " + k, "error"); return; } body[k] = inputs[k].value.trim(); }
-        m15().api(act.path, { method: act.method, body: JSON.stringify(body) })
-          .then(function () { entry.done = "Gravado por você (confirmação humana)."; draw(); })
+        var fill = {};
+        for (var k in inputs) { if (!inputs[k].value.trim()) { announce("Preencha: " + k, "error"); return; } fill[k] = inputs[k].value.trim(); }
+        post("/copilot/confirm", { token: act.token, fill: fill })
+          .then(function (r) { entry.done = r.answer; draw(); })
           .catch(function (err) { announce(errorText(err), "error"); });
       } }),
       el("button", { type: "button", class: "si-ghost", text: "Descartar", onclick: function () {
@@ -862,19 +885,27 @@
     c.log.forEach(function (e) {
       log.appendChild(el("div", { class: "si-cop-q", text: e.q }));
       var a = el("div", { class: "si-cop-a", "data-tool": e.r.tool || "" }, el("p", { text: e.r.answer }));
+      if (e.r.clarify) a.appendChild(el("div", { class: "si-actions" }, e.r.clarify.map(function (o) {
+        return el("button", { type: "button", class: "si-ghost", "data-clarify": o.tool, text: o.label,
+          onclick: function () { ask(e.q, { tool: o.tool }); } }); })));
+      if (e.r.clarify_records) a.appendChild(el("div", { class: "si-actions" }, e.r.clarify_records.map(function (rec) {
+        return el("button", { type: "button", class: "si-ghost", "data-clarify-record": rec.id, text: rec.label,
+          onclick: function () { c.focus = { id: rec.id, label: rec.label }; ask(e.q); } }); })));
       if (e.r.sources) a.appendChild(el("p", { class: "si-hint", text: "Fontes: " + e.r.sources.join(", ") }));
       var d = drawData(e.r.data); if (d) a.appendChild(d);
+      var rr = drawRecords(e); if (rr) a.appendChild(rr);
       if (e.r.action) { e.action = e.r.action; a.appendChild(drawAction(e)); }
+      if (e.r.interpreter) a.appendChild(el("p", { class: "si-cop-via", text: "via " + e.r.interpreter +
+        (e.r.interpreter_note ? " · " + e.r.interpreter_note : "") }));
       log.appendChild(a);
     });
+    if (c.focus) log.appendChild(el("p", { class: "si-hint", "data-focus": c.focus.id, text: "Próxima pergunta sobre: " + c.focus.label }));
     var input = el("input", { type: "text", class: "si-cop-input", maxlength: "300", "aria-label": "Pergunte ao copiloto",
-      placeholder: "Ex.: retornos atrasados · resumo geral · buscar Paciente 001 · rascunho sobre EEG",
+      placeholder: "Ex.: exames sem laudo · retornos atrasados · buscar Paciente 001 · relatório de laudos do mês",
       oninput: function () { c.draft = input.value; } });
     input.value = c.draft || "";               // o recarregamento da central não apaga o que foi digitado
     var form = el("form", { class: "si-cop-form", onsubmit: function (ev) {
-      ev.preventDefault(); var q = input.value.trim(); if (q.length < 2) return;
-      post("/copilot", { question: q }).then(function (r) { c.log.push({ q: q, r: r }); c.draft = ""; draw(); })
-        .catch(function (err) { announce(errorText(err), "error"); });
+      ev.preventDefault(); var q = input.value.trim(); if (q.length >= 2) ask(q);
     } }, input, el("button", { type: "submit", class: "si-primary", text: "Perguntar" }));
     box.appendChild(log); box.appendChild(form); body.appendChild(box);
   }

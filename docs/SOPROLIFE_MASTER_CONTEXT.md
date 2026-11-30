@@ -198,6 +198,11 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Ensaios (RC-02):** `tests/test_connect_rc02_drills.py` e
   `scripts/connect-rc-drill.sh`; rollback para código anterior ao RC-SECURITY
   ignora a pausa por canal — fechar por flag antes.
+- **Ferramentas do copiloto (CONNECT-SOPRANA-TOOLS):** exames, laudos, relatórios, CRM, financeiro
+  (leitura, papel da rota); minimização de campos sensíveis; atalhos para registros; contexto e
+  esclarecimento; confirmação por token HMAC de uso único vinculado à ação exata
+  (`/connect/soprana/copilot/confirm`); intérprete LLM estruturado só `mock` (reais bloqueados) com
+  fallback local. Contrato §3W.
 - **Copiloto interno (CONNECT-SOPRANA-COPILOT):** aba "Copiloto" + `POST /connect/soprana/copilot`;
   ferramentas executam rotas existentes com a credencial do próprio funcionário (nunca mais que o
   painel); consultas só leitura; ações apenas preparadas e gravadas por confirmação humana; rascunho

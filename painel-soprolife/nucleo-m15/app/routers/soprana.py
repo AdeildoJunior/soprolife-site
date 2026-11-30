@@ -399,22 +399,59 @@ def metrics(tenant: Tenant = "soprolife", days: int = Query(default=30, ge=1, le
 
 # ------------------------------------------------------------------ copiloto interno (CONNECT-SOPRANA-COPILOT)
 
+class CopilotRecord(BaseModel):
+    id: str = Field(max_length=64)
+    label: str = Field(max_length=80)
+
+
+class CopilotContext(BaseModel):
+    last_tool: str | None = Field(default=None, max_length=40)
+    records: list[CopilotRecord] = Field(default_factory=list, max_length=10)
+
+
 class CopilotAsk(BaseModel):
     question: str = Field(min_length=2, max_length=300)
+    context: CopilotContext | None = None
+    tool: str | None = Field(default=None, max_length=40)       # escolha do usuário num esclarecimento
+
+
+class CopilotConfirm(BaseModel):
+    token: str = Field(max_length=8000)
+    fill: dict[str, str] = Field(default_factory=dict, max_length=4)
 
 
 @router.get("/copilot/tools")
 def copilot_tools(user: User = Depends(READ)):
-    from ..connect.copilot import tools_for
-    from ..security import user_effective_roles
-    return {"context": "interno", "tools": tools_for(set(user_effective_roles(user)))}
+    from ..connect.copilot import interpreter_for, tools_for
+    interp, note = interpreter_for(get_settings())
+    return {"context": "interno", "interpreter": interp.name, "interpreter_note": note,
+            "tools": tools_for(set(user_effective_roles(user)))}
+
+
+def _copilot(request: Request, tenant: str, user: User):
+    from ..connect.copilot import Copilot, interpreter_for
+    s = get_settings()
+    interp, note = interpreter_for(s)
+    return Copilot(request.app, request.headers, tenant=tenant, user_id=user.id, secret=s.resolved_auth_secret(),
+                   interpreter=interp, note=note)
 
 
 @router.post("/copilot")
-async def copilot_ask(payload: CopilotAsk, request: Request, tenant: Tenant = "soprolife", user: User = Depends(READ)):
+async def copilot_ask(payload: CopilotAsk, request: Request, tenant: Tenant = "soprolife", user: User = Depends(READ),
+                      db: Session = Depends(get_db)):
     """Copiloto do funcionário: cada ferramenta chama a API existente com a credencial DESTE usuário.
 
-    Sem escrita: ações são só preparadas para confirmação humana no painel."""
-    from ..connect.copilot import Copilot
+    Sem escrita: ações voltam preparadas e assinadas para confirmação humana."""
+    ctx = payload.context.model_dump() if payload.context else None
     t = _tenant(tenant, user)
-    return await Copilot(request.app, request.headers, tenant=t).ask(payload.question)
+    db.close()                     # as rotas reaproveitadas abrem a própria sessão; nada fica preso aqui
+    return await _copilot(request, t, user).ask(payload.question, ctx, payload.tool)
+
+
+@router.post("/copilot/confirm")
+async def copilot_confirm(payload: CopilotConfirm, request: Request, tenant: Tenant = "soprolife",
+                          user: User = Depends(READ), db: Session = Depends(get_db)):
+    """Executa SÓ a ação exata assinada para este usuário, com os campos que o humano preencheu."""
+    t = _tenant(tenant, user)
+    db.close()
+    return await _copilot(request, t, user).confirm(payload.token, payload.fill)
