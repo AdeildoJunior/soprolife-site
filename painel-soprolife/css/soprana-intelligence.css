@@ -222,3 +222,16 @@
 .si-readiness-accounts { margin: 8px 0; padding-left: 18px; }
 .si-readiness-caps { margin: 8px 0; padding: 0; list-style: none; font-size: .85rem; }
 .si-readiness-caps li { padding: 5px 0; border-top: 1px solid var(--line, #e5ebf1); overflow-wrap: anywhere; }
+
+/* CONNECT-SOPRANA-COPILOT — copiloto interno. */
+.si-copilot { display: flex; flex-direction: column; gap: 10px; }
+.si-cop-log { display: flex; flex-direction: column; gap: 8px; }
+.si-cop-q { align-self: flex-end; max-width: 85%; padding: 8px 12px; border-radius: 12px; background: #0f2a44; color: #fff; overflow-wrap: anywhere; }
+.si-cop-a { max-width: 100%; padding: 8px 12px; border-radius: 12px; background: #f1f5f9; overflow-wrap: anywhere; }
+.si-cop-a ul { margin: 6px 0 0; padding-left: 18px; }
+.si-cop-id { font-size: .75rem; opacity: .7; }
+.si-cop-action { margin-top: 8px; padding: 8px; border: 1px dashed #0d9488; border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
+.si-cop-draft { white-space: pre-wrap; max-height: 220px; overflow: auto; font: inherit; font-size: .85rem; margin: 0; }
+.si-cop-action label { display: flex; flex-direction: column; gap: 2px; }
+.si-cop-form { display: flex; gap: 8px; position: sticky; bottom: 0; background: inherit; padding: 6px 0; }
+.si-cop-input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 10px; font: inherit; }

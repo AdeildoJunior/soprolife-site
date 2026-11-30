@@ -739,6 +739,26 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
   teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
 
+## 3V. Copiloto interno da Soprana (CONNECT-SOPRANA-COPILOT)
+
+- Dois contextos: **externo** (atendimento a contatos — só conhecimento publicado e os modos de §3U,
+  código inalterado) e **interno** (`app/connect/copilot.py`, funcionário autenticado).
+- `POST /connect/soprana/copilot` (operacional+) e `GET /connect/soprana/copilot/tools`. Cada
+  ferramenta chama uma rota EXISTENTE em processo (ASGI) repassando só `Authorization`, `Cookie` e
+  `X-CSRF-Token` do próprio usuário: RBAC, marca, auditoria e recusas são as da rota. Sem credencial,
+  papel ou atalho próprio.
+- Ferramentas `consulta` (GET ou POST de busca allowlisted: `/pessoas/busca`, `/connect/soprana/articles/search`):
+  resumo, pendências, agenda (`/consultas`), retornos (`/followups/fila`), CRM, funil, atendimento,
+  financeiro (`/financeiro/lucro/painel`, gestor; período do mês/ano/mês passado), busca de pessoa.
+  Qualquer outra escrita levanta `copilot_write_forbidden` antes da chamada.
+- Ferramentas `preparar` não gravam: devolvem `{method, path, body, requires}`; o painel mostra e só o
+  clique "Confirmar e gravar" do humano chama a rota de escrita com a sessão dele. Preparos: retorno
+  (`POST /followups`) e rascunho institucional (`POST /connect/soprana/articles`, que segue para revisão).
+- Rascunho institucional usa SÓ versões publicadas e vigentes (cita `kb:slug@vN`); sem fonte ⇒ recusa
+  ("Não redijo sem fonte"). Financeiro, fiscal, clínico, usuários e Pix não têm ferramenta de preparo.
+- Linguagem natural: roteador determinístico em português (sem LLM). Respostas limitadas a 10 itens.
+- UI: aba "Copiloto" na Soprana Intelligence (texto digitado sobrevive ao recarregamento da central).
+
 ## 3U. Conhecimento, contas e capacidades da Soprana (CONNECT-SOPRANA-KNOWLEDGE)
 
 - `app/connect/knowledge_map.py` + `GET /connect/knowledge/readiness` (gestor; só códigos/booleanos):

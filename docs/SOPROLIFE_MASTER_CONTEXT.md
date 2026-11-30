@@ -198,6 +198,10 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Ensaios (RC-02):** `tests/test_connect_rc02_drills.py` e
   `scripts/connect-rc-drill.sh`; rollback para código anterior ao RC-SECURITY
   ignora a pausa por canal — fechar por flag antes.
+- **Copiloto interno (CONNECT-SOPRANA-COPILOT):** aba "Copiloto" + `POST /connect/soprana/copilot`;
+  ferramentas executam rotas existentes com a credencial do próprio funcionário (nunca mais que o
+  painel); consultas só leitura; ações apenas preparadas e gravadas por confirmação humana; rascunho
+  institucional só de conteúdo publicado. Atendimento externo segue restrito. Contrato §3V.
 - **Conhecimento e capacidades (CONNECT-SOPRANA-KNOWLEDGE):** `GET /connect/knowledge/readiness`
   (gestor) — contas teste/7192/1775 independentes (variáveis próprias, sem liberar etapa), janela única
   de 24 h do histórico da coexistência (`M15_CONNECT_COEXISTENCE_ONBOARDED_AT`, importação segue

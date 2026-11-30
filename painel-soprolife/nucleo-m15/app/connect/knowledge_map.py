@@ -162,7 +162,13 @@ PRINCIPLES = (
 
 
 def capabilities() -> dict:
-    return {"modules": [{**c.__dict__, "routes": list(c.routes)} for c in CAPABILITIES],
+    from .copilot import TOOLS
+    return {"contexts": {
+                "externo": "Atendimento a contatos: só conhecimento publicado e os modos desta tabela.",
+                "interno": "Copiloto do funcionário: ferramentas abaixo, com as permissões de quem está logado; "
+                           "nada é gravado sem confirmação humana."},
+            "copilot_tools": [{"name": t.name, "module": t.module, "kind": t.kind, "role": t.role} for t in TOOLS],
+            "modules": [{**c.__dict__, "routes": list(c.routes)} for c in CAPABILITIES],
             "principles": list(PRINCIPLES),
             "gaps": [{"module": c.module, "gap": c.gap} for c in CAPABILITIES if c.gap]}
 

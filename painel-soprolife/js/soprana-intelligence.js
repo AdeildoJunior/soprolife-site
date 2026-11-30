@@ -147,7 +147,7 @@
 
   // ------------------------------------------------------------------ esqueleto
   var TABS = [["kb", "Conhecimento"], ["facts", "Fatos verificados"], ["lab", "Laboratório"], ["learning", "Aprendizado"],
-              ["persona", "Persona"], ["feedback", "Retornos"], ["autonomy", "Autonomia"], ["sources", "Fontes e provedores"]];
+              ["persona", "Persona"], ["feedback", "Retornos"], ["autonomy", "Autonomia"], ["copilot", "Copiloto"], ["sources", "Fontes e provedores"]];
   // CONNECT-UX-FINAL — uma linha que diz para que serve cada aba (avaliação humana: abas ambíguas).
   var TAB_HELP = {
     kb: "Artigos que a Soprana usa para sugerir respostas. Só versão publicada e dentro da validade vale no atendimento.",
@@ -157,6 +157,7 @@
     persona: "Tom e limites da Soprana por marca.",
     feedback: "Retornos sobre a base (falta resposta, desatualizado). Quem revisa é outra pessoa.",
     sources: "Fontes canônicas e provedores de redação (somente simulados nesta etapa).",
+    copilot: "Copiloto interno: pergunte sobre indicadores, agenda, CRM, retornos e financeiro. Usa só as SUAS permissões; ações são preparadas e só gravam quando você confirma.",
     autonomy: "Respostas automáticas restritas da Soprana (só simulação): por canal e intenção, com artigo publicado. Nasce pausada; admin configura, gestor acompanha.",
   };
 
@@ -220,7 +221,7 @@
     body.textContent = "";
     body.dataset.tab = state.tab;
     ({ kb: drawKb, facts: drawFacts, lab: drawLab, learning: drawLearning, persona: drawPersona,
-       feedback: drawFeedback, sources: drawSources, autonomy: drawAutonomy })[state.tab](body);
+       feedback: drawFeedback, sources: drawSources, autonomy: drawAutonomy, copilot: drawCopilot })[state.tab](body);
   }
 
   // ------------------------------------------------------------------ Conhecimento
@@ -807,6 +808,76 @@
                   fora_expediente: "Fora do expediente", urgencia: "Urgência (mensagem fixa)" };
   var MODES = { desligado: "Desligado", assistido: "Assistido (humano aprova)", automatico_restrito: "Automático restrito" };
   function aapi(path, opts) { return m15().api(tq("/connect/autonomy" + path), opts); }
+  // CONNECT-SOPRANA-COPILOT — copiloto interno (permissões do próprio usuário; nada grava sem confirmar).
+  var LABELS = ["nome", "name", "titulo", "title", "public_code", "status", "fila", "due_date", "data", "total"];
+  function scalarLines(obj, deep) {
+    var out = [];
+    Object.keys(obj || {}).forEach(function (k) {
+      var v = obj[k], label = k.replace(/_/g, " ");
+      if (v !== null && typeof v !== "object") out.push(label + ": " + v);
+      else if (deep && v && !Array.isArray(v)) scalarLines(v).forEach(function (t) { out.push(label + " › " + t); });
+    });
+    return out.slice(0, 16);
+  }
+  function drawData(data) {
+    if (!data || typeof data !== "object") return null;
+    var list = Array.isArray(data) ? data : (data.itens || data.items || null);
+    var box = el("div", { class: "si-cop-data" });
+    scalarLines(Array.isArray(data) ? {} : data, true).forEach(function (t) { box.appendChild(el("div", { class: "si-hint", text: t })); });
+    if (list) box.appendChild(el("ul", null, list.slice(0, 10).map(function (it) {
+      var parts = LABELS.filter(function (k) { return it && it[k] != null && typeof it[k] !== "object"; })
+        .map(function (k) { return String(it[k]); });
+      var li = el("li", { text: parts.join(" · ") || scalarLines(it).slice(0, 3).join(" · ") });
+      if (it && it.id) li.appendChild(el("code", { class: "si-cop-id", text: " " + it.id }));
+      return li; })));
+    return box;
+  }
+  function drawAction(entry) {
+    var act = entry.action, inputs = {};
+    var card = el("div", { class: "si-cop-action", "data-action": act.path });
+    card.appendChild(el("strong", { text: act.label }));
+    if (act.body && act.body.body) card.appendChild(el("pre", { class: "si-cop-draft", text: act.body.body }));
+    (act.requires || []).forEach(function (k) {
+      inputs[k] = el("input", { type: "text", "data-requires": k, "aria-label": k,
+        placeholder: k === "slug" ? "identificador do artigo (ex.: preparo-exame)" : "id da pessoa (use “buscar <nome>”)" });
+      card.appendChild(el("label", { class: "si-hint", text: k === "slug" ? "Identificador" : "Pessoa" }, inputs[k]));
+    });
+    if (entry.done) { card.appendChild(el("p", { class: "si-hint", "data-confirmed": "", text: entry.done })); return card; }
+    card.appendChild(el("div", { class: "si-actions" },
+      el("button", { type: "button", class: "si-primary", "data-act": "copilot-confirm", text: "Confirmar e gravar", onclick: function () {
+        var body = Object.assign({}, act.body);
+        for (var k in inputs) { if (!inputs[k].value.trim()) { announce("Preencha: " + k, "error"); return; } body[k] = inputs[k].value.trim(); }
+        m15().api(act.path, { method: act.method, body: JSON.stringify(body) })
+          .then(function () { entry.done = "Gravado por você (confirmação humana)."; draw(); })
+          .catch(function (err) { announce(errorText(err), "error"); });
+      } }),
+      el("button", { type: "button", class: "si-ghost", text: "Descartar", onclick: function () {
+        entry.done = "Descartado. Nada foi gravado."; draw(); } })));
+    return card;
+  }
+  function drawCopilot(body) {
+    var c = state.copilot || (state.copilot = { log: [] });
+    var box = el("div", { class: "si-copilot" });
+    var log = el("div", { class: "si-cop-log", "aria-live": "polite" });
+    c.log.forEach(function (e) {
+      log.appendChild(el("div", { class: "si-cop-q", text: e.q }));
+      var a = el("div", { class: "si-cop-a", "data-tool": e.r.tool || "" }, el("p", { text: e.r.answer }));
+      if (e.r.sources) a.appendChild(el("p", { class: "si-hint", text: "Fontes: " + e.r.sources.join(", ") }));
+      var d = drawData(e.r.data); if (d) a.appendChild(d);
+      if (e.r.action) { e.action = e.r.action; a.appendChild(drawAction(e)); }
+      log.appendChild(a);
+    });
+    var input = el("input", { type: "text", class: "si-cop-input", maxlength: "300", "aria-label": "Pergunte ao copiloto",
+      placeholder: "Ex.: retornos atrasados · resumo geral · buscar Paciente 001 · rascunho sobre EEG",
+      oninput: function () { c.draft = input.value; } });
+    input.value = c.draft || "";               // o recarregamento da central não apaga o que foi digitado
+    var form = el("form", { class: "si-cop-form", onsubmit: function (ev) {
+      ev.preventDefault(); var q = input.value.trim(); if (q.length < 2) return;
+      post("/copilot", { question: q }).then(function (r) { c.log.push({ q: q, r: r }); c.draft = ""; draw(); })
+        .catch(function (err) { announce(errorText(err), "error"); });
+    } }, input, el("button", { type: "submit", class: "si-primary", text: "Perguntar" }));
+    box.appendChild(log); box.appendChild(form); body.appendChild(box);
+  }
   var STAGES = { meta_test_number: "Teste Meta", pilot_business_7192: "Piloto 7192", production_1775: "Produção 1775" };
   var WINDOW = { not_onboarded: "coexistência ainda não feita", open: "janela aberta", closing: "janela fechando",
     expired: "janela perdida (exige novo onboarding)", requested: "histórico pedido" };

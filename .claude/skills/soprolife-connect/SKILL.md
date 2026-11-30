@@ -83,6 +83,8 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - `app/routers/connect.py` — API com RBAC existente e `can_access_eeg`.
 - `fixtures/connect/knowledge-base.json` — base FICTÍCIA (não é aprovação real).
 
+- `app/connect/copilot.py` — copiloto interno (§3V): só rotas existentes com a credencial do usuário;
+  nunca escreve (preparo + confirmação humana); nada de ferramenta para financeiro/fiscal/clínico/Pix de escrita.
 - `app/connect/knowledge_map.py` — contas teste/7192/1775, janela de 24 h do histórico e mapa de
   capacidades (§3U). Toda capacidade nova reaproveita rota existente; clínico/financeiro/fiscal = `nunca`.
 

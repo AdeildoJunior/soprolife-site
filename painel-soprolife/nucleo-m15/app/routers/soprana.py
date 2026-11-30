@@ -395,3 +395,26 @@ def metrics(tenant: Tenant = "soprolife", days: int = Query(default=30, ge=1, le
     from ..connect.learning import metrics as compute
     t = _tenant(tenant, user)
     return _run(db, lambda b: compute(db, t, days=days))
+
+
+# ------------------------------------------------------------------ copiloto interno (CONNECT-SOPRANA-COPILOT)
+
+class CopilotAsk(BaseModel):
+    question: str = Field(min_length=2, max_length=300)
+
+
+@router.get("/copilot/tools")
+def copilot_tools(user: User = Depends(READ)):
+    from ..connect.copilot import tools_for
+    from ..security import user_effective_roles
+    return {"context": "interno", "tools": tools_for(set(user_effective_roles(user)))}
+
+
+@router.post("/copilot")
+async def copilot_ask(payload: CopilotAsk, request: Request, tenant: Tenant = "soprolife", user: User = Depends(READ)):
+    """Copiloto do funcionário: cada ferramenta chama a API existente com a credencial DESTE usuário.
+
+    Sem escrita: ações são só preparadas para confirmação humana no painel."""
+    from ..connect.copilot import Copilot
+    t = _tenant(tenant, user)
+    return await Copilot(request.app, request.headers, tenant=t).ask(payload.question)
