@@ -19,7 +19,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
-from .nfse_documents import DocumentError, PUBLIC_URL, NS
+from .nfse_documents import DocumentError, PUBLIC_URL, NS, xml_text as tag
 
 ASSETS = Path(__file__).with_name('nfse_assets')
 TINT = colors.Color(.95, .95, .95)
@@ -51,13 +51,6 @@ def _fonts(directory: Path | None):
 def _localities():
     with (ASSETS / 'localidades.csv').open(encoding='utf-8') as handle:
         return dict(csv.reader(handle))
-
-
-def tag(node, path):
-    if node is None:
-        return ''
-    namespaced = '/'.join(f'n:{part}' for part in path.split('/'))
-    return (node.findtext(namespaced, namespaces=NS) or '').strip()
 
 
 def join(*values, sep=' / '):

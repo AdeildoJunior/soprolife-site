@@ -37,6 +37,13 @@ class DocumentError(ValueError):
     """Fixed diagnostic code safe for the API and the worker audit."""
 
 
+def xml_text(node, path):
+    if node is None:
+        return ""
+    namespaced = "/".join(f"n:{part}" for part in path.split("/"))
+    return (node.findtext(namespaced, namespaces=NS) or "").strip()
+
+
 def parse_xml(data: bytes):
     try:
         node = parse_nfse_info(data)

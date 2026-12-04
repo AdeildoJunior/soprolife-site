@@ -452,7 +452,8 @@ def document_files(document_id: str, response: Response, db: Session = Depends(g
             FiscalArtifact.kind.in_(kinds)).order_by(
         FiscalArtifact.xml_gzip.is_not(None).desc(), FiscalArtifact.created_at.desc())).all()
     archived = any(a.archived for a in rows)
-    return {'itens': [{'id': a.id, 'kind': a.kind, 'size_bytes': a.size_bytes, 'sha256': a.sha256}
+    return {'itens': [{'id': a.id, 'kind': a.kind, 'size_bytes': a.size_bytes, 'sha256': a.sha256,
+                       'arquivado': a.archived}
                       for a in rows if not archived or a.kind != 'nfse_xml' or a.archived]}
 
 
@@ -488,6 +489,41 @@ def download_file(document_id: str, artifact_id: str, request: Request, visualiz
     db.commit()
     return _artifact_response(data, 'application/pdf' if pdf else 'application/xml',
                               document_id, 'pdf' if pdf else 'xml')
+
+
+@router.get('/documentos/{document_id}/visualizacao')
+def document_preview(document_id: str, request: Request, response: Response,
+                     db: Session = Depends(get_db), settings=Depends(enabled),
+                     user: User = Depends(require_role(ROLE_GESTOR))):
+    from ..services import nfse_visual
+
+    doc = _production_document(db, document_id, user)
+    if doc.state not in {'issued', 'cancelled'}:
+        nfse.fail('fiscal_artifact_not_found', 404)
+    attempt = fiscal_documents.authorized_attempt(db, doc.id)
+    archived = db.scalar(select(FiscalArtifact).where(
+        FiscalArtifact.document_id == doc.id, FiscalArtifact.kind == 'nfse_xml',
+        FiscalArtifact.xml_gzip.is_not(None)))
+    if attempt is None or archived is None:
+        nfse.fail('fiscal_artifact_not_found', 404)
+    try:
+        data = fiscal_documents.verified_bytes(settings, archived)
+        node = fiscal_documents.authorized_xml(data, attempt.external_id, require_environment=True)
+        preview = nfse_visual.project(node)
+    except fiscal_documents.DocumentError as exc:
+        nfse.fail(str(exc))
+    evidence = fiscal_documents.status(db, doc)
+    cancellation = (fiscal_documents.confirmed_event(db, doc.id, cancellation_only=True)
+                    if evidence['state'] == 'cancelled' else None)
+    preview['situacao'] = ('substituted' if cancellation and cancellation.detalhes['codigo'] == '105102'
+                          else evidence['state'])
+    preview['observacao_portal'] = evidence['portal_observation']
+    preview['comparacao_portal'] = evidence['comparison']
+    nfse.record(db, 'nfse_visual_viewed', 'fiscal_document', doc.id, user.id,
+                request.state.request_id, tipo='nfse_xml', sha256=archived.sha256)
+    db.commit()
+    response.headers.update(PRIVATE_HEADERS)
+    return preview
 
 
 @router.get('/documentos/{document_id}/danfse')

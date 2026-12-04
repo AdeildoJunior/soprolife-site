@@ -162,6 +162,50 @@ def test_pdf_gate_also_hides_and_blocks_a_stored_danfse(worker, db, client, auth
     assert client.get(download, headers=auth("gestor")).content == pdf
 
 
+def test_visual_reads_verified_archives_without_disclosing_cpf_or_storing_html(worker, db, client, auth):
+    raw = original().replace(b"<toma><xNome>", b"<toma><CPF>00045678900</CPF><xNome>")
+    raw = raw.replace(b"<CNPJ>00000000000000</CNPJ>", b"<CNPJ>00ABC000000000</CNPJ>")
+    request = worker["confirm"]()
+    worker["sefin"]["queue"] = [(201, xml_envelope(raw=raw))]
+    worker["run"](request["id"])
+    doc_id = request["document_id"]
+    archive, download = file_routes(client, auth, doc_id)
+    assert archive["arquivado"] is True
+    db.rollback()
+    route = f"/api/v1/fiscal/documentos/{doc_id}/visualizacao"
+    assert client.get(route).status_code == 401
+    assert client.get(route, headers=auth("leitura")).status_code == 403
+    empty = documents.find_by_key(db, MANUAL_KEY)
+    db.rollback()
+    assert client.get(route.replace(doc_id, empty), headers=auth("gestor")).status_code == 404
+    response = client.get(route, headers=auth("gestor"))
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    payload = response.json()
+    assert payload["situacao"] == "issued"
+    assert payload["numero"] == "42" and payload["competencia"] == "16/09/2026"
+    assert payload["emissao"] == "16/09/2026 às 12:05:06"
+    assert payload["tomador"]["CPF"] == "***.456.789-**"
+    assert "00045678900" not in response.text
+    assert payload["prestador"]["nome"] == "Prestador Sintético"
+    assert payload["prestador"]["CNPJ"] == "00.ABC.000/0000-00"
+    assert payload["classificacao"]["Local da prestação"] == "Rio de Janeiro"
+    assert "<script>alert(1)</script>" in payload["servico"]  # rendered as text by the client
+    assert payload["liquido"] == "R$ 220,00"
+    assert payload["tributos"]["ISSQN apurado"] == "R$ 4,40"
+    assert payload["tributos"]["IBS apurado"] == "R$ 0,22"
+    assert payload["tributos"]["CBS apurada"] == "R$ 1,98"
+    assert payload["consulta"] == documents.PUBLIC_URL + ACCESS_KEY[3:]
+    assert payload["qr"] and all(len(row) == len(payload["qr"]) and set(row) <= {"0", "1"} for row in payload["qr"])
+    audit = db.scalars(select(AuditLog).where(AuditLog.acao == "fiscal.nfse_visual_viewed")).one()
+    assert audit.detalhes == {"tipo": "nfse_xml", "sha256": archive["sha256"]}
+    assert [item.id for item in documents.xml_rows(db, doc_id)] == [archive["id"]]
+    db.rollback()
+    assert client.get(download, headers=auth("gestor")).content == raw
+    assert _methods(worker["sefin"]) == ["POST"]
+
+
 def test_import_is_recovered_by_key_without_fonts_dps_or_duplicate(worker, db, client, auth, monkeypatch):
     monkeypatch.delenv("M15_NFSE_DANFSE_FONTS_DIR", raising=False)
     monkeypatch.setenv("M15_NFSE_DANFSE_ENABLED", "false")
@@ -200,6 +244,10 @@ def test_known_key_rejects_mismatched_response_and_audits_linked_event(worker, c
     assert observed.json()["comparison"] == "conferir_evento_vinculado"
     assert not documents.confirmed_event(db, doc_id)
     db.rollback()
+    visual = f"/api/v1/fiscal/documentos/{doc_id}/visualizacao"
+    preview = client.get(visual, headers=auth("gestor")).json()
+    assert preview["situacao"] == "issued"
+    assert preview["comparacao_portal"] == "conferir_evento_vinculado"
     worker["sefin"]["queue"] = [(200, xml_envelope("NFS" + MANUAL_KEY))]
     assert request_check(client, auth, worker, doc_id)["status"] == "uncertain"
     worker["sefin"]["queue"] = [(200, xml_envelope()), (200, event_envelope(MANUAL_KEY, "105102"))]
@@ -210,6 +258,8 @@ def test_known_key_rejects_mismatched_response_and_audits_linked_event(worker, c
     assert _methods(worker["sefin"]) == ["POST", "GET", "GET", "GET", "GET", "GET"]
     assert db.get(FiscalDocument, doc_id).state == "issued"
     assert documents.confirmed_event(db, doc_id).detalhes["codigo"] == "105102"
+    db.rollback()
+    assert client.get(visual, headers=auth("gestor")).json()["situacao"] == "substituted"
 
 
 def test_dps_reconciliation_uses_two_gets_and_keeps_absence_uncertain(worker, client, auth):
@@ -246,6 +296,8 @@ def test_legacy_xml_archives_during_outage(worker, db, client, auth):
                           storage_relative_path=str(stored.relative_path), sha256=stored.sha256,
                           size_bytes=stored.size_bytes, created_by=attempt.actor_id))
     db.commit()
+    visual = f"/api/v1/fiscal/documentos/{doc_id}/visualizacao"
+    assert client.get(visual, headers=auth("gestor")).status_code == 404
     worker["sefin"]["queue"] = [(503, b"{}")]
     assert request_check(client, auth, worker, doc_id)["status"] == "uncertain"
     assert _methods(worker["sefin"]) == ["GET"]
@@ -266,6 +318,9 @@ def test_inconsistent_hash_blocks_download(worker, client, auth, db):
     response = client.get(path, headers=auth("gestor"))
     assert response.status_code == 409
     assert b"<NFSe" not in response.content
+    preview = f"/api/v1/fiscal/documentos/{request['document_id']}/visualizacao"
+    assert client.get(preview, headers=auth("gestor")).status_code == 409
+    assert not db.scalars(select(AuditLog).where(AuditLog.acao == "fiscal.nfse_visual_viewed")).first()
 
 
 def test_wire_fails_closed_on_dtd_and_embedded_wrong_environment():

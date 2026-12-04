@@ -344,3 +344,186 @@
   padding: 12px;
   border: 1px solid var(--border);
 }
+
+.fiscal-note {
+  --note-line: #d7e2e9;
+  --note-muted: #445f71;
+  margin: 16px 0;
+  color: var(--navy, #0d2a43);
+  background: #fff;
+  border: 1px solid var(--note-line);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px #132d4510;
+  overflow-wrap: anywhere;
+}
+
+.fiscal-note-header,
+.fiscal-note-verification {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px 24px;
+  padding: clamp(14px, 3vw, 26px);
+  background: #f1f7f9;
+}
+
+.fiscal-note-header {
+  border-top: 4px solid var(--teal-dark, #0f7068);
+  border-radius: 11px 11px 0 0;
+}
+
+.fiscal-note-header h4 {
+  margin: 6px 0 12px;
+  width: fit-content;
+  font-size: clamp(1.45rem, 3vw, 2rem);
+  line-height: 1.2;
+  font-weight: 750;
+}
+
+.fiscal-note-header h4:focus-visible {
+  outline: 2px solid var(--teal-dark, #0f7068);
+  outline-offset: 4px;
+}
+
+.fiscal-note-header p {
+  margin: 0;
+  color: var(--note-muted);
+  font-size: .85rem;
+  font-weight: 650;
+}
+
+.fiscal-note-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  align-items: center;
+  gap: 8px;
+}
+
+.fiscal-note-badge {
+  padding: 4px 10px;
+  color: #753717;
+  background: #fbeee4;
+  border-radius: 20px;
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.fiscal-note-badge.is-authorized {
+  color: #07584f;
+  background: #d9efe9;
+}
+
+.fiscal-note-observation {
+  margin: 0;
+  padding: 10px clamp(14px, 3vw, 26px);
+  color: #654322;
+  background: #fff8ec;
+  font-size: .9rem;
+}
+
+.fiscal-note-parties {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fiscal-note-parties > :nth-child(2) {
+  border-inline-start: 1px solid var(--note-line);
+}
+
+.fiscal-note-section {
+  padding: clamp(14px, 3vw, 26px);
+  border-top: 1px solid var(--note-line);
+}
+
+.fiscal-note h5 {
+  margin: 0 0 10px;
+  color: var(--navy, #0d2a43);
+  font-size: .92rem;
+  font-weight: 750;
+}
+
+.fiscal-note-party {
+  margin: 0 0 9px;
+  font-weight: 700;
+  font-size: 1.04rem;
+}
+
+.fiscal-note-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: 9px 18px;
+  margin: 0;
+}
+
+.fiscal-note dt {
+  color: var(--note-muted);
+  font-size: .82rem;
+  font-weight: 600;
+}
+
+.fiscal-note dd {
+  margin: 1px 0 0;
+  font-size: .92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fiscal-note-total {
+  padding: 8px 12px;
+  margin: 0 0 12px;
+  background: #ecf6f4;
+  border-inline-start: 3px solid var(--teal-dark, #0f7068);
+  border-radius: 4px;
+}
+
+.fiscal-note-total dd {
+  font-size: 1.18rem;
+  font-weight: 750;
+}
+
+.fiscal-note-description {
+  margin: 10px 0 0;
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+
+.fiscal-note-missing {
+  margin: 0;
+  color: var(--note-muted);
+  font-size: .85rem;
+}
+
+.fiscal-note-verification {
+  align-items: center;
+  border-top: 1px solid var(--note-line);
+  border-radius: 0 0 11px 11px;
+}
+
+.fiscal-note-verification p {
+  margin: 0 0 10px;
+}
+
+.fiscal-note-verification a {
+  color: #07584f;
+  font-weight: 650;
+}
+
+.fiscal-note-verification canvas {
+  display: block;
+  width: 8.5rem;
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+  border: 1px solid var(--note-line);
+  image-rendering: pixelated;
+}
+
+@media (max-width: 680px) {
+  .fiscal-note-parties,
+  .fiscal-note-header,
+  .fiscal-note-verification {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fiscal-note-status { justify-content: start; }
+  .fiscal-note-parties > :nth-child(2) { border-inline-start: 0; }
+}

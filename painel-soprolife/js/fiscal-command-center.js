@@ -392,8 +392,12 @@
   };
   const DOCUMENT_ERRORS = {
     fiscal_document_not_found: "Nota fora do histórico fiscal local.",
+    fiscal_artifact_not_found: "XML arquivado indisponível para esta nota.",
     fiscal_artifact_unavailable: "Arquivo indisponível. Consulte a SEFIN (GET) para recuperar o XML.",
     fiscal_artifact_integrity_failed: "O SHA-256 do arquivo diverge da evidência registrada.",
+    fiscal_xml_key_conflict: "A chave do XML diverge da autorização registrada.",
+    fiscal_xml_environment_conflict: "O ambiente do XML diverge da autorização registrada.",
+    fiscal_xml_invalid: "O XML arquivado não pôde ser interpretado.",
     danfse_disabled: "A geração local do DANFSe está desabilitada.",
     danfse_fonts_unavailable: "Fontes oficiais indisponíveis para gerar o DANFSe.",
     danfse_portal_status_requires_confirmation: "Confira o cancelamento ou a substituição no portal antes de gerar o DANFSe.",
@@ -403,6 +407,89 @@
   function documentButton(id, fiscalState) {
     return id && DOCUMENT_STATES.has(fiscalState)
       ? `<button type="button" class="m15-btn m15-btn-sec" data-nfse-document="${esc(id)}">Documentos</button>` : "";
+  }
+
+  function noteFields(fields, fallback = "Não informado no XML.") {
+    const entries = Object.entries(fields).filter(([, value]) => value);
+    return entries.length ? `<dl class="fiscal-note-fields">${entries.map(([label, value]) =>
+      `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`
+      : `<p class="fiscal-note-missing">${fallback}</p>`;
+  }
+
+  function noteParty(label, party) {
+    const { nome, ...identity } = party;
+    return `<section class="fiscal-note-section">
+      <h5>${label}</h5>
+      <p class="fiscal-note-party">${esc(nome || "Nome não informado no XML")}</p>
+      ${noteFields(identity, "Identificação não informada no XML.")}
+    </section>`;
+  }
+
+  function noteHtml(note) {
+    const labels = { issued: "Autorizada", cancelled: "Cancelada", substituted: "Substituída" };
+    const label = Object.hasOwn(labels, note.situacao) ? labels[note.situacao] : "A conferir";
+    const observation = PORTAL_OBSERVATIONS[note.observacao_portal];
+    const comparison = PORTAL_COMPARISONS[note.comparacao_portal];
+    const official = /^https:\/\/www\.nfse\.gov\.br\/ConsultaPublica\/\?tpc=1&chave=[0-9]{9}[0-9A-Z]{14}[0-9]{27}$/.test(note.consulta);
+    return `<article class="fiscal-note" id="fiscal-note" aria-labelledby="fiscal-note-title">
+      <header class="fiscal-note-header">
+        <div>
+          <p>Visualização informativa · Não é o DANFSe oficial</p>
+          <h4 id="fiscal-note-title" tabindex="-1">NFS-e${note.numero ? ` nº ${esc(note.numero)}` : ""}</h4>
+          ${noteFields({ "Emissão": note.emissao, "Competência": note.competencia })}
+        </div>
+        <div class="fiscal-note-status">
+          <span class="fiscal-note-badge${note.situacao === "issued" ? " is-authorized" : ""}">${label}</span>
+          <button type="button" class="m15-btn m15-btn-sec" data-nfse-note-close>Fechar visualização</button>
+        </div>
+      </header>
+      ${observation ? `<p class="fiscal-note-observation">Observação no portal: ${esc(observation)}.${comparison ? " " + esc(comparison) : ""}</p>` : ""}
+      <div class="fiscal-note-parties">
+        ${noteParty("Prestador", note.prestador)}
+        ${noteParty("Tomador", note.tomador)}
+      </div>
+      <section class="fiscal-note-section">
+        <h5>Serviço prestado</h5>
+        ${noteFields(note.classificacao)}
+        <p class="fiscal-note-description">${esc(note.servico || "Descrição não informada no XML.")}</p>
+      </section>
+      <div class="fiscal-note-parties">
+        <section class="fiscal-note-section">
+          <h5>Valores</h5>
+          <dl class="fiscal-note-total"><div><dt>Valor líquido</dt><dd>${esc(note.liquido || "Não informado")}</dd></div></dl>
+          ${noteFields(note.valores)}
+        </section>
+        <section class="fiscal-note-section">
+          <h5>Tributos informados no XML</h5>
+          ${noteFields(note.tributos)}
+        </section>
+      </div>
+      <footer class="fiscal-note-verification">
+        <div>
+          <h5>Chave de acesso</h5>
+          <p><code>${esc(note.chave)}</code></p>
+          ${official ? `<a href="${esc(note.consulta)}" target="_blank" rel="noopener noreferrer">Verificar no Portal Nacional</a>` : ""}
+        </div>
+        ${official ? '<canvas data-nfse-qr role="img" aria-label="QR code para consultar a nota no Portal Nacional"></canvas>' : ""}
+      </footer>
+    </article>`;
+  }
+
+  function drawNoteQr(canvas, rows) {
+    const scale = 4;
+    const border = 4;
+    const size = (rows.length + border * 2) * scale;
+    canvas.width = canvas.height = size;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, size, size);
+    context.fillStyle = "#000";
+    rows.forEach((row, y) => {
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] === "1") context.fillRect((x + border) * scale, (y + border) * scale, scale, scale);
+      }
+    });
   }
 
   function documentPanelHtml() {
@@ -437,7 +524,9 @@
         ${item.portal_observation ? `<p>Observação no portal em ${esc(documentTime(item.portal_observed_at))}:
           ${esc(PORTAL_OBSERVATIONS[item.portal_observation])}. ${esc(PORTAL_COMPARISONS[item.comparison] || "")}</p>` : ""}
         <div class="fiscal-document-controls">
-          ${xml ? `<button type="button" class="m15-btn m15-btn-sec" data-nfse-file="view">Ver XML</button>
+          ${xml ? `${xml.arquivado === true ? `<button type="button" class="m15-btn" data-nfse-note
+            aria-expanded="${!!detail.note}" ${detail.noteLoading ? "disabled" : ""}>${detail.noteLoading ? "Carregando nota…" : "Visualizar nota"}</button>` : ""}
+            <button type="button" class="m15-btn m15-btn-sec" data-nfse-file="view">Ver XML</button>
             <button type="button" class="m15-btn m15-btn-sec" data-nfse-file="xml">Baixar XML</button>
             ${state.status.danfse_enabled === true ? '<button type="button" class="m15-btn m15-btn-sec" data-nfse-file="pdf">DANFSe PDF</button>' : ""}`
             : '<span>XML ainda indisponível no painel.</span>'}
@@ -445,6 +534,8 @@
           ${item.public_url ? `<a href="${esc(item.public_url)}" rel="noopener noreferrer" target="_blank">Abrir nota no portal</a>` : ""}
         </div>
         ${xml ? `<p class="fiscal-document-hash">SHA-256 <code>${esc(xml.sha256)}</code></p>` : ""}
+        ${detail.noteLoading ? '<p role="status">Carregando a visualização da nota…</p>' : ""}
+        ${detail.note ? noteHtml(detail.note) : ""}
         ${detail.preview !== undefined ? `<pre class="fiscal-xml-preview" tabindex="0">${esc(detail.preview)}</pre>` : ""}
         <form class="fiscal-document-controls fiscal-document-form" data-nfse-observation>
           <label>Situação vista no portal <select name="status" required>
@@ -489,6 +580,33 @@
     return `/fiscal/producao/documentos/${encodeURIComponent(id)}/evidencias`;
   }
 
+  async function openNote() {
+    const detail = state.documentDetail;
+    if (!detail?.item || detail.xml?.arquivado !== true || detail.loading || detail.noteLoading) return;
+    if (detail.note) {
+      document.getElementById("fiscal-note-title")?.focus();
+      return;
+    }
+    detail.noteLoading = true;
+    detail.error = false;
+    detail.message = "";
+    render();
+    try {
+      detail.note = await api(`/fiscal/documentos/${encodeURIComponent(detail.item.id)}/visualizacao`);
+      delete detail.preview;
+    } catch (error) {
+      detail.error = true;
+      detail.message = errorMessage(error);
+    } finally {
+      detail.noteLoading = false;
+      if (state.documentDetail === detail) {
+        render();
+        if (detail.note) document.getElementById("fiscal-note-title")?.focus();
+        else root()?.querySelector("[data-nfse-note]")?.focus();
+      }
+    }
+  }
+
   async function xmlText(blob) {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     if (bytes[0] === 0xFF && bytes[1] === 0xFE) return new TextDecoder("utf-16le").decode(bytes);
@@ -512,6 +630,7 @@
       if (detail !== state.documentDetail) return;
       if (action === "view") {
         detail.preview = await xmlText(blob);
+        delete detail.note;
       } else {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -962,6 +1081,8 @@
         ${batchResultHtml(state.lastBatch)}
       </article>
       ${productionModalHtml()}`;
+    const qr = el.querySelector("[data-nfse-qr]");
+    if (qr) drawNoteQr(qr, state.documentDetail.note.qr);
   }
 
   function setStatus(message, error) {
@@ -1014,6 +1135,13 @@
       state.documentDetail = null;
       render();
       document.querySelector(`#${ROOT} [data-nfse-heading]`)?.focus();
+      return;
+    }
+    if (event.target.closest("[data-nfse-note]")) { openNote(); return; }
+    if (event.target.closest("[data-nfse-note-close]")) {
+      delete state.documentDetail.note;
+      render();
+      root()?.querySelector("[data-nfse-note]")?.focus();
       return;
     }
     const fileButton = event.target.closest("[data-nfse-file]");
@@ -1291,7 +1419,11 @@
   });
 
   document.addEventListener("soprolife:cadastro", load);
-  if (m15()) m15().onSessionChange(load);
+  if (m15()) m15().onSessionChange(() => {
+    state.documentDetail = null;
+    render();
+    load();
+  });
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", load);
   } else {
