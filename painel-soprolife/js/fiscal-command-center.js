@@ -592,7 +592,7 @@
     detail.message = "";
     render();
     try {
-      detail.note = await api(`/fiscal/documentos/${encodeURIComponent(detail.item.id)}/visualizacao`);
+      detail.note = await api(`/fiscal/documentos/${encodeURIComponent(detail.item.id)}/visualizacao`, { cache: "no-store" });
       delete detail.preview;
     } catch (error) {
       detail.error = true;

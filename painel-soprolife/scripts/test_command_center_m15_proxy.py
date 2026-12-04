@@ -503,6 +503,23 @@ class ProxyM15Tests(unittest.TestCase):
         handler = self.run_m15("GET", "/painel-soprolife/api/m15" + path)
         self.assertEqual(handler.statuses[-1], 502)
 
+    def test_visualizacao_fiscal_json_e_privada_na_rota_exata(self):
+        ident = "11111111-1111-4111-8111-111111111111"
+        path = f"/painel-soprolife/api/m15/fiscal/documentos/{ident}/visualizacao"
+        body = b'{"numero":"42"}'
+        FakeConnection.response = FakeResponse(body=body, headers={"Content-Type": "application/json"})
+        handler = self.run_m15("GET", path)
+        self.assertEqual(handler.statuses[-1], 200)
+        self.assertEqual(handler.wfile.getvalue(), body)
+        self.assertEqual(handler.response_headers["cache-control"], "private, no-store")
+        self.assertEqual(handler.response_headers["x-content-type-options"], "nosniff")
+        self.assertNotIn("content-disposition", handler.response_headers)
+
+        other = self.run_m15("GET", path + "/outro")
+        self.assertNotIn("cache-control", other.response_headers)
+        FakeConnection.response = FakeResponse(body=b"<NFSe/>", headers={"Content-Type": "application/xml"})
+        self.assertEqual(self.run_m15("GET", path).statuses[-1], 502)
+
     def test_upload_multipart_de_laudo_tem_limite_dedicado_e_preserva_boundary(self):
         body = b"x" * (server._M15_MAX_REQUEST_BODY + 1)
         content_type = "multipart/form-data; boundary=fronteira-sintetica-m24a"

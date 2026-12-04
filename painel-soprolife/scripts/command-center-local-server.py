@@ -161,6 +161,7 @@ _M15_LOTE_DOWNLOAD_PATHS = frozenset({
     "/laudos/lote/baixar",
 })
 _M15_FISCAL_DOWNLOAD_RE = re.compile(rf"^/fiscal/documentos/{_UUID}/arquivos/{_UUID}/conteudo$")
+_M15_FISCAL_VISUAL_RE = re.compile(rf"/fiscal/documentos/{_UUID}/visualizacao")
 _M15_TIPOS_FISCAIS = frozenset({"application/pdf", "application/xml"})
 _M15_TIPOS_PDF = frozenset({"application/pdf"})
 _M15_TIPOS_PDF_OU_ZIP = frozenset({"application/pdf", "application/zip"})
@@ -694,8 +695,8 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
                 )
                 if disposition:
                     self.send_header("Content-Disposition", disposition)
-                # Laudo clínico autenticado nunca deve virar cache público ou
-                # ser interpretado como outro tipo de conteúdo.
+            if is_pdf or (method == "GET" and _M15_FISCAL_VISUAL_RE.fullmatch(suffix)):
+                # Artefatos e a visualização fiscal contêm dados privados.
                 self.send_header("Cache-Control", "private, no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
             upstream_request_id = _safe_request_id(response.getheader("X-Request-ID"))
