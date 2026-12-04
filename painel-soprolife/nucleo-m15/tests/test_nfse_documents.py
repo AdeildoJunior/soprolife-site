@@ -238,3 +238,76 @@ def test_document_storage_migration_cycle(tmp_path, monkeypatch, request, backen
     command.downgrade(cfg, "e231126msol")
     assert "xml_gzip" not in {col["name"] for col in inspect(engine).get_columns("fiscal_artifacts")}
     engine.dispose()
+
+
+def test_offline_archive_plans_and_reuses_original_without_authority(worker, db, users, tmp_path):
+    from scripts.nfse_archive_legacy_xml import inventory
+
+    doc_id = documents.find_by_key(db, MANUAL_KEY)
+    attempt = documents.authorized_attempt(db, doc_id)
+    settings = worker["module"].build_worker_settings()
+    key = "NFS" + MANUAL_KEY
+    root = settings.resolved_fiscal_artifacts_storage_dir()
+    stored = write_artifact(root, document_id=doc_id, attempt_id=attempt.id,
+                            kind="nfse_xml", data=original(key))
+    db.add(FiscalArtifact(document_id=doc_id, attempt_id=attempt.id, kind="nfse_xml",
+                          storage_relative_path=str(stored.relative_path), sha256=stored.sha256,
+                          size_bytes=stored.size_bytes, created_by=attempt.actor_id))
+    admin, gestor = users["admin"].id, users["gestor"].id
+    db.commit()
+
+    assert inventory(worker["maker"], settings)["counts"] == {"ready_to_archive": 1}
+    with pytest.raises(ValueError, match="administrador ativo"):
+        inventory(worker["maker"], settings, actor_id=gestor)
+    assert inventory(worker["maker"], settings, actor_id=admin)["counts"] == {"archived": 1}
+    assert inventory(worker["maker"], settings, actor_id=admin)["counts"] == {"already_archived": 1}
+    assert _methods(worker["sefin"]) == []
+    assert (root / stored.relative_path).read_bytes() == original(key)
+    assert len(documents.xml_rows(db, doc_id)) == 2
+
+
+@pytest.mark.parametrize("persistent_storage_failure", [False, True])
+def test_archive_retry_preserves_authorized_xml_without_another_call(
+        worker, db, monkeypatch, persistent_storage_failure):
+    request = worker["confirm"]()
+    worker["sefin"]["queue"] = [(201, xml_envelope())]
+    store_original = documents.store_original
+    failures = []
+
+    def fail_at_first_attempt(*args, **kwargs):
+        if not failures or persistent_storage_failure:
+            failures.append("write_failed")
+            raise OSError("test storage failure")
+        return store_original(*args, **kwargs)
+
+    monkeypatch.setattr(documents, "store_original", fail_at_first_attempt)
+    report = worker["run"](request["id"])
+    assert _methods(worker["sefin"]) == ["POST"]
+    assert report["status"] == "issued"
+    if persistent_storage_failure:
+        assert report["document_check_code"] == "issued_xml_pending"
+        assert not report["fiscal_validity"]
+    else:
+        assert report["fiscal_validity"]
+        artifact, = documents.xml_rows(db, request["document_id"])
+        assert gzip.decompress(artifact.xml_gzip) == original()
+
+
+def test_worker_checks_ntp_again_after_signing(worker, monkeypatch):
+    from app.services.nfse_national import clock
+
+    request = worker["confirm"]()
+    module = worker["module"]
+    original_check = module.assert_confirmed_dps
+
+    def check_with_new_clock_state(data):
+        monkeypatch.setattr(clock, "read_clock_status",
+                            lambda: clock.ClockStatus(False, "clock_unsynchronized"))
+        return original_check(data)
+
+    monkeypatch.setattr(module, "assert_confirmed_dps", check_with_new_clock_state)
+    report = worker["run"](request["id"])
+    assert _methods(worker["sefin"]) == []
+    assert report["status"] == "uncertain"
+    assert module.LEDGER.pre_send_refusal == "clock_not_synchronized_at_send"
+    assert report["provider_post_count"] == report["provider_get_count"] == 0

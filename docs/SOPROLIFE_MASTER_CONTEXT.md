@@ -9,7 +9,24 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-04 (FISCAL-NFSE-DOCUMENTOS; candidata local).
+Última atualização em 2026-12-04 (FISCAL-NFSE-RELEASE; candidata local).
+
+## Preflight do release fiscal — 04/12/2026
+
+Na VPS, o `systemd-timesyncd` estava sincronizado e o chrony inativo. O
+E0008 histórico decorreu da diferença entre os carimbos da DPS e da SEFIN.
+A origem da diferença histórica permanece indeterminada. A candidata
+revalida NTP imediatamente antes do envio e recusa `dhEmi` futuro.
+Uma falha inicial ao guardar o XML dispara uma tentativa de gravação
+com a mesma resposta privada e verificada do worker.
+
+O inventário local prepara 31 XMLs íntegros para arquivamento. A cópia
+M65 verificada fora da VPS recupera mais uma nota após transferência
+privada autorizada. Seis importações pedem GET por chave. O ensaio em
+PostgreSQL 16 descartável validou backup, restore, migração e rollback
+de código com o HOTFIX-413. A validação final do DANFSe exige as fontes
+licenciadas para a instalação. Procedimento, evidências e aprovação
+copiável em [FISCAL-NFSE-RELEASE](FISCAL-NFSE-RELEASE.md).
 
 ## Documentos da NFS-e — 04/12/2026
 

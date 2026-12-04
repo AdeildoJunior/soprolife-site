@@ -153,6 +153,7 @@ def assert_confirmed_dps(candidate: bytes) -> dict:
     """Refuse unless the bytes about to leave carry exactly what the human
     confirmed: production, the amount, the competence, the municipality, a
     CPF tomador, no namespace prefixes, a fresh São Paulo dhEmi."""
+    from app.services.nfse_national.clock import read_clock_status
     from app.services.nfse_national.production_preflight import (count_namespace_prefixes,
                                                                  dh_emi_matches_emission_timezone)
     expected = LEDGER.expected
@@ -167,8 +168,13 @@ def assert_confirmed_dps(candidate: bytes) -> dict:
     if not dh_emi_matches_emission_timezone(summary["dhEmi"]):
         raise PreSendGuardFailed("dhEmi fora do fuso de emissão")
     stamped = datetime.fromisoformat(summary["dhEmi"])
-    if abs(datetime.now(timezone.utc) - stamped) > timedelta(minutes=5):
-        raise PreSendGuardFailed("dhEmi a mais de 5 minutos do relógio")
+    if not read_clock_status().synchronized:
+        raise PreSendGuardFailed("clock_not_synchronized_at_send")
+    now = datetime.now(timezone.utc)
+    if stamped > now:
+        raise PreSendGuardFailed("dps_timestamp_in_future")
+    if now - stamped > timedelta(minutes=5):
+        raise PreSendGuardFailed("dps_timestamp_stale")
     return summary
 
 
@@ -262,6 +268,7 @@ class OneShotProductionTransport(HttpxProductionTransport):
             LEDGER.inside_send = False
         event.update(finished_at_utc=_utcnow(), http_status=response.status_code,
                      content_type=response.content_type, body_length=len(response.body or b""),
+                     body_file=body_name,
                      body_sha256=_write_private(LEDGER.runtime_dir / body_name, response.body or b""))
         return response
 
@@ -556,7 +563,7 @@ def _fetch_nfse_document(sessionmaker, settings, facts: dict, *, check_event=Fal
             # Legacy 0600 files belong to this worker. Archive their original
             # bytes before consulting SEFIN, even during portal/API downtime.
             try:
-                local = documents.verified_bytes(settings, rows[0])
+                local = documents.legacy_original(settings, rows, key)
             except documents.DocumentError:
                 pass
             else:
@@ -600,6 +607,42 @@ def _fetch_nfse_document(sessionmaker, settings, facts: dict, *, check_event=Fal
                         f"m66:{facts['id']}", codigo=event_type, sha256=hashlib.sha256(event).hexdigest())
             db.commit()
     return {"code": None}
+
+
+def _archive_from_current_response(sessionmaker, facts, report, state):
+    """Retry the write from the same fsynced response, without another SEFIN call."""
+    from app.services import nfse, nfse_documents as documents
+    from app.services.nfse_national.wire import WireFormatError, decode_nfse_document_response
+
+    if state["state"] != "issued" or not state["external_id"] or state["has_nfse_xml"]:
+        return state
+    key = state["external_id"]
+    for event in reversed(LEDGER.events):
+        if not 200 <= event.get("http_status", 0) < 300:
+            continue
+        try:
+            with (LEDGER.runtime_dir / event["body_file"]).open("rb") as source:
+                body = source.read(4 * 1024 * 1024 + 1)
+            if len(body) != event["body_length"] or hashlib.sha256(body).hexdigest() != event["body_sha256"]:
+                continue
+            decoded = decode_nfse_document_response(body, expected_access_key=key, expected_tp_amb=1)
+        except (OSError, WireFormatError):
+            continue
+        try:
+            with sessionmaker() as db:
+                doc = nfse.get_document(db, facts["document_id"], lock=True)
+                attempt = documents.authorized_attempt(db, doc.id)
+                if doc.state != "issued" or attempt is None or attempt.external_id != key:
+                    return state
+                stored = documents.store_original(db, doc, attempt, decoded.nfse_xml, key, facts["actor"])
+                nfse.record(db, "nfse_xml_local_retry", "fiscal_document", doc.id, facts["actor"],
+                            f"m66:{facts['id']}", evidencia_nfse_recebida_sha256=stored.sha256)
+                db.commit()
+        except Exception as exc:
+            report["nfse_xml_local_retry_error"] = _error_code(exc)
+            return state
+        return _document_state(sessionmaker, doc.id)
+    return state
 
 
 def _confirm_document(sessionmaker, settings, facts: dict, report: dict, *, check_event=False) -> str | None:
@@ -647,7 +690,9 @@ def _reconcile_phase(sessionmaker, settings, facts: dict, report: dict) -> dict:
     except Exception as exc:
         report["operate_reconcile_error"] = _error_code(exc)
     state = _document_state(sessionmaker, facts["document_id"])
-    if state["state"] == "issued" and state["external_id"] and not state["has_nfse_xml"]:
+    state = _archive_from_current_response(sessionmaker, facts, report, state)
+    if (state["state"] == "issued" and state["external_id"]
+            and not state["has_nfse_xml"] and LEDGER.get_count < MAX_GETS):
         report["document_check_code"] = _confirm_document(sessionmaker, settings, facts, report)
         state = _document_state(sessionmaker, facts["document_id"])
     LEDGER.phase = "closed"
@@ -719,6 +764,8 @@ def run_request(request_id: str, kind: str, *, sessionmaker, settings_factory,
             return refuse(report.get("operate_issue_error") or "issue_not_started")
         if state["state"] == "uncertain" and LEDGER.post_count == 1:
             state = _reconcile_phase(sessionmaker, settings, facts, report)
+        else:
+            state = _archive_from_current_response(sessionmaker, facts, report, state)
         status = {"issued": "issued", "failed": "rejected"}.get(state["state"], "uncertain")
         operation_id = state["issue_operation_id"]
     else:
@@ -733,6 +780,8 @@ def run_request(request_id: str, kind: str, *, sessionmaker, settings_factory,
             status = {"issued": "reconciled", "failed": "rejected"}.get(state["state"], "uncertain")
         operation_id = state["reconcile_operation_id"]
 
+    if state["state"] == "issued" and not state["has_nfse_xml"]:
+        report.setdefault("document_check_code", "issued_xml_pending")
     result_code = report.get("document_check_code") or (
         None if status in ("issued", "reconciled") else
         "pre_send_guard_failed" if LEDGER.pre_send_refusal else f"document_{state['state']}")

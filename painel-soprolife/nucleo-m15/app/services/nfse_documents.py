@@ -103,6 +103,17 @@ def verified_bytes(settings, artifact: FiscalArtifact) -> bytes:
     return data
 
 
+def legacy_original(settings, rows, key: str) -> bytes:
+    """Read the indexed legacy file at its canonical location and validate it."""
+    if not rows:
+        raise DocumentError("fiscal_xml_not_indexed")
+    data = verified_bytes(settings, rows[0])
+    authorized_xml(data, key, require_environment=True)
+    if any(row.sha256 != rows[0].sha256 for row in rows):
+        raise DocumentError("fiscal_xml_digest_conflict")
+    return data
+
+
 def store_original(db, doc, attempt, data: bytes, key: str, actor: str):
     """Caller holds the document row lock. Preserve legacy evidence on conflict."""
     authorized_xml(data, key)
