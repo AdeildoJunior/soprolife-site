@@ -107,6 +107,16 @@ class GroupedRecipientChange(FiscalInput):
     recipient_person_id: str = Field(min_length=36, max_length=36)
 
 
+class AccessKeyLookup(FiscalInput):
+    chave: str = Field(min_length=50, max_length=53)
+
+
+class PortalObservation(FiscalInput):
+    status: Literal['autorizada', 'indisponivel', 'nao_localizada', 'rejeicao_vinculada',
+                    'rejeicao_dps', 'rejeicao_prestador', 'rejeicao_intermediario',
+                    'cancelada', 'cancelada_deferida', 'cancelada_oficio', 'substituida']
+
+
 class OperationRequest(FiscalInput):
     idempotency_key: str = Field(min_length=8, max_length=64, pattern=r'^[A-Za-z0-9_.:-]+$')
 

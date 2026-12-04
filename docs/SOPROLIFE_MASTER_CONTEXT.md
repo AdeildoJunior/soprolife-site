@@ -9,7 +9,35 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-11-28 (hotfix HTTP 413; base produtiva `77c8a5f`).
+Última atualização em 2026-12-04 (FISCAL-NFSE-DOCUMENTOS; candidata local).
+
+## Documentos da NFS-e — 04/12/2026
+
+A VPS foi consultada em leitura. O checkout está em `77c8a5f`, com
+o HOTFIX-413 ativo no arquivo do proxy, e a revisão do banco é `e231126msol`.
+A candidata preserva o hotfix e acrescenta `3de261203nf1` sobre a revisão
+produtiva.
+
+O XML autorizado passa a ser guardado em gzip no próprio `FiscalArtifact`.
+SHA-256 e tamanho correspondem aos bytes originais. O PostgreSQL compartilhado
+resolve a leitura pelo processo web sem abrir o diretório privado do worker.
+Os arquivos fiscais legados continuam sendo evidência e a recuperação
+pelo worker pode aproveitar seus bytes quando o hash confere. PDF DANFSe
+v2.0 é gerado em memória conforme NT 008/2026 v1.02, com fontes oficiais
+provisionadas na API.
+
+Gestor/admin localiza documentos do histórico pela chave e consulta a
+SEFIN pelo worker existente. Uma DPS incerta é consultada pelo identificador
+durável. Divergências observadas no portal entram na auditoria com vocabulário
+fechado. A confirmação de evento vinculado usa GET por chave, tipo e
+sequência. O arquivo original e a evidência da autorização permanecem
+disponíveis no histórico de uma nota com cancelamento ou substituição
+confirmados.
+
+Em 04/12 havia 38 documentos emitidos no painel. Seis não tinham registro de
+XML e um dos 32 registros apontava para um arquivo ausente na raiz ativa.
+O timer de backup PostgreSQL estava ativo. O diagnóstico, os testes e a
+proposta de implantação estão em [FISCAL-NFSE-DOCUMENTOS](FISCAL-NFSE-DOCUMENTOS.md).
 
 ## Hotfix HTTP 413 da assinatura externa — 28/11/2026
 
@@ -611,7 +639,8 @@ ainda **sem controle na interface**.
 **Arquitetura.** `FiscalDocument` → `FiscalPreparation` (snapshot imutável com
 fingerprint, valor, tomador, fonte do valor) → `FiscalIssuanceRequest` (pedido
 humano, TTL 15 min) → `FiscalAttempt` (durável, gravada **antes** da fronteira)
-→ `FiscalArtifact` (DPS assinada, NFS-e XML, só caminho+hash no banco).
+→ `FiscalArtifact` (DPS assinada no armazenamento privado, NFS-e XML
+original em gzip no PostgreSQL e arquivos históricos por caminho + hash).
 Numeração de DPS append-only (`DpsNumberAllocation`).
 
 **Duas naturezas de documento (M26.34).** `FiscalDocument.kind`:
@@ -897,6 +926,7 @@ Skills do repositório (`.claude/skills/`, permanentes — não apagar/renomear)
 | `soprolife-sheets-sync` | Sheets/Apps Script/ADC com dry-run e sem PII | Só tarefas legadas com Google Sheets |
 | `soprolife-systemd-safe` | Criar/alterar units e timers com backup e rollback | Qualquer unit/timer local ou da VPS |
 | `soprolife-vps-safe` | O que roda sem pedir (read-only) na VPS e o que exige aprovação | Qualquer acesso à VPS |
+| `soprolife-nfse-documentos` | Guarda fiscal, DANFSe, recuperação e conciliação da NFS-e | Documentos e eventos fiscais |
 | `soprolife-vps-deploy-safe` | Deploy seguro via Tailscale, conferindo estado antes | Deploy na VPS |
 | `soprolife-review-pack` | Pacote de revisão para o GPT em `~/Documents/SoproLife/_REVISOES_GPT` | Ao fechar etapa que vai para revisão externa |
 | `soprolife-ai-orchestrator` | Divisão de papéis entre IAs; nunca duas IAs no mesmo diff | Ao decidir qual IA executa/revisa |

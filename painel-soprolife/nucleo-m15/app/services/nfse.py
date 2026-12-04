@@ -24,6 +24,7 @@ from ..models import (FiscalPolicy, FiscalDocument, FiscalDocumentItem, FiscalPr
                       Partner, Person, utcnow)
 from .idempotency import idempotent_create, payload_fingerprint
 from .maclin import is_maclin, latest_basis
+from . import nfse_documents
 from .nfse_national import artifacts as artifact_storage
 from .nfse_national import dispatch as national_dispatch
 from .nfse_national.identifiers import NFSE_ACCESS_KEY_PATTERN
@@ -569,6 +570,7 @@ def operate(db, document_id, operation, key, settings: Settings, actor,
     if not preparation:
         fail('preparation_required')
     target = None
+    verifying_rejection = operation == "reconcile" and doc.environment == "production" and doc.state == "failed"
     if operation == 'issue':
         if doc.state in SUCCESS_STATES:
             return doc
@@ -589,7 +591,7 @@ def operate(db, document_id, operation, key, settings: Settings, actor,
         if doc.state not in SUCCESS_STATES:
             fail('only_issued_document_can_be_cancelled')
     elif operation == 'reconcile':
-        if doc.state not in IN_FLIGHT | {'uncertain'}:
+        if doc.state not in IN_FLIGHT | {'uncertain'} and not verifying_rejection:
             fail('reconciliation_not_required')
         target = db.scalar(select(FiscalAttempt).where(
             FiscalAttempt.document_id == doc.id, FiscalAttempt.phase == 'started',
@@ -649,7 +651,8 @@ def operate(db, document_id, operation, key, settings: Settings, actor,
     started, replay = idempotent_create(db, FiscalAttempt, op_key, identity, factory)
     if replay:
         return doc
-    doc.state = 'reconciling' if operation == 'reconcile' else 'issuing'
+    if not verifying_rejection:
+        doc.state = 'reconciling' if operation == 'reconcile' else 'issuing'
     record(db, operation + '_started', 'fiscal_document', doc.id, actor, request_id,
            provider=provider.name, status=doc.state, sequencia=number)
     # M47 — this commit must escalate SQLite to an EXCLUSIVE lock. It fails
@@ -712,6 +715,8 @@ def operate(db, document_id, operation, key, settings: Settings, actor,
         state = success_state(doc.environment)
     else:
         uncertain, state = True, 'uncertain'
+    if verifying_rejection and state != 'issued':
+        state = 'failed'
     # M35 — same classification as before; when the provider boundary
     # captured a safe transport diagnostic (HTTP status only, never body —
     # see nfse_national.responses.safe_diagnostic_code()), it replaces the
@@ -782,24 +787,26 @@ def operate(db, document_id, operation, key, settings: Settings, actor,
         sefin_detail['sefin_data_hora_processamento'] = result.provider_processed_at
     evidence = [('dps_signed_xml', result.submitted_document),
                 ('nfse_xml', result.returned_document)]
-    if any(payload for _, payload in evidence):
-        try:
-            root = settings.resolved_fiscal_artifacts_storage_dir()
-            for kind, payload in evidence:
-                if not payload:
-                    continue
-                stored = artifact_storage.write_artifact(
-                    root, document_id=doc.id, attempt_id=completed_event.id,
-                    kind=kind, data=payload)
-                db.add(FiscalArtifact(document_id=doc.id, attempt_id=completed_event.id,
-                                      kind=kind, storage_relative_path=str(stored.relative_path),
-                                      sha256=stored.sha256, size_bytes=stored.size_bytes,
-                                      created_by=actor))
+    for kind, payload in evidence:
+        if payload:
+            try:
+                if kind == 'nfse_xml' and doc.environment == 'production':
+                    with db.begin_nested():
+                        stored = nfse_documents.store_original(
+                            db, doc, completed_event, payload, result.external_id, actor)
+                else:
+                    root = settings.resolved_fiscal_artifacts_storage_dir()
+                    stored = artifact_storage.write_artifact(
+                        root, document_id=doc.id, attempt_id=completed_event.id,
+                        kind=kind, data=payload)
+                    db.add(FiscalArtifact(document_id=doc.id, attempt_id=completed_event.id,
+                                          kind=kind, storage_relative_path=str(stored.relative_path),
+                                          sha256=stored.sha256, size_bytes=stored.size_bytes,
+                                          created_by=actor))
                 sefin_detail['evidencia_dps_enviado_sha256' if kind == 'dps_signed_xml'
                              else 'evidencia_nfse_recebida_sha256'] = stored.sha256
-        except Exception:
-            # Never re-raise: see the note above. The boolean is the signal.
-            sefin_detail['evidencia_persistencia_falhou'] = True
+            except Exception:
+                sefin_detail['evidencia_persistencia_falhou'] = True
     record(db, operation + '_completed', 'fiscal_document', doc.id, actor, request_id,
            provider=provider.name, resultado=result.outcome.value, status=state, sequencia=number,
            **sefin_detail)

@@ -264,6 +264,8 @@ def _tipos_binarios_esperados(method: str, suffix: str) -> frozenset:
             return frozenset({"application/pdf", "application/zip", "application/octet-stream"})
         if _M15_FISCAL_DOWNLOAD_RE.fullmatch(suffix):
             return _M15_TIPOS_FISCAIS
+        if re.fullmatch(rf"/fiscal/documentos/{_UUID}/danfse", suffix):
+            return _M15_TIPOS_PDF
         if re.fullmatch(rf"/eeg/laudos/{_UUID}/arquivo", suffix):
             return _M15_TIPOS_PDF
         if _M15_REPORT_CONTENT_RE.fullmatch(suffix):

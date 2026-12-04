@@ -116,6 +116,7 @@ class Settings(BaseSettings):
     # fail-closed contract as `reports_storage_dir`: absent by default, must
     # be absolute, outside the Git worktree, and end up 0700.
     nfse_fiscal_artifacts_dir: Path | None = None
+    nfse_danfse_fonts_dir: Path | None = None
 
     # M56 — PRODUCTION network gate. Deliberately a separate variable
     # (`M15_NFSE_PRODUCTION_NETWORK_ENABLED`), never a mode of the
@@ -707,7 +708,7 @@ class Settings(BaseSettings):
         _assert_private_directory(resolved_after_creation)
         return resolved_after_creation
 
-    def resolved_fiscal_artifacts_storage_dir(self) -> Path:
+    def resolved_fiscal_artifacts_storage_dir(self, *, create: bool = True) -> Path:
         """Raiz privada dos artefatos fiscais (DPS/NFS-e/eventos/DANFSe).
 
         Mesmo contrato fail-closed de `resolved_reports_storage_dir()`: sem
@@ -729,7 +730,8 @@ class Settings(BaseSettings):
         resolved_before_creation = raw.resolve(strict=False)
         repo_root = _find_git_repo_root()
         _assert_outside_git_worktree(resolved_before_creation, repo_root)
-        _create_private_directory_chain(resolved_before_creation)
+        if create:
+            _create_private_directory_chain(resolved_before_creation)
         _assert_no_symlink_components(resolved_before_creation)
         resolved_after_creation = resolved_before_creation.resolve(strict=True)
         _assert_outside_git_worktree(resolved_after_creation, repo_root)

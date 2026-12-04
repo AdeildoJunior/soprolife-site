@@ -756,6 +756,20 @@ def test_the_m66_migration_and_its_guarantees_on_postgresql(postgres_url):  # no
     # Downgrade refuses once a worker has claimed something.
     with pytest.raises(RuntimeError, match="já executados"):
         command.downgrade(cfg, "c4e8b1f37a92")
+
+    # Document recovery can lack a known amount; issuance still requires one.
+    insert_no_amount = text(
+        "INSERT INTO fiscal_issuance_requests (id, document_id, spirometry_exam_id, "
+        "preparation_id, preparation_fingerprint, recipient_fingerprint, kind, status, "
+        "authorized_by, authorized_at, expires_at, idempotency_key) "
+        "VALUES (:kind, 'd1', 'e1', 'pr1', 'fp', 'rf', :kind, 'refused', 'u1', now(), now(), :kind)")
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            conn.execute(insert_no_amount, {"kind": "issue"})
+    with engine.begin() as conn:
+        conn.execute(insert_no_amount, {"kind": "reconcile"})
+    with pytest.raises(RuntimeError, match="pedidos de consulta"):
+        command.downgrade(cfg, "e231126msol")
     engine.dispose()
 
 

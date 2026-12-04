@@ -131,7 +131,7 @@ def write_artifact(root: Path, *, document_id: str, attempt_id: str, kind: str,
                           size_bytes=len(data))
 
 
-def read_artifact(root: Path, relative_path: Path) -> bytes:
+def read_artifact(root: Path, relative_path: Path, *, max_bytes: int | None = None) -> bytes:
     resolved_root = root.resolve(strict=True)
     path = root / relative_path
     if relative_path.is_absolute() or ".." in relative_path.parts:
@@ -142,6 +142,12 @@ def read_artifact(root: Path, relative_path: Path) -> bytes:
     except ValueError as exc:
         raise FiscalArtifactStorageError("Artefato fora da raiz privada.") from exc
     mode = path.stat(follow_symlinks=False).st_mode
-    if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
+    if resolved_path != resolved_root / relative_path or not stat.S_ISREG(mode):
         raise FiscalArtifactStorageError("Artefato com tipo de armazenamento inválido.")
-    return resolved_path.read_bytes()
+    if max_bytes is None:
+        return resolved_path.read_bytes()
+    with resolved_path.open("rb") as handle:
+        data = handle.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise FiscalArtifactStorageError("Artefato excede o limite de leitura.")
+    return data

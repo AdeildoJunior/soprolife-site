@@ -22,6 +22,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -3301,8 +3302,9 @@ class FiscalArtifact(Base):
     Points at a file under `Settings.resolved_fiscal_artifacts_storage_dir()`
     (never inside the Git worktree, never public/static) via a path made only
     of internal UUIDs (see `services/nfse_national/artifacts.py`). This row
-    is evidence metadata (kind, hash, size) — never the bytes themselves and
-    never PII; the sha256 lets a later read prove the file was not altered.
+    is evidence metadata for legacy files. New original NFS-e XML is stored
+    here as private gzip so the restricted worker and API share the database
+    and its backups. Size and SHA-256 always describe the original bytes.
     """
     __tablename__ = "fiscal_artifacts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
@@ -3310,11 +3312,15 @@ class FiscalArtifact(Base):
     attempt_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("fiscal_attempts.id"))
     kind: Mapped[str] = mapped_column(String(30))
     storage_relative_path: Mapped[str] = mapped_column(String(300))
+    xml_gzip: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)
     created_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (
+        Index("uq_fiscal_artifacts_archived_xml", "document_id", unique=True,
+              postgresql_where=text("xml_gzip IS NOT NULL"),
+              sqlite_where=text("xml_gzip IS NOT NULL")),
         CheckConstraint(
             "kind IN ('dps_unsigned_xml','dps_signed_xml','nfse_xml','event_xml','danfse_pdf')",
             name="fiscal_artifact_kind",
@@ -3347,7 +3353,7 @@ class FiscalIssuanceRequest(Base):
     preparation_fingerprint: Mapped[str] = mapped_column(String(64))
     # sha256 of the tomador identity the human saw — never the CPF itself.
     recipient_fingerprint: Mapped[str] = mapped_column(String(64))
-    amount_confirmed: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    amount_confirmed: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     kind: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(20))
     authorized_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"))
@@ -3366,7 +3372,10 @@ class FiscalIssuanceRequest(Base):
         CheckConstraint(
             "status IN ('authorized','running','issued','rejected','uncertain','reconciled',"
             "'refused','expired','interrupted')", name="fiscal_issuance_request_status"),
-        CheckConstraint("amount_confirmed > 0", name="fiscal_issuance_request_amount"),
+        CheckConstraint(
+            "(kind = 'reconcile' AND amount_confirmed IS NULL) "
+            "OR (amount_confirmed IS NOT NULL AND amount_confirmed > 0)",
+            name="fiscal_issuance_request_amount"),
         CheckConstraint("provider_post_count <= 1", name="fiscal_issuance_request_one_post"),
         CheckConstraint("kind = 'issue' OR provider_post_count = 0",
                         name="fiscal_issuance_request_reconcile_never_posts"),

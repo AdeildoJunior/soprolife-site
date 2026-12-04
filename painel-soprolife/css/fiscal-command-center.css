@@ -280,3 +280,67 @@
 }
 .fiscal-group-items li span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .fiscal-group-items-total { font-weight: 700; color: var(--navy, #0d2a43); border-bottom: 0 !important; }
+
+.fiscal-document-controls {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.fiscal-document-form {
+  align-items: end;
+}
+
+.fiscal-document-form label {
+  display: grid;
+  gap: 4px;
+  max-width: 100%;
+  color: var(--muted, #64798b);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.fiscal-document-form input,
+.fiscal-document-form select {
+  min-height: 34px;
+  max-width: 100%;
+  border: 1px solid var(--border, #d7e2ea);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font: inherit;
+  color: var(--navy, #0d2a43);
+}
+
+.fiscal-document-form input {
+  width: min(40ch, 100%);
+}
+
+.fiscal-document-controls a {
+  color: var(--teal-dark, #0f7068);
+  font-size: 13px;
+}
+
+.fiscal-document-controls .m15-btn {
+  min-height: 34px;
+}
+
+.fiscal-document-detail {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.fiscal-document-hash {
+  overflow-wrap: anywhere;
+  font-size: .84em;
+}
+
+.fiscal-xml-preview {
+  max-height: 22rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border: 1px solid var(--border);
+}

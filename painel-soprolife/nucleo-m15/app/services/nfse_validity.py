@@ -182,6 +182,11 @@ def fiscal_validity(db: Session, document: FiscalDocument) -> bool:
     if keys != {attempt.external_id}:
         return False
 
+    from .nfse_documents import confirmed_event
+
+    if confirmed_event(db, document.id, cancellation_only=True):
+        return False
+
     # 6. The NFS-e the authority returned must be stored. Without it we have a
     #    claim about a document rather than the document.
     has_nfse_xml = db.scalar(

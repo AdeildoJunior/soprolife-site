@@ -42,7 +42,7 @@ from sqlalchemy.orm import Session
 from ..config import Settings
 from ..models import (FiscalAttempt, FiscalDocument, FiscalIssuanceRequest, Person,
                       SpirometryExam, utcnow)
-from . import nfse
+from . import nfse, nfse_documents
 from .idempotency import payload_fingerprint
 from .nfse_external_issuance import IMPORT_OPERATION
 from .nfse_national.document_description import document_service_description
@@ -223,7 +223,7 @@ def serialize_request(row: FiscalIssuanceRequest | None) -> dict | None:
         'id', 'document_id', 'kind', 'status', 'authorized_by', 'authorized_at', 'expires_at',
         'claimed_at', 'finished_at', 'operation_id', 'result_code', 'external_id',
         'provider_post_count', 'provider_get_count')} | {
-        'amount_confirmed': f'{row.amount_confirmed:.2f}'}
+        'amount_confirmed': f'{row.amount_confirmed:.2f}' if row.amount_confirmed is not None else None}
 
 
 # ------------------------------------------------------------------- queue
@@ -423,7 +423,7 @@ def _ring_doorbell(settings: Settings, row: FiscalIssuanceRequest) -> None:
 
 
 def _create_request(db: Session, settings: Settings, doc: FiscalDocument, prep, *, kind: str,
-                    amount: Decimal, idempotency_key: str, actor: str,
+                    amount: Decimal | None, idempotency_key: str, actor: str,
                     request_id: str | None) -> FiscalIssuanceRequest:
     key = payload_fingerprint({'m66': idempotency_key, 'kind': kind})
     replay = db.scalars(select(FiscalIssuanceRequest).where(
@@ -451,7 +451,8 @@ def _create_request(db: Session, settings: Settings, doc: FiscalDocument, prep, 
     nfse.record(db, f'production_{kind}_authorized', 'fiscal_document', doc.id, actor, request_id,
                 issuance_request_id=row.id, exam_code=exam.public_code if exam else None,
                 itens=len(_grouped_items_with_codes(db, doc)) or None,
-                valor_documentado=f'{amount:.2f}', operation=kind, environment=PRODUCTION,
+                valor_documentado=f'{amount:.2f}' if amount is not None else None,
+                operation=kind, environment=PRODUCTION,
                 status='authorized')
     db.commit()
     try:
@@ -525,14 +526,19 @@ def authorize_reconcile(db: Session, document_id: str, *, idempotency_key: str,
     doc = nfse.get_document(db, document_id, lock=True)
     if doc.environment != PRODUCTION:
         nfse.fail('document_environment_mismatch')
-    if doc.state not in nfse.IN_FLIGHT | {'uncertain'}:
+    if doc.state in {'issued', 'cancelled'}:
+        if nfse_documents.authorized_attempt(db, doc.id) is None:
+            nfse.fail('nfse_access_key_unavailable')
+    elif doc.state not in nfse.IN_FLIGHT | {'uncertain', 'failed'}:
         nfse.fail('reconciliation_not_required')
     if _active_request(db, doc.id) is not None:
         nfse.fail('issuance_request_already_active')
     prep = nfse.latest_preparation(db, doc.id)
-    if prep is None or prep.amount_snapshot is None:
+    if prep is None:
         nfse.fail('preparation_required')
-    row = _create_request(db, settings, doc, prep, kind='reconcile', amount=prep.amount_snapshot,
+    amount = prep.amount_snapshot
+    row = _create_request(db, settings, doc, prep, kind='reconcile',
+                          amount=amount if amount and amount > 0 else None,
                           idempotency_key=idempotency_key, actor=actor, request_id=request_id)
     return serialize_request(row)
 

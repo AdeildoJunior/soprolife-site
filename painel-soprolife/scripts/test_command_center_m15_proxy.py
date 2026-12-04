@@ -489,6 +489,20 @@ class ProxyM15Tests(unittest.TestCase):
         handler = self.run_m15("GET", "/painel-soprolife/api/m15/pessoas")
         self.assertEqual(handler.statuses[-1], 502)
 
+    def test_danfse_tem_allowlist_pdf_apenas_no_get_exato(self):
+        ident = "11111111-1111-4111-8111-111111111111"
+        path = f"/fiscal/documentos/{ident}/danfse"
+        pdf = b"%PDF-synthetic-danfse"
+        FakeConnection.response = FakeResponse(body=pdf, headers={"Content-Type": "application/pdf"})
+        handler = self.run_m15("GET", "/painel-soprolife/api/m15" + path)
+        self.assertEqual(handler.statuses[-1], 200)
+        self.assertEqual(handler.wfile.getvalue(), pdf)
+        self.assertFalse(server._is_report_content("GET", path.replace(ident, "invalid")))
+        self.assertFalse(server._is_report_content("POST", path))
+        FakeConnection.response = FakeResponse(body=b"<NFSe/>", headers={"Content-Type": "application/xml"})
+        handler = self.run_m15("GET", "/painel-soprolife/api/m15" + path)
+        self.assertEqual(handler.statuses[-1], 502)
+
     def test_upload_multipart_de_laudo_tem_limite_dedicado_e_preserva_boundary(self):
         body = b"x" * (server._M15_MAX_REQUEST_BODY + 1)
         content_type = "multipart/form-data; boundary=fronteira-sintetica-m24a"

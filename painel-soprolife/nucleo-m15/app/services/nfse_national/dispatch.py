@@ -94,6 +94,16 @@ def _load_certificate(settings: Settings) -> LoadedCertificate:
         fail("restricted_certificate_unreadable")
 
 
+def production_transport(settings: Settings, certificate: LoadedCertificate | None = None):
+    certificate = certificate or _load_certificate(settings)
+    return HttpxProductionTransport(
+        network_enabled=settings.nfse_production_network_enabled,
+        environment=settings.nfse_environment,
+        mtls_certificate_pem=certificate.certificate_pem,
+        mtls_key_pem=private_key_pem(certificate),
+    )
+
+
 def _recipient(db: Session, preparation: FiscalPreparation, environment: str) -> Recipient:
     person = db.get(Person, preparation.recipient_person_id) if preparation.recipient_person_id else None
     if person is None or not person.cpf:
@@ -239,12 +249,7 @@ def resolve_national_provider(db: Session, settings: Settings, doc: FiscalDocume
     if transport is not None:
         live_transport = transport
     elif environment == "production":
-        live_transport = HttpxProductionTransport(
-            network_enabled=settings.nfse_production_network_enabled,
-            environment=environment,
-            mtls_certificate_pem=certificate.certificate_pem,
-            mtls_key_pem=private_key_pem(certificate),
-        )
+        live_transport = production_transport(settings, certificate)
     else:
         live_transport = HttpxRestrictedTransport(
             base_url=settings.nfse_restricted_base_url,

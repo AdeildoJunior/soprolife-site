@@ -43,6 +43,7 @@
     nationalConfigs: [], activeNationalConfig: null, configFormOpen: false, configBusy: false, configStatus: null,
     // M66 — produção: fila por exame, um de cada vez, com confirmação dupla.
     production: null, prodModal: null, prodBusy: false, prodPoll: null,
+    documentDetail: null,
     // M26.34 — NFS-e agrupada: composição escolhida à mão, tomador próprio.
     // `preview` é sempre o que o BACKEND respondeu: a tela nunca soma valores
     // por conta própria, para não existir um total que só a tela conhece.
@@ -309,7 +310,9 @@
       <td>${fmtDate(prep.competence)}</td>
       <td class="fin-num">${brl(prep.amount_snapshot)}</td>
       <td><span class="fiscal-chip fiscal-state-${esc(doc.state)}">${esc(STATE_LABELS[doc.state] || doc.state)}</span></td>
-      <td>${reasons || (doc.reconciliation_required ? '<span class="fiscal-chip fiscal-chip-uncertain">reconciliação necessária</span>' : "—")}</td>
+      <td>${reasons || (doc.reconciliation_required ? '<span class="fiscal-chip fiscal-chip-uncertain">reconciliação necessária</span>' : "—")}
+        ${doc.environment === "production" && isProduction() && m15().can("gestor")
+          ? documentButton(doc.id, doc.state) : ""}</td>
     </tr>`;
   }
 
@@ -366,6 +369,167 @@
 
   function isProduction() { return !!(state.status && state.status.environment === "production"); }
 
+  const DOCUMENT_STATES = new Set(["issued", "failed", "uncertain", "issuing", "reconciling", "cancelled"]);
+  const PORTAL_OBSERVATIONS = {
+    autorizada: "Autorizada no portal",
+    indisponivel: "Portal em manutenção ou indisponível",
+    nao_localizada: "Não localizada no portal",
+    rejeicao_dps: "Rejeição da DPS",
+    rejeicao_vinculada: "Rejeição vinculada do tomador",
+    rejeicao_prestador: "Rejeição vinculada do prestador",
+    rejeicao_intermediario: "Rejeição vinculada do intermediário",
+    cancelada: "Cancelada no portal",
+    cancelada_deferida: "Cancelamento deferido por análise fiscal",
+    cancelada_oficio: "Cancelada de ofício",
+    substituida: "Substituída no portal",
+  };
+  const PORTAL_COMPARISONS = {
+    conferir_evento_vinculado: "Conferir os Eventos Vinculados no portal.",
+    evento_confirmado: "Evento localizado na SEFIN.",
+    visibilidade_pendente: "Visibilidade no portal pendente.",
+    conferir_divergencia: "Divergência entre a observação no portal e a situação local.",
+    coincidente: "Situação compatível com a observação no portal.",
+  };
+  const DOCUMENT_ERRORS = {
+    fiscal_document_not_found: "Nota fora do histórico fiscal local.",
+    fiscal_artifact_unavailable: "Arquivo indisponível. Consulte a SEFIN (GET) para recuperar o XML.",
+    fiscal_artifact_integrity_failed: "O SHA-256 do arquivo diverge da evidência registrada.",
+    danfse_fonts_unavailable: "Fontes oficiais indisponíveis para gerar o DANFSe.",
+    danfse_portal_status_requires_confirmation: "Confira o cancelamento ou a substituição no portal antes de gerar o DANFSe.",
+    danfse_special_layout_required: "Esta operação requer o DANFSe especial.",
+  };
+
+  function documentButton(id, fiscalState) {
+    return id && DOCUMENT_STATES.has(fiscalState)
+      ? `<button type="button" class="m15-btn m15-btn-sec" data-nfse-document="${esc(id)}">Documentos</button>` : "";
+  }
+
+  function documentPanelHtml() {
+    if (!isProduction() || !m15().can("gestor")) return "";
+    const detail = state.documentDetail;
+    const item = detail && detail.item;
+    const xml = detail && detail.xml;
+    const available = !!state.status.production_issuance?.worker_configured;
+    return `<article class="panel fiscal-document-panel" data-nfse-panel>
+      <div class="panel-header"><h3 tabindex="-1" data-nfse-heading>Documentos NFS-e</h3></div>
+      <form class="fiscal-document-controls fiscal-document-form" data-nfse-lookup>
+        <label>Chave de acesso <input name="chave" maxlength="53" minlength="50"
+          autocomplete="off" spellcheck="false" required></label>
+        <button type="submit" class="m15-btn m15-btn-sec">Localizar</button>
+        <a href="https://www.nfse.gov.br/ConsultaPublica/" target="_blank" rel="noopener noreferrer">Consulta pública</a>
+      </form>
+      ${detail && detail.loading ? '<p role="status">Consultando histórico fiscal…</p>' : ""}
+      ${detail && detail.message ? `<p class="fiscal-live-status${detail.error ? " is-error" : ""}" role="status">
+        ${esc(detail.message)}</p>` : ""}
+      ${item ? `<div class="fiscal-document-detail">
+        <div class="fiscal-document-controls">
+          <strong>${esc(item.state === "failed" ? "DPS rejeitada" : STATE_LABELS[item.state] || item.state)}</strong>
+          <span>Documento <code>${short(item.id)}</code></span>
+          <button type="button" class="m15-btn m15-btn-sec" data-nfse-close>Fechar detalhes</button>
+        </div>
+        ${item.authorization_at ? `<p>Registro de autorização no painel em ${esc(documentTime(item.authorization_at))}.</p>` : ""}
+        ${item.last_error ? `<p>Última tentativa fiscal: <code>${esc(item.last_error)}</code></p>` : ""}
+        ${item.issue_codes?.length ? `<p>Código da emissão: <code>${esc(item.issue_codes.join(", "))}</code></p>` : ""}
+        ${item.lookup_result ? `<p>Última consulta SEFIN: <code>${esc(item.lookup_result)}</code></p>` : ""}
+        ${item.sefin_event ? `<p>Evento vinculado confirmado pela SEFIN: <code>${esc(item.sefin_event)}</code>,
+          conferido em ${esc(documentTime(item.sefin_event_at))}.</p>` : ""}
+        ${item.portal_observation ? `<p>Observação no portal em ${esc(documentTime(item.portal_observed_at))}:
+          ${esc(PORTAL_OBSERVATIONS[item.portal_observation])}. ${esc(PORTAL_COMPARISONS[item.comparison] || "")}</p>` : ""}
+        <div class="fiscal-document-controls">
+          ${xml ? `<button type="button" class="m15-btn m15-btn-sec" data-nfse-file="view">Ver XML</button>
+            <button type="button" class="m15-btn m15-btn-sec" data-nfse-file="xml">Baixar XML</button>
+            <button type="button" class="m15-btn m15-btn-sec" data-nfse-file="pdf">DANFSe PDF</button>`
+            : '<span>XML ainda indisponível no painel.</span>'}
+          ${available ? '<button type="button" class="m15-btn m15-btn-sec" data-prod-reconcile="' + esc(item.id) + '">Consultar SEFIN (GET)</button>' : ""}
+          ${item.public_url ? `<a href="${esc(item.public_url)}" rel="noopener noreferrer" target="_blank">Abrir nota no portal</a>` : ""}
+        </div>
+        ${xml ? `<p class="fiscal-document-hash">SHA-256 <code>${esc(xml.sha256)}</code></p>` : ""}
+        ${detail.preview !== undefined ? `<pre class="fiscal-xml-preview" tabindex="0">${esc(detail.preview)}</pre>` : ""}
+        <form class="fiscal-document-controls fiscal-document-form" data-nfse-observation>
+          <label>Situação vista no portal <select name="status" required>
+            <option value="">Selecionar</option>
+            ${Object.entries(PORTAL_OBSERVATIONS).map(([value, label]) => `<option value="${value}">${esc(label)}</option>`).join("")}
+          </select></label>
+          <button type="submit" class="m15-btn m15-btn-sec">Registrar observação</button>
+        </form>
+      </div>` : ""}
+    </article>`;
+  }
+
+  function documentTime(value) {
+    return new Intl.DateTimeFormat("pt-BR", {
+      dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo",
+    }).format(new Date(value.endsWith("Z") || /[+-]\d\d:\d\d$/.test(value) ? value : value + "Z"));
+  }
+
+  function openDocument(path, options, focus = true) {
+    const detail = { loading: true };
+    state.documentDetail = detail;
+    render();
+    if (focus) document.querySelector(`#${ROOT} [data-nfse-heading]`)?.focus();
+    return api(path, options).then((item) => {
+      detail.item = item;
+      return api(`/fiscal/documentos/${encodeURIComponent(item.id)}/arquivos`);
+    }).then((files) => {
+      detail.xml = files.itens.find((file) => file.kind === "nfse_xml");
+    }).catch((error) => {
+      detail.message = DOCUMENT_ERRORS[error.code] || errorMessage(error);
+      detail.error = true;
+    }).finally(() => {
+      detail.loading = false;
+      if (state.documentDetail === detail) {
+        render();
+        if (focus) document.querySelector(`#${ROOT} [data-nfse-heading]`)?.focus();
+      }
+    });
+  }
+
+  function evidencePath(id) {
+    return `/fiscal/producao/documentos/${encodeURIComponent(id)}/evidencias`;
+  }
+
+  async function xmlText(blob) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (bytes[0] === 0xFF && bytes[1] === 0xFE) return new TextDecoder("utf-16le").decode(bytes);
+    if (bytes[0] === 0xFE && bytes[1] === 0xFF) return new TextDecoder("utf-16be").decode(bytes);
+    const prefix = new TextDecoder().decode(bytes.subarray(0, 200));
+    const encoding = /^<\?xml[^>]*encoding\s*=\s*["']([A-Za-z0-9_-]+)["']/i.exec(prefix);
+    return new TextDecoder(encoding ? encoding[1] : "utf-8").decode(bytes);
+  }
+
+  async function fiscalFile(action) {
+    const detail = state.documentDetail;
+    if (!detail || !detail.item || !detail.xml || detail.loading) return;
+    const pdf = action === "pdf";
+    const base = `/fiscal/documentos/${encodeURIComponent(detail.item.id)}`;
+    const path = pdf ? base + "/danfse" : `${base}/arquivos/${encodeURIComponent(detail.xml.id)}/conteudo`;
+    try {
+      const blob = await m15().apiBlob(path + (action === "view" ? "?visualizar=true" : ""), {
+        aceitaBlob: [pdf ? "application/pdf" : "application/xml"],
+      });
+      if (detail !== state.documentDetail) return;
+      if (action === "view") {
+        detail.preview = await xmlText(blob);
+      } else {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = blob.nomeSugerido || (pdf ? "danfse.pdf" : "nfse.xml");
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      detail.error = false;
+      detail.message = "";
+    } catch (error) {
+      detail.message = DOCUMENT_ERRORS[error.code] || errorMessage(error);
+      detail.error = true;
+    }
+    if (state.documentDetail === detail) {
+      render();
+      if (action === "view" && !detail.error) document.querySelector(`#${ROOT} .fiscal-xml-preview`)?.focus();
+    }
+  }
+
   function productionRowHtml(row, canManage) {
     const reason = row.block_label
       ? `<span class="fiscal-chip fiscal-chip-blocked" title="${esc((row.blocking_reasons || []).join(", "))}">${esc(row.block_label)}</span>`
@@ -379,7 +543,7 @@
     }
     return `<tr class="fiscal-row">
       <td><strong>${esc(row.exam_code)}</strong></td>
-      <td>${action}</td>
+      <td>${action} ${documentButton(row.document_id, row.document_state)}</td>
       <td>${esc(row.patient_name || "—")}</td>
       <td>${fmtDate(row.service_date)}</td>
       <td>${esc(row.flow_label || row.flow || "—")}</td>
@@ -505,7 +669,7 @@
             <div><dt>Estado</dt><dd><span class="fiscal-chip ${PROD_STATUS_CLASS[doc.state] || ""}">${
               esc(STATE_LABELS[doc.state] || doc.state)}</span></dd></div>
           </dl>
-          <div class="fiscal-group-doc-actions">${situacao}
+          <div class="fiscal-group-doc-actions">${situacao} ${documentButton(doc.id, doc.state)}
             ${podeEmitir ? `<button type="button" class="fiscal-emit-btn" data-group-issue="${esc(doc.id)}">Emitir NFS-e</button>` : ""}
           </div>
         </div>`;
@@ -571,10 +735,11 @@
     } else if (modal.request) {
       const r = modal.request;
       body = `<p class="fiscal-live-status${["rejected", "refused", "expired"].includes(r.status) ? " is-error" : ""}" role="status">
-          ${esc(REQUEST_STATUS_LABELS[r.status] || r.status)}</p>
+          ${esc(r.kind === "reconcile" && r.status === "running" ? "Consultando a SEFIN…"
+            : REQUEST_STATUS_LABELS[r.status] || r.status)}</p>
         <dl class="fiscal-readiness-grid">
           <div><dt>Pedido</dt><dd><code>${short(r.id)}</code></dd></div>
-          <div><dt>Valor confirmado</dt><dd>${brl(r.amount_confirmed)}</dd></div>
+          ${r.kind === "issue" ? `<div><dt>Valor confirmado</dt><dd>${brl(r.amount_confirmed)}</dd></div>` : ""}
           <div><dt>Envios à SEFIN</dt><dd>${esc(r.provider_post_count)}</dd></div>
           ${r.external_id ? `<div class="fiscal-wide"><dt>Chave de acesso</dt><dd><code>${esc(r.external_id)}</code></dd></div>` : ""}
           ${r.result_code ? `<div><dt>Código</dt><dd><code>${esc(r.result_code)}</code></dd></div>` : ""}
@@ -653,8 +818,8 @@
   };
 
   function errorMessage(err) {
-    const code = err && err.detalhe && err.detalhe.codigo;
-    return (code && (PROD_ERRORS[code] || code)) || (err && err.message) || String(err);
+    const code = (err && err.detalhe && err.detalhe.codigo) || (err && err.code);
+    return (code && (DOCUMENT_ERRORS[code] || PROD_ERRORS[code] || code)) || (err && err.message) || String(err);
   }
 
   function stopPolling() {
@@ -671,6 +836,9 @@
         state.prodPoll = setTimeout(() => pollRequest(requestId, attempt + 1), 3000);
       } else {
         loadProduction();
+        if (state.documentDetail?.item?.id === request.document_id) {
+          openDocument(evidencePath(request.document_id), undefined, false);
+        }
       }
     }).catch((err) => {
       if (state.prodModal) { state.prodModal.error = errorMessage(err); render(); }
@@ -751,6 +919,7 @@
     const el = root();
     if (!el) return;
     if (!m15() || !m15().hasToken()) {
+      state.documentDetail = null;
       el.innerHTML = empty("Entre no Núcleo M15 para ver a fila fiscal.");
       return;
     }
@@ -761,6 +930,7 @@
     const canManage = m15().can("gestor") && !isProduction();
     const eligibleOnScreen = state.documents.filter((d) => d.state === "pending");
     el.innerHTML = `
+      ${documentPanelHtml()}
       ${productionPanelHtml()}
       ${groupedPanelHtml()}
       ${readinessHtml(state.status)}
@@ -832,6 +1002,20 @@
     if (!within) return;
 
     if (event.target.closest("[data-fiscal-refresh]")) { load(); return; }
+
+    const nfseDocument = event.target.closest("[data-nfse-document]");
+    if (nfseDocument) {
+      openDocument(evidencePath(nfseDocument.dataset.nfseDocument));
+      return;
+    }
+    if (event.target.closest("[data-nfse-close]")) {
+      state.documentDetail = null;
+      render();
+      document.querySelector(`#${ROOT} [data-nfse-heading]`)?.focus();
+      return;
+    }
+    const fileButton = event.target.closest("[data-nfse-file]");
+    if (fileButton) { fiscalFile(fileButton.dataset.nfseFile); return; }
 
     const issueBtn = event.target.closest("[data-prod-issue]");
     if (issueBtn) {
@@ -1009,6 +1193,21 @@
         setStatus((err && err.message) || String(err), true);
         render();
       });
+    }
+  });
+
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (form.matches(`#${ROOT} [data-nfse-lookup]`)) {
+      event.preventDefault();
+      const chave = new FormData(form).get("chave").trim();
+      openDocument("/fiscal/producao/documentos/por-chave", { method: "POST", body: JSON.stringify({ chave }) });
+    } else if (form.matches(`#${ROOT} [data-nfse-observation]`) && state.documentDetail?.item) {
+      event.preventDefault();
+      const status = new FormData(form).get("status");
+      const id = encodeURIComponent(state.documentDetail.item.id);
+      openDocument(`/fiscal/producao/documentos/${id}/observacao-portal`,
+        { method: "POST", body: JSON.stringify({ status }) }, false);
     }
   });
 

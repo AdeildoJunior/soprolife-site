@@ -27,9 +27,9 @@ from .response_diagnostics import (classify_erros_array, decode_documented_error
 from .responses import (TransportOutcome, classify_issue_response, classify_reconcile_response,
                         safe_diagnostic_code, to_provider_outcome)
 from .signer import LoadedCertificate, sign_dps, verify_dps_signature
-from .transport import PATH_GET_DPS, PATH_ISSUE_NFSE, NationalTransport, TransportRequest
+from .transport import PATH_GET_DPS, PATH_GET_NFSE, PATH_ISSUE_NFSE, NationalTransport, TransportRequest
 from .wire import (JSON_ACCEPT_HEADERS, JSON_REQUEST_HEADERS, WireFormatError,
-                   build_issue_request_body, decode_nfse_document_response,
+                   build_issue_request_body, decode_dps_access_key, decode_nfse_document_response,
                    decode_nfse_success_envelope, extract_processing_timestamp,
                    find_nfse_access_key_in_response, looks_like_nfse_envelope)
 from .xsd_validation import XsdValidationError, validate_dps_xml
@@ -317,6 +317,22 @@ class NationalNfseProvider:
                 else:
                     access_key = decoded.access_key
                     returned_document = decoded.nfse_xml
+            elif self.expected_tp_amb == 1:
+                # Production records authorization only after the second GET
+                # confirms the key with its original NFS-e.
+                try:
+                    key = decode_dps_access_key(response.body, expected_tp_amb=1)
+                    response = self._transport.send(TransportRequest(
+                        method="GET", path=PATH_GET_NFSE.format(chave_acesso=key),
+                        headers=dict(JSON_ACCEPT_HEADERS)))
+                    if 200 <= response.status_code < 300:
+                        decoded = decode_nfse_document_response(
+                            response.body, expected_access_key=key, expected_tp_amb=1)
+                        access_key, returned_document = decoded.access_key, decoded.nfse_xml
+                except WireFormatError:
+                    pass
+                except Exception as caught:
+                    exc = caught
             else:
                 access_key = find_nfse_access_key_in_response(response.body)
         classified = classify_reconcile_response(
@@ -324,9 +340,13 @@ class NationalNfseProvider:
             body_valid=access_key is not None,
         )
         outcome = to_provider_outcome(classified, operation=operation)
+        diagnostic = safe_diagnostic_code(classified)
+        if self.expected_tp_amb == 1 and outcome in (Outcome.NOT_FOUND, Outcome.REJECTED):
+            outcome = Outcome.UNCERTAIN
+            diagnostic = f"provider_lookup:http_{response.status_code}"
         external_id = access_key if outcome in (Outcome.ISSUED, Outcome.CANCELLED) else None
         processed_at = extract_processing_timestamp(response.body) if response is not None else None
-        return ProviderResult(outcome, external_id, safe_diagnostic_code(classified),
+        return ProviderResult(outcome, external_id, diagnostic,
                               returned_document=returned_document,
                               provider_processed_at=processed_at)
 

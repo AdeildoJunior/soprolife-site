@@ -47,6 +47,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -62,7 +63,7 @@ from app.services.nfse_national.transport import (  # noqa: E402
 
 EXPECTED_ENDPOINT = "https://sefin.nfse.gov.br/SefinNacional"
 POST_TIMEOUT_SECONDS = 60.0
-MAX_GETS = 2                     # GET /dps/{id} and, only if needed, GET /nfse/{chave}
+MAX_GETS = 2                     # DPS → XML, or XML → the reported event
 CERT_CREDENTIAL = "nfse-a1.pfx"
 PASSWORD_CREDENTIAL = "nfse-a1-password"
 SUPPORTED_FLOWS = ("DIRECT", "HOME", "PASTORE", "EEG")
@@ -242,7 +243,8 @@ class OneShotProductionTransport(HttpxProductionTransport):
             raise OneShotViolation("GET antes da fase de reconciliação")
         if LEDGER.get_count >= MAX_GETS:
             raise OneShotViolation("limite de consultas de reconciliação atingido")
-        if not (request.path.startswith("/dps/") or request.path.startswith("/nfse/")):
+        if not (re.fullmatch(r"/dps/DPS[0-9A-Z]{42}", request.path)
+                or re.fullmatch(r"/nfse/[0-9A-Z]{50}(?:/eventos/(?:101101|105102|105104|305101|202205|203206|204207)/1)?", request.path)):
             raise OneShotViolation(f"GET para caminho inesperado: {request.path}")
         LEDGER.get_count += 1
         event = {"method": "GET", "path": request.path, "started_at_utc": _utcnow()}
@@ -386,7 +388,7 @@ def claim(sessionmaker, request_id: str, kind: str) -> dict | None:
                 "exam_id": row.spirometry_exam_id, "preparation_id": row.preparation_id,
                 "preparation_fingerprint": row.preparation_fingerprint,
                 "recipient_fingerprint": row.recipient_fingerprint,
-                "amount": Decimal(row.amount_confirmed), "actor": row.authorized_by}
+                "amount": row.amount_confirmed, "actor": row.authorized_by}
 
 
 def guards(db, facts: dict, settings) -> tuple[list[str], dict]:
@@ -394,7 +396,7 @@ def guards(db, facts: dict, settings) -> tuple[list[str], dict]:
     from sqlalchemy import select
 
     from app.models import FiscalAttempt, FiscalDocument, Person, SpirometryExam
-    from app.services import nfse
+    from app.services import nfse, nfse_documents
     from app.services.idempotency import payload_fingerprint
     from app.services.nfse_national import clock as clock_module
     from app.services.nfse_national.certificate_guard import evaluate_certificate_margin
@@ -424,7 +426,11 @@ def guards(db, facts: dict, settings) -> tuple[list[str], dict]:
     expected: dict = {}
 
     if facts["kind"] == "reconcile":
-        check("reconciliation_not_required", doc.state in nfse.IN_FLIGHT | {"uncertain"})
+        if doc.state in {"issued", "cancelled"}:
+            check("nfse_access_key_unavailable", nfse_documents.authorized_attempt(db, doc.id) is not None)
+        else:
+            allowed = nfse.IN_FLIGHT | {"uncertain", "failed"}
+            check("reconciliation_not_required", doc.state in allowed)
     else:
         check("document_not_pending", doc.state == "pending")
         check("document_not_eligible", doc.eligibility == "eligible" and not doc.blocking_reasons)
@@ -441,7 +447,8 @@ def guards(db, facts: dict, settings) -> tuple[list[str], dict]:
         check("preparation_stale", prep.fingerprint == payload_fingerprint(current))
         check("flow_not_supported", prep.flow in SUPPORTED_FLOWS)
         check("amount_mismatch", prep.amount_snapshot is not None
-              and Decimal(prep.amount_snapshot) == facts["amount"] and facts["amount"] > 0)
+              and facts["amount"] is not None and facts["amount"] > 0
+              and Decimal(prep.amount_snapshot) == facts["amount"])
         if prep.flow == "PASTORE":
             # M70 — the fingerprint already covers partnership/unit/amount;
             # these are the same facts re-derived independently from the live
@@ -529,42 +536,89 @@ def _document_state(sessionmaker, document_id: str) -> dict:
         }
 
 
-def _fetch_nfse_document(sessionmaker, settings, facts: dict, access_key: str) -> dict:
-    """Only when reconciliation settled ``issued`` without the NFS-e XML (the
-    M58 contract needs it): one GET /nfse/{chave}, stored as evidence on the
-    reconcile attempt. Read-only toward SEFIN."""
-    from sqlalchemy import select
-
-    from app.models import FiscalArtifact, FiscalAttempt
-    from app.services import nfse
-    from app.services.nfse_national import artifacts as artifact_storage
+def _fetch_nfse_document(sessionmaker, settings, facts: dict, *, check_event=False) -> dict:
+    """Use the key from local evidence, with no DPS allocation or issuance preparation."""
+    from app.services import nfse, nfse_documents as documents
     from app.services.nfse_national import dispatch
+    from app.services.nfse_national.identifiers import nfse_access_key_id
     from app.services.nfse_national.wire import JSON_ACCEPT_HEADERS, decode_nfse_document_response
+
     with sessionmaker() as db:
-        doc = nfse.get_document(db, facts["document_id"])
-        prep = nfse.latest_preparation(db, doc.id)
-        provider = dispatch.resolve_national_provider(db, settings, doc, prep, facts["actor"])
-        response = provider._transport.send(TransportRequest(
-            method="GET", path=PATH_GET_NFSE.format(chave_acesso=access_key.removeprefix("NFS")),
-            headers=dict(JSON_ACCEPT_HEADERS)))
-        if not 200 <= response.status_code < 300:
-            db.rollback()
-            return {"http_status": response.status_code, "stored": False}
-        decoded = decode_nfse_document_response(response.body, expected_access_key=access_key,
-                                                expected_tp_amb=1)
-        attempt = db.scalars(select(FiscalAttempt).where(
-            FiscalAttempt.document_id == doc.id, FiscalAttempt.operation == "reconcile",
-            FiscalAttempt.phase == "completed").order_by(FiscalAttempt.number.desc())).first()
-        stored = artifact_storage.write_artifact(
-            settings.resolved_fiscal_artifacts_storage_dir(), document_id=doc.id,
-            attempt_id=attempt.id, kind="nfse_xml", data=decoded.nfse_xml)
-        db.add(FiscalArtifact(document_id=doc.id, attempt_id=attempt.id, kind="nfse_xml",
-                              storage_relative_path=str(stored.relative_path), sha256=stored.sha256,
-                              size_bytes=stored.size_bytes, created_by=facts["actor"]))
+        doc = nfse.get_document(db, facts["document_id"], lock=True)
+        attempt = documents.authorized_attempt(db, doc.id)
+        if doc.state not in {"issued", "cancelled"} or attempt is None:
+            return {"code": "nfse_access_key_unavailable"}
+        key = nfse_access_key_id(attempt.external_id)
+        observation, _ = documents.latest_observation(db, doc.id) if check_event else (None, None)
+        event_type = documents.PORTAL_EVENT_CODES.get(observation)
+        rows = documents.xml_rows(db, doc.id)
+        if rows and rows[0].xml_gzip is None:
+            # Legacy 0600 files belong to this worker. Archive their original
+            # bytes before consulting SEFIN, even during portal/API downtime.
+            try:
+                local = documents.verified_bytes(settings, rows[0])
+            except documents.DocumentError:
+                pass
+            else:
+                stored = documents.store_original(db, doc, attempt, local, key, facts["actor"])
+                nfse.record(db, "nfse_document_archived", "fiscal_document", doc.id, facts["actor"],
+                            f"m66:{facts['id']}", evidencia_nfse_recebida_sha256=stored.sha256)
+                db.commit()
+        db.rollback()
+
+    transport = dispatch.production_transport(settings)
+    response = transport.send(TransportRequest(
+        method="GET", path=PATH_GET_NFSE.format(chave_acesso=key.removeprefix("NFS")),
+        headers=dict(JSON_ACCEPT_HEADERS)))
+    if not 200 <= response.status_code < 300:
+        return {"code": f"provider_lookup:http_{response.status_code}"}
+    decoded = decode_nfse_document_response(response.body, expected_access_key=key, expected_tp_amb=1)
+    with sessionmaker() as db:
+        doc = nfse.get_document(db, facts["document_id"], lock=True)
+        attempt = documents.authorized_attempt(db, doc.id)
+        if (doc.state not in {"issued", "cancelled"} or attempt is None
+                or nfse_access_key_id(attempt.external_id) != key):
+            return {"code": "fiscal_xml_key_conflict"}
+        stored = documents.store_original(db, doc, attempt, decoded.nfse_xml, key, facts["actor"])
         nfse.record(db, "nfse_document_fetched", "fiscal_document", doc.id, facts["actor"],
                     f"m66:{facts['id']}", evidencia_nfse_recebida_sha256=stored.sha256)
         db.commit()
-        return {"http_status": response.status_code, "stored": True, "sha256": stored.sha256}
+    if event_type:
+        bare_key = key.removeprefix("NFS")
+        response = transport.send(TransportRequest(
+            method="GET", path=f"/nfse/{bare_key}/eventos/{event_type}/1",
+            headers=dict(JSON_ACCEPT_HEADERS)))
+        if not 200 <= response.status_code < 300:
+            return {"code": f"provider_event_lookup:http_{response.status_code}"}
+        event = documents.decode_event(response.body, bare_key, event_type)
+        with sessionmaker() as db:
+            doc = nfse.get_document(db, facts["document_id"], lock=True)
+            attempt = documents.authorized_attempt(db, doc.id)
+            if not attempt or nfse_access_key_id(attempt.external_id) != key:
+                return {"code": "fiscal_xml_key_conflict"}
+            nfse.record(db, "nfse_event_confirmed", "fiscal_document", doc.id, facts["actor"],
+                        f"m66:{facts['id']}", codigo=event_type, sha256=hashlib.sha256(event).hexdigest())
+            db.commit()
+    return {"code": None}
+
+
+def _confirm_document(sessionmaker, settings, facts: dict, report: dict, *, check_event=False) -> str | None:
+    from app.services.nfse_documents import DocumentError
+    from app.services.nfse_national.wire import WireFormatError
+
+    LEDGER.phase = "reconcile"
+    try:
+        result = _fetch_nfse_document(sessionmaker, settings, facts, check_event=check_event)
+        return result["code"]
+    except DocumentError as exc:
+        return str(exc)
+    except WireFormatError:
+        return "fiscal_authority_xml_invalid"
+    except Exception as exc:
+        report["nfse_document_fetch_error"] = type(exc).__name__
+        return "fiscal_authority_unavailable"
+    finally:
+        LEDGER.phase = "closed"
 
 
 def finish(sessionmaker, request_id: str, status: str, result_code: str | None, **fields) -> None:
@@ -594,11 +648,7 @@ def _reconcile_phase(sessionmaker, settings, facts: dict, report: dict) -> dict:
         report["operate_reconcile_error"] = _error_code(exc)
     state = _document_state(sessionmaker, facts["document_id"])
     if state["state"] == "issued" and state["external_id"] and not state["has_nfse_xml"]:
-        try:
-            report["nfse_document_fetch"] = _fetch_nfse_document(
-                sessionmaker, settings, facts, state["external_id"])
-        except Exception as exc:
-            report["nfse_document_fetch_error"] = type(exc).__name__
+        report["document_check_code"] = _confirm_document(sessionmaker, settings, facts, report)
         state = _document_state(sessionmaker, facts["document_id"])
     LEDGER.phase = "closed"
     return state
@@ -672,12 +722,20 @@ def run_request(request_id: str, kind: str, *, sessionmaker, settings_factory,
         status = {"issued": "issued", "failed": "rejected"}.get(state["state"], "uncertain")
         operation_id = state["issue_operation_id"]
     else:
-        state = _reconcile_phase(sessionmaker, settings, facts, report)
-        status = {"issued": "reconciled", "failed": "rejected"}.get(state["state"], "uncertain")
+        state = _document_state(sessionmaker, facts["document_id"])
+        if state["state"] in {"issued", "cancelled"}:
+            report["document_check_code"] = _confirm_document(
+                sessionmaker, settings, facts, report, check_event=True)
+            state = _document_state(sessionmaker, facts["document_id"])
+            status = "uncertain" if report["document_check_code"] else "reconciled"
+        else:
+            state = _reconcile_phase(sessionmaker, settings, facts, report)
+            status = {"issued": "reconciled", "failed": "rejected"}.get(state["state"], "uncertain")
         operation_id = state["reconcile_operation_id"]
 
-    result_code = (None if status in ("issued", "reconciled") else
-                   "pre_send_guard_failed" if LEDGER.pre_send_refusal else f"document_{state['state']}")
+    result_code = report.get("document_check_code") or (
+        None if status in ("issued", "reconciled") else
+        "pre_send_guard_failed" if LEDGER.pre_send_refusal else f"document_{state['state']}")
     finish(sessionmaker, request_id, status, result_code, operation_id=operation_id,
            external_id=state["external_id"] if state["state"] == "issued" else None)
     report.update(final_state=state["state"], status=status, fiscal_validity=state["fiscal_validity"],

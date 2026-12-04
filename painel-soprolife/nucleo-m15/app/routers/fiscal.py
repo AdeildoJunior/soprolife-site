@@ -1,7 +1,7 @@
 """Administrative fiscal API. Independent flag, existing authentication/CSRF/RBAC."""
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -10,15 +10,16 @@ from ..config import get_settings
 from ..db import get_db
 from ..fiscal_schemas import (PolicyCreate, PrepareRequest, OperationRequest, BatchRequest,
                               GroupedPrepareRequest, GroupedRecipientChange,
-                              ProductionIssueConfirmation)
-from ..models import FiscalPolicy, FiscalDocument, FiscalAttempt, FiscalPreparation, User
+                              ProductionIssueConfirmation, AccessKeyLookup, PortalObservation)
+from ..models import FiscalPolicy, FiscalDocument, FiscalAttempt, FiscalPreparation, FiscalArtifact, User
 from ..pagination import PageParams, paginate
 from ..security import ROLE_ADMIN, ROLE_GESTOR, ROLE_LEITURA, require_role, user_has_explicit_role
-from ..services import nfse
+from ..services import nfse, nfse_documents as fiscal_documents, nfse_danfse
 from ..services import nfse_grouped as grouped
 from ..services import nfse_production_issuance as production
 from ..services.idempotency import payload_fingerprint
 from ..services.nfse_national import fiscal_config
+from ..services.nfse_national.identifiers import InvalidIdentifierError
 from ..services.nfse_national.config import NationalDpsConfigurationVersionCreate
 from ..services.nfse_national.preflight import run_offline_preflight
 from ..services.nfse_national.production_gates import compute_production_readiness
@@ -393,39 +394,123 @@ def grouped_change_recipient(document_id: str, payload: GroupedRecipientChange,
     return nfse.serialize_document(db, doc)
 
 
+PRIVATE_HEADERS = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
+
+
+def _production_document(db, document_id, user):
+    doc = _document_access(db, document_id, user)
+    if doc.environment != 'production' or doc.state not in fiscal_documents.TERMINAL_STATES:
+        nfse.fail('fiscal_document_not_found', 404)
+    return doc
+
+
+@router.post('/producao/documentos/por-chave')
+def by_access_key(payload: AccessKeyLookup, response: Response, db: Session = Depends(get_db),
+                  user: User = Depends(require_role(ROLE_GESTOR))):
+    try:
+        document_id = fiscal_documents.find_by_key(db, payload.chave)
+    except InvalidIdentifierError:
+        nfse.fail('nfse_access_key_invalid', 422)
+    if document_id is None:
+        nfse.fail('fiscal_document_not_found', 404)
+    doc = _production_document(db, document_id, user)
+    response.headers.update(PRIVATE_HEADERS)
+    return fiscal_documents.status(db, doc)
+
+
+@router.get('/producao/documentos/{document_id}/evidencias')
+def document_evidence(document_id: str, response: Response, db: Session = Depends(get_db),
+                      user: User = Depends(require_role(ROLE_GESTOR))):
+    doc = _production_document(db, document_id, user)
+    response.headers.update(PRIVATE_HEADERS)
+    return fiscal_documents.status(db, doc)
+
+
+@router.post('/producao/documentos/{document_id}/observacao-portal')
+def observe_portal(document_id: str, payload: PortalObservation, request: Request, response: Response,
+                   db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_GESTOR))):
+    doc = _production_document(db, document_id, user)
+    nfse.record(db, 'portal_observed', 'fiscal_document', doc.id, user.id,
+                request.state.request_id, status=payload.status)
+    db.commit()
+    response.headers.update(PRIVATE_HEADERS)
+    return fiscal_documents.status(db, doc)
+
+
 @router.get('/documentos/{document_id}/arquivos')
-def document_files(document_id: str, db: Session = Depends(get_db),
+def document_files(document_id: str, response: Response, db: Session = Depends(get_db),
                    user: User = Depends(require_role(ROLE_GESTOR))):
-    from ..models import FiscalArtifact
     _document_access(db, document_id, user)
-    rows = db.scalars(select(FiscalArtifact).where(FiscalArtifact.document_id == document_id,
-        FiscalArtifact.kind.in_(['nfse_xml', 'danfse_pdf'])).order_by(FiscalArtifact.created_at.desc())).all()
-    return {'itens': [{'id': a.id, 'kind': a.kind, 'size_bytes': a.size_bytes} for a in rows]}
+    response.headers.update(PRIVATE_HEADERS)
+    rows = db.execute(select(
+        FiscalArtifact.id, FiscalArtifact.kind, FiscalArtifact.size_bytes,
+        FiscalArtifact.sha256, FiscalArtifact.xml_gzip.is_not(None).label("archived"),
+    ).where(FiscalArtifact.document_id == document_id,
+            FiscalArtifact.kind.in_(['nfse_xml', 'danfse_pdf'])).order_by(
+        FiscalArtifact.xml_gzip.is_not(None).desc(), FiscalArtifact.created_at.desc())).all()
+    archived = any(a.archived for a in rows)
+    return {'itens': [{'id': a.id, 'kind': a.kind, 'size_bytes': a.size_bytes, 'sha256': a.sha256}
+                      for a in rows if not archived or a.kind != 'nfse_xml' or a.archived]}
+
+
+def _artifact_response(data, media_type, document_id, suffix):
+    return Response(data, media_type=media_type, headers={
+        **PRIVATE_HEADERS, 'Content-Disposition': f'attachment; filename="nfse-{document_id}.{suffix}"',
+    })
 
 
 @router.get('/documentos/{document_id}/arquivos/{artifact_id}/conteudo')
-def download_file(document_id: str, artifact_id: str, request: Request,
+def download_file(document_id: str, artifact_id: str, request: Request, visualizar: bool = False,
                   db: Session = Depends(get_db), settings=Depends(enabled),
                   user: User = Depends(require_role(ROLE_GESTOR))):
-    from hashlib import sha256
-    from pathlib import Path
-    from fastapi.responses import Response
-    from ..models import FiscalArtifact
-    from ..services.nfse_national.artifacts import read_artifact, FiscalArtifactStorageError
-    _document_access(db, document_id, user)
+    doc = _document_access(db, document_id, user)
     artifact = db.get(FiscalArtifact, artifact_id)
     if not artifact or artifact.document_id != document_id or artifact.kind not in {'nfse_xml', 'danfse_pdf'}:
         nfse.fail('fiscal_artifact_not_found', 404)
     try:
-        data = read_artifact(settings.resolved_fiscal_artifacts_storage_dir(), Path(artifact.storage_relative_path))
-    except (FiscalArtifactStorageError, ValueError, OSError):
-        nfse.fail('fiscal_artifact_unavailable', 409)
-    if len(data) != artifact.size_bytes or sha256(data).hexdigest() != artifact.sha256:
-        nfse.fail('fiscal_artifact_integrity_failed', 409)
+        data = fiscal_documents.verified_bytes(settings, artifact)
+        if artifact.kind == 'nfse_xml' and doc.environment == 'production':
+            attempt = fiscal_documents.authorized_attempt(db, doc.id)
+            if not attempt:
+                nfse.fail('nfse_access_key_unavailable')
+            fiscal_documents.authorized_xml(data, attempt.external_id)
+    except fiscal_documents.DocumentError as exc:
+        nfse.fail(str(exc))
     pdf = artifact.kind == 'danfse_pdf'
-    nfse.record(db, 'artifact_downloaded', 'fiscal_document', document_id, user.id,
+    nfse.record(db, 'artifact_viewed' if visualizar and not pdf else 'artifact_downloaded',
+                'fiscal_document', document_id, user.id,
                 request.state.request_id, tipo=artifact.kind, sha256=artifact.sha256)
     db.commit()
-    return Response(data, media_type='application/pdf' if pdf else 'application/xml', headers={
-        'Content-Disposition': f'attachment; filename="nfse-{document_id}.{"pdf" if pdf else "xml"}"',
-        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    return _artifact_response(data, 'application/pdf' if pdf else 'application/xml',
+                              document_id, 'pdf' if pdf else 'xml')
+
+
+@router.get('/documentos/{document_id}/danfse')
+def render_danfse(document_id: str, request: Request, db: Session = Depends(get_db),
+                  settings=Depends(enabled), user: User = Depends(require_role(ROLE_GESTOR))):
+    doc = _production_document(db, document_id, user)
+    if doc.state not in {'issued', 'cancelled'}:
+        nfse.fail('fiscal_artifact_not_found', 404)
+    attempt = fiscal_documents.authorized_attempt(db, doc.id)
+    rows = fiscal_documents.xml_rows(db, doc.id)
+    if not attempt or not rows:
+        nfse.fail('fiscal_artifact_not_found', 404)
+    observation, _ = fiscal_documents.latest_observation(db, doc.id)
+    event = fiscal_documents.confirmed_event(db, doc.id, cancellation_only=True)
+    event_code = event.detalhes['codigo'] if event else None
+    if (fiscal_documents.PORTAL_EVENT_CODES.get(observation) in fiscal_documents.CANCELLATION_CODES
+            and not event_code and doc.state != 'cancelled'):
+        nfse.fail('danfse_portal_status_requires_confirmation')
+    artifact = rows[0]
+    try:
+        data = fiscal_documents.verified_bytes(settings, artifact)
+        node = fiscal_documents.authorized_xml(data, attempt.external_id, require_environment=True)
+        pdf = nfse_danfse.render(node, settings.nfse_danfse_fonts_dir,
+                                  cancelled=doc.state == 'cancelled' or bool(event_code),
+                                  substituted=event_code == '105102')
+    except fiscal_documents.DocumentError as exc:
+        nfse.fail(str(exc))
+    nfse.record(db, 'danfse_generated', 'fiscal_document', doc.id, user.id,
+                request.state.request_id, tipo='danfse_pdf', sha256=artifact.sha256)
+    db.commit()
+    return _artifact_response(pdf, 'application/pdf', doc.id, 'pdf')

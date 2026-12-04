@@ -156,26 +156,29 @@ def access_key_from_location_header(location: str | None) -> str | None:
         return None
 
 
-def extract_nfse_access_key(xml_bytes: bytes) -> str:
-    """Parse a returned NFS-e XML (``POST /nfse`` success body, per the
-    official contributor manual §1.3.2.a) and return its access key —
-    ``infNFSe/@Id`` (``TSIdNFSe``). Raises ``InvalidIdentifierError`` for
-    anything that isn't a well-formed ``<NFSe>`` document with a
-    schema-shaped access key; never guesses a value.
-    """
+MAX_XML_BYTES = 2 * 1024 * 1024
+
+
+def parse_nfse_info(xml_bytes: bytes):
+    """Return infNFSe from the official namespace with external XML features disabled."""
+    if not xml_bytes or len(xml_bytes) > MAX_XML_BYTES:
+        raise InvalidIdentifierError("Tamanho de XML inválido.")
     try:
-        root = etree.fromstring(xml_bytes)
+        root = etree.fromstring(xml_bytes, etree.XMLParser(
+            resolve_entities=False, load_dtd=False, no_network=True, huge_tree=False))
     except etree.XMLSyntaxError as exc:
-        raise InvalidIdentifierError(f"Corpo não é XML bem formado: {exc}") from exc
-    if root.tag != f"{{{NFSE_XML_NS}}}NFSe":
+        raise InvalidIdentifierError("Corpo não é XML bem formado.") from exc
+    if root.getroottree().docinfo.doctype or root.tag != f"{{{NFSE_XML_NS}}}NFSe":
         raise InvalidIdentifierError("Elemento raiz não é <NFSe> no namespace oficial.")
     inf = root.find(f"{{{NFSE_XML_NS}}}infNFSe")
     if inf is None:
         raise InvalidIdentifierError("infNFSe ausente na NFS-e retornada.")
-    raw_id = inf.get("Id")
-    if not raw_id:
-        raise InvalidIdentifierError("Atributo Id ausente em infNFSe.")
-    return assert_nfse_access_key(raw_id)
+    return inf
+
+
+def extract_nfse_access_key(xml_bytes: bytes) -> str:
+    """Read the official infNFSe/@Id (TSIdNFSe)."""
+    return assert_nfse_access_key(parse_nfse_info(xml_bytes).get("Id"))
 
 
 def find_nfse_access_key_best_effort(body: bytes) -> str | None:

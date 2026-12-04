@@ -1,0 +1,240 @@
+"""Synthetic XML, PDF, worker reconciliation and fiscal read permissions."""
+import base64
+import gzip
+import json
+from hashlib import sha256
+from io import BytesIO
+from uuid import uuid4
+
+from alembic import command
+from pypdf import PdfReader
+import pytest
+from sqlalchemy import create_engine, inspect, select, update
+
+from app.models import AuditLog, DpsNumberAllocation, FiscalArtifact, FiscalDocument
+from app.services.nfse_national.artifacts import write_artifact
+from app.services import nfse_danfse as danfse, nfse_documents as documents
+from app.services.nfse_national.wire import WireFormatError, decode_nfse_document_response
+from tests.test_nfse_m66_production_command_center import (
+    ACCESS_KEY, MANUAL_KEY, _methods, envelope, prod_env, spool, worker, world,
+)
+from tests.test_nfse_migrations import config as alembic_config, postgres_url
+
+
+def original(key=ACCESS_KEY):
+    return f"""<?xml version="1.0" encoding="UTF-8"?>\r
+<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
+ <infNFSe Id="{key}">
+  <xLocEmi>Rio de Janeiro</xLocEmi><xLocPrestacao>Rio de Janeiro</xLocPrestacao>
+  <nNFSe>42</nNFSe><xTribNac>Serviços sintéticos</xTribNac>
+  <ambGer>2</ambGer><cStat>100</cStat><dhProc>2026-09-16T12:05:06-03:00</dhProc>
+  <emit><CNPJ>00000000000000</CNPJ><xNome>Prestador Sintético</xNome>
+   <enderNac><cMun>3304557</cMun><UF>RJ</UF></enderNac></emit>
+  <valores><vBC>220.00</vBC><pAliqAplic>2.00</pAliqAplic><vISSQN>4.40</vISSQN><vLiq>220.00</vLiq></valores>
+  <IBSCBS><cLocalidadeIncid>3304557</cLocalidadeIncid><valores><vBC>220.00</vBC>
+   <uf><pIBSUF>0.10</pIBSUF><pAliqEfetUF>0.10</pAliqEfetUF></uf>
+   <mun><pIBSMun>0.00</pIBSMun></mun><fed><pCBS>0.90</pCBS></fed></valores>
+   <totCIBS><vTotNF>220.00</vTotNF><gIBS><vIBSTot>0.22</vIBSTot></gIBS>
+   <gCBS><vCBS>1.98</vCBS></gCBS></totCIBS></IBSCBS>
+  <DPS><infDPS><tpAmb>1</tpAmb><dhEmi>2026-09-16T12:05:04-03:00</dhEmi>
+   <serie>00001</serie><nDPS>7</nDPS><dCompet>2026-09-16</dCompet><tpEmit>1</tpEmit><cLocEmi>3304557</cLocEmi>
+   <prest><regTrib><opSimpNac>3</opSimpNac><regApTribSN>1</regApTribSN></regTrib></prest>
+   <toma><xNome>Tomador Sintético</xNome></toma>
+   <serv><locPrest><cLocPrestacao>3304557</cLocPrestacao></locPrest>
+    <cServ><cTribNac>040503</cTribNac><xDescServ><![CDATA[Serviço & teste <script>alert(1)</script>]]></xDescServ></cServ></serv>
+   <valores><vServPrest><vServ>220.00</vServ></vServPrest><trib><tribMun><tribISSQN>1</tribISSQN>
+    <tpRetISSQN>1</tpRetISSQN></tribMun><totTrib><pTotTribSN>6.00</pTotTribSN></totTrib></trib></valores>
+   <IBSCBS><finNFSe>0</finNFSe><cIndOp>000001</cIndOp><indDest>0</indDest>
+    <valores><trib><gIBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib></gIBSCBS></trib></valores></IBSCBS>
+  </infDPS></DPS>
+ </infNFSe>
+</NFSe>\r
+""".encode()
+
+
+def xml_envelope(key=ACCESS_KEY, *, raw=None):
+    body = json.loads(envelope(key))
+    body["nfseXmlGZipB64"] = base64.b64encode(gzip.compress(raw or original(key))).decode()
+    return json.dumps(body).encode()
+
+
+def event_envelope(key, code):
+    xml = f"""<evento xmlns="http://www.sped.fazenda.gov.br/nfse">
+<infEvento Id="EVT{key}{code}001"><nSeqEvento>001</nSeqEvento>
+<pedRegEvento><infPedReg><tpAmb>1</tpAmb><chNFSe>{key}</chNFSe><e{code}/></infPedReg></pedRegEvento>
+</infEvento><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"/></evento>""".encode()
+    return json.dumps({"tipoAmbiente": 1, "eventoXmlGZipB64": base64.b64encode(gzip.compress(xml)).decode()}).encode()
+
+
+def file_routes(client, auth, doc_id):
+    prefix = f"/api/v1/fiscal/documentos/{doc_id}"
+    result = client.get(prefix + "/arquivos", headers=auth("gestor"))
+    assert result.status_code == 200
+    xml = next(item for item in result.json()["itens"] if item["kind"] == "nfse_xml")
+    return xml, prefix + f"/arquivos/{xml['id']}/conteudo"
+
+
+def request_check(client, auth, worker, doc_id):
+    route = f"/api/v1/fiscal/producao/documentos/{doc_id}/solicitar-reconciliacao"
+    response = client.post(route, headers=auth("gestor"), json={"idempotency_key": str(uuid4())})
+    assert response.status_code == 202, response.text
+    return worker["run"](response.json()["id"], "reconcile")
+
+
+def test_issue_archives_exact_bytes_and_routes_are_private(worker, client, auth, db, monkeypatch):
+    request = worker["confirm"]()
+    worker["sefin"]["queue"] = [(201, xml_envelope())]
+    report = worker["run"](request["id"])
+    assert report["fiscal_validity"] and _methods(worker["sefin"]) == ["POST"]
+    doc_id = request["document_id"]
+    xml, path = file_routes(client, auth, doc_id)
+    assert xml["sha256"] == sha256(original()).hexdigest()
+    artifact = db.get(FiscalArtifact, xml["id"])
+    assert not artifact.storage_relative_path
+    assert gzip.decompress(artifact.xml_gzip) == original()
+    assert len(artifact.xml_gzip) < len(original())
+    db.rollback()
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=auth("leitura")).status_code == 403
+    with worker["maker"]() as session:
+        another = documents.find_by_key(session, MANUAL_KEY)
+    assert client.get(path.replace(doc_id, another), headers=auth("gestor")).status_code == 404
+    result = client.get(path + "?visualizar=true", headers=auth("gestor"))
+    assert result.content == original() and result.headers["x-content-type-options"] == "nosniff"
+    assert "no-store" in result.headers["cache-control"]
+    assert "attachment" in result.headers["content-disposition"]
+    audit = db.scalars(select(AuditLog).where(AuditLog.acao == "fiscal.artifact_viewed")).one()
+    assert audit.detalhes == {"tipo": "nfse_xml", "sha256": xml["sha256"]}
+    db.rollback()
+    assert client.get(f"/api/v1/fiscal/documentos/{doc_id}/danfse", headers=auth("gestor")).status_code == 409
+    monkeypatch.setattr(danfse, "_fonts", lambda _: ("Helvetica", "Helvetica-Bold", "Helvetica"))
+    result = client.get(f"/api/v1/fiscal/documentos/{doc_id}/danfse", headers=auth("gestor"))
+    assert result.status_code == 200
+    page, = PdfReader(BytesIO(result.content)).pages
+    assert tuple(map(round, (page.mediabox.width, page.mediabox.height))) == (595, 842)
+    content = page.extract_text()
+    for fragment in ("DANFSe v2.0", ACCESS_KEY[3:], "TRIBUTAÇÃO IBS / CBS", "R$ 220,00", "Tomador Sintético", "Rio de Janeiro / RJ"):
+        assert fragment in content
+    assert page["/Annots"][0].get_object()["/A"]["/URI"] == documents.PUBLIC_URL + ACCESS_KEY[3:]
+
+
+def test_import_is_recovered_by_key_without_dps_or_duplicate(worker, db, client, auth):
+    path = "/api/v1/fiscal/producao/documentos/por-chave"
+    assert client.post(path, json={"chave": MANUAL_KEY}, headers=auth("leitura")).status_code == 403
+    response = client.post(path, json={"chave": MANUAL_KEY}, headers=auth("gestor"))
+    assert response.status_code == 200
+    doc_id = response.json()["id"]
+    worker["sefin"]["queue"] = [(200, xml_envelope("NFS" + MANUAL_KEY))] * 2
+    for _ in range(2):
+        result = request_check(client, auth, worker, doc_id)
+        assert result["status"] == "reconciled" and not result["provider_post_count"]
+    assert _methods(worker["sefin"]) == ["GET", "GET"]
+    assert not db.get(DpsNumberAllocation, doc_id)
+    assert len(documents.xml_rows(db, doc_id)) == 1
+    db.rollback()
+    worker["sefin"]["queue"] = [(404, b"{}")]
+    assert request_check(client, auth, worker, doc_id)["status"] == "uncertain"
+    assert db.get(FiscalDocument, doc_id).state == "issued"
+    assert len(documents.xml_rows(db, doc_id)) == 1
+
+
+def test_known_key_rejects_mismatched_response_and_audits_linked_event(worker, client, auth, db):
+    request = worker["confirm"]()
+    worker["sefin"]["queue"] = [(201, xml_envelope())]
+    worker["run"](request["id"])
+    doc_id = request["document_id"]
+    url = f"/api/v1/fiscal/producao/documentos/{doc_id}/observacao-portal"
+    observed = client.post(url, json={"status": "substituida"}, headers=auth("gestor"))
+    assert observed.json()["comparison"] == "conferir_evento_vinculado"
+    assert not documents.confirmed_event(db, doc_id)
+    db.rollback()
+    worker["sefin"]["queue"] = [(200, xml_envelope("NFS" + MANUAL_KEY))]
+    assert request_check(client, auth, worker, doc_id)["status"] == "uncertain"
+    worker["sefin"]["queue"] = [(200, xml_envelope()), (200, event_envelope(MANUAL_KEY, "105102"))]
+    assert request_check(client, auth, worker, doc_id)["status"] == "uncertain"
+    worker["sefin"]["queue"] = [(200, xml_envelope()), (200, event_envelope(ACCESS_KEY[3:], "105102"))]
+    result = request_check(client, auth, worker, doc_id)
+    assert result["status"] == "reconciled" and not result["fiscal_validity"]
+    assert _methods(worker["sefin"]) == ["POST", "GET", "GET", "GET", "GET", "GET"]
+    assert db.get(FiscalDocument, doc_id).state == "issued"
+    assert documents.confirmed_event(db, doc_id).detalhes["codigo"] == "105102"
+
+
+def test_dps_reconciliation_uses_two_gets_and_keeps_absence_uncertain(worker, client, auth):
+    request = worker["confirm"]()
+    worker["sefin"]["queue"] = [(500, b"{}"), (404, b"{}")]
+    initial = worker["run"](request["id"])
+    assert initial["final_state"] == "uncertain"
+    key_only = json.dumps({"tipoAmbiente": 1, "chaveAcesso": ACCESS_KEY[3:]}).encode()
+    worker["sefin"]["queue"] = [(200, key_only), (200, xml_envelope())]
+    result = request_check(client, auth, worker, request["document_id"])
+    assert result["status"] == "reconciled" and result["fiscal_validity"]
+    assert _methods(worker["sefin"]) == ["POST", "GET", "GET", "GET"]
+
+
+def test_dps_rejection_check_keeps_rejection_on_negative_lookup(worker, client, auth):
+    request = worker["confirm"]()
+    worker["sefin"]["queue"] = [(400, b'{"erros":[{"codigo":"E0008"}]}')]
+    assert worker["run"](request["id"])["status"] == "rejected"
+    worker["sefin"]["queue"] = [(404, b"{}")]
+    result = request_check(client, auth, worker, request["document_id"])
+    assert result["final_state"] == "failed"
+    assert _methods(worker["sefin"]) == ["POST", "GET"]
+
+
+def test_legacy_xml_archives_during_outage(worker, db, client, auth):
+    doc_id = documents.find_by_key(db, MANUAL_KEY)
+    attempt = documents.authorized_attempt(db, doc_id)
+    settings = worker["module"].build_worker_settings()
+    key = "NFS" + MANUAL_KEY
+    stored = write_artifact(settings.resolved_fiscal_artifacts_storage_dir(),
+                            document_id=doc_id, attempt_id=attempt.id,
+                            kind="nfse_xml", data=original(key))
+    db.add(FiscalArtifact(document_id=doc_id, attempt_id=attempt.id, kind="nfse_xml",
+                          storage_relative_path=str(stored.relative_path), sha256=stored.sha256,
+                          size_bytes=stored.size_bytes, created_by=attempt.actor_id))
+    db.commit()
+    worker["sefin"]["queue"] = [(503, b"{}")]
+    assert request_check(client, auth, worker, doc_id)["status"] == "uncertain"
+    assert _methods(worker["sefin"]) == ["GET"]
+    info, path = file_routes(client, auth, doc_id)
+    assert client.get(path, headers=auth("gestor")).content == original(key)
+    assert info["sha256"] == stored.sha256
+    assert len(documents.xml_rows(db, doc_id)) == 2  # raw reference remains append-only
+
+
+def test_inconsistent_hash_blocks_download(worker, client, auth, db):
+    request = worker["confirm"]()
+    worker["sefin"]["queue"] = [(201, xml_envelope())]
+    worker["run"](request["id"])
+    artifact, path = file_routes(client, auth, request["document_id"])
+    db.execute(update(FiscalArtifact).where(FiscalArtifact.id == artifact["id"]).values(
+        xml_gzip=gzip.compress(original().replace(b"220.00", b"221.00"))))
+    db.commit()
+    response = client.get(path, headers=auth("gestor"))
+    assert response.status_code == 409
+    assert b"<NFSe" not in response.content
+
+
+def test_wire_fails_closed_on_dtd_and_embedded_wrong_environment():
+    xml = original()
+    with pytest.raises(WireFormatError):
+        decode_nfse_document_response(xml_envelope(raw=xml.replace(b"<tpAmb>1", b"<tpAmb>2")), expected_tp_amb=1)
+    bad = xml.replace(b"?>", b'?><!DOCTYPE NFSe SYSTEM "file:///fixture-never-read">', 1)
+    with pytest.raises(WireFormatError):
+        decode_nfse_document_response(bad, expected_tp_amb=1)
+    assert decode_nfse_document_response(b"\xef\xbb\xbf" + xml, expected_tp_amb=1).nfse_xml.endswith(xml)
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgresql"])
+def test_document_storage_migration_cycle(tmp_path, monkeypatch, request, backend):
+    monkeypatch.delenv("M15_DATABASE_URL", raising=False)
+    url = (f"sqlite:///{tmp_path / 'nfse-documents.db'}" if backend == "sqlite"
+           else request.getfixturevalue("postgres_url"))
+    cfg = alembic_config(url)
+    command.upgrade(cfg, "head")
+    engine = create_engine(url)
+    assert "uq_fiscal_artifacts_archived_xml" in {ix["name"] for ix in inspect(engine).get_indexes("fiscal_artifacts")}
+    command.downgrade(cfg, "e231126msol")
+    assert "xml_gzip" not in {col["name"] for col in inspect(engine).get_columns("fiscal_artifacts")}
+    engine.dispose()

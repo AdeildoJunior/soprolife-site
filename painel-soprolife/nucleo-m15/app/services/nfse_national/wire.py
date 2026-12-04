@@ -43,10 +43,10 @@ import json
 import zlib
 from dataclasses import dataclass
 
-from .identifiers import (InvalidIdentifierError, access_key_from_location_header,
+from .identifiers import (MAX_XML_BYTES, NFSE_XML_NS, InvalidIdentifierError, assert_nfse_access_key, access_key_from_location_header,
                           extract_nfse_access_key, find_nfse_access_key_best_effort,
                           nfse_access_key_id, nfse_access_keys_match,
-                          normalize_nfse_access_key)
+                          normalize_nfse_access_key, parse_nfse_info)
 
 MEDIA_TYPE_JSON = "application/json"
 
@@ -108,7 +108,11 @@ def decode_b64_gzip_xml(value: str) -> bytes:
     except (binascii.Error, ValueError) as exc:
         raise WireFormatError("base64_invalido") from exc
     try:
-        return gzip.decompress(compressed)
+        with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream:
+            xml = stream.read(MAX_XML_BYTES + 1)
+        if len(xml) > MAX_XML_BYTES:
+            raise WireFormatError("xml_excede_limite")
+        return xml
     except (OSError, EOFError, zlib.error) as exc:
         # BadGzipFile (an OSError) for a bad magic/header, EOFError for a
         # truncated member, zlib.error for a corrupt deflate stream. All three
@@ -150,6 +154,29 @@ class DecodedNfseEnvelope:
     """
     access_key: str
     nfse_xml: bytes
+
+
+def _xml_key(xml: bytes, expected_tp_amb: int | None, *, raw: bool = False) -> str:
+    try:
+        info = parse_nfse_info(xml)
+        access_key = assert_nfse_access_key(info.get("Id"))
+    except InvalidIdentifierError as exc:
+        raise WireFormatError("nfse_xml_invalido") from exc
+    environment = info.findtext("n:DPS/n:infDPS/n:tpAmb", namespaces={"n": NFSE_XML_NS})
+    if (expected_tp_amb is not None and (environment is not None or raw)
+            and environment != str(expected_tp_amb)):
+        raise WireFormatError("tipo_ambiente_xml_divergente")
+    return access_key
+
+
+def decode_dps_access_key(body: bytes, *, expected_tp_amb: int) -> str:
+    payload = _parse_json_object(body)
+    if payload.get(FIELD_TP_AMB) != expected_tp_amb:
+        raise WireFormatError("tipo_ambiente_divergente")
+    try:
+        return normalize_nfse_access_key(payload.get(FIELD_ACCESS_KEY))
+    except InvalidIdentifierError as exc:
+        raise WireFormatError("chave_acesso_invalida") from exc
 
 
 def decode_nfse_success_envelope(body: bytes, *, expected_tp_amb: int | None = None
@@ -201,10 +228,7 @@ def decode_nfse_success_envelope(body: bytes, *, expected_tp_amb: int | None = N
         raise WireFormatError("nfse_xml_ausente")
 
     nfse_xml = decode_b64_gzip_xml(raw_nfse)
-    try:
-        key_from_xml = extract_nfse_access_key(nfse_xml)
-    except InvalidIdentifierError as exc:
-        raise WireFormatError("nfse_xml_invalido") from exc
+    key_from_xml = _xml_key(nfse_xml, expected_tp_amb)
     # M52.1 — compare the two channels as IDENTIFIERS, not as strings.
     # ``infNFSe/@Id`` is the 53-character ``NFS``-prefixed form; the JSON
     # ``chaveAcesso`` is the bare 50-character form of the very same key. The
@@ -276,12 +300,9 @@ def decode_nfse_document_response(body: bytes, *, expected_access_key: str | Non
     if not stripped:
         raise WireFormatError("corpo_vazio")
 
-    if stripped[:1] == b"<":
+    if stripped.startswith((b"<", b"\xef\xbb\xbf<", b"\xff\xfe<\x00", b"\xfe\xff\x00<")):
         # Raw NFS-e XML — the other documented possibility.
-        try:
-            key_from_xml = extract_nfse_access_key(body)
-        except InvalidIdentifierError as exc:
-            raise WireFormatError("nfse_xml_invalido") from exc
+        key_from_xml = _xml_key(body, expected_tp_amb, raw=True)
         if expected_access_key is not None and not nfse_access_keys_match(
                 key_from_xml, expected_access_key):
             raise WireFormatError("chave_acesso_divergente_do_esperado")
