@@ -9,7 +9,7 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-04 (FISCAL-NFSE-RELEASE; candidata local).
+Última atualização em 2026-12-04 (FISCAL-NFSE-RELEASE-02; candidata local).
 
 ## Preflight do release fiscal — 04/12/2026
 
@@ -24,9 +24,15 @@ O inventário local prepara 31 XMLs íntegros para arquivamento. A cópia
 M65 verificada fora da VPS recupera mais uma nota após transferência
 privada autorizada. Seis importações pedem GET por chave. O ensaio em
 PostgreSQL 16 descartável validou backup, restore, migração e rollback
-de código com o HOTFIX-413. A validação final do DANFSe exige as fontes
-licenciadas para a instalação. Procedimento, evidências e aprovação
-copiável em [FISCAL-NFSE-RELEASE](FISCAL-NFSE-RELEASE.md).
+de código com o HOTFIX-413.
+
+A etapa XML está pronta para aprovação independente. Ela opera sem fontes
+e deixa `M15_NFSE_DANFSE_ENABLED=false` na API. O DANFSe local fica
+disponível em etapa posterior, após comprovação das licenças e validação
+visual e do QR. A Consulta Pública continua disponível por link.
+O [preflight vigente](FISCAL-NFSE-RELEASE-02.md) contém plano e texto
+de aprovação. O [ensaio anterior](FISCAL-NFSE-RELEASE.md) documenta
+relógios, backup e rollback.
 
 ## Documentos da NFS-e — 04/12/2026
 
@@ -39,9 +45,9 @@ O XML autorizado passa a ser guardado em gzip no próprio `FiscalArtifact`.
 SHA-256 e tamanho correspondem aos bytes originais. O PostgreSQL compartilhado
 resolve a leitura pelo processo web sem abrir o diretório privado do worker.
 Os arquivos fiscais legados continuam sendo evidência e a recuperação
-pelo worker pode aproveitar seus bytes quando o hash confere. PDF DANFSe
-v2.0 é gerado em memória conforme NT 008/2026 v1.02, com fontes oficiais
-provisionadas na API.
+pelo worker pode aproveitar seus bytes quando o hash confere. O renderizador
+do DANFSe v2.0 gera o PDF em memória a partir do XML conforme NT 008/2026
+v1.02 quando habilitado e com as fontes exigidas provisionadas na API.
 
 Gestor/admin localiza documentos do histórico pela chave e consulta a
 SEFIN pelo worker existente. Uma DPS incerta é consultada pelo identificador

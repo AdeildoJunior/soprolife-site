@@ -116,6 +116,8 @@ class Settings(BaseSettings):
     # fail-closed contract as `reports_storage_dir`: absent by default, must
     # be absolute, outside the Git worktree, and end up 0700.
     nfse_fiscal_artifacts_dir: Path | None = None
+    # Local DANFSe delivery is released independently of XML and issuance.
+    nfse_danfse_enabled: bool = False
     nfse_danfse_fonts_dir: Path | None = None
 
     # M56 — PRODUCTION network gate. Deliberately a separate variable

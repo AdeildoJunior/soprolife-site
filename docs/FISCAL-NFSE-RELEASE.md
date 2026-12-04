@@ -1,5 +1,8 @@
 # FISCAL-NFSE-RELEASE
 
+O [preflight vigente](FISCAL-NFSE-RELEASE-02.md) separa XML e DANFSe em
+etapas independentes. O plano e o texto de aprovação abaixo são históricos.
+
 Preflight de 04/12/2026 para a branch `codex/nfse-documentos`. A entrega anterior
 é `9047413`. Este relatório acompanha o commit local de preparação do release.
 A VPS foi consultada em leitura. Os ensaios de escrita usaram dados sintéticos.

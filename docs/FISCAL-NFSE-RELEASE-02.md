@@ -1,0 +1,17 @@
+# FISCAL-NFSE-RELEASE-02 — Preflight de 04/12/2026
+
+**Decisão.** Etapa XML pronta para implantação após autorização explícita. Inclui guarda automática do original em gzip com SHA-256, recuperação por chave, visualização, download e conciliação fiscal. `M15_NFSE_DANFSE_ENABLED=false` é o padrão. O painel oculta o botão de PDF, a API bloqueia geração e downloads locais de DANFSe e o link oficial permanece disponível.
+
+**VPS.** HEAD `77c8a5f`, schema `e231126msol`, health 200, NTP sincronizado e fila fiscal sem pedidos autorizados ou em execução na leitura. A única alteração local identificada é o HOTFIX-413 no proxy. A candidata inclui esse patch. O backup diário das 02h BRT concluiu com sucesso.
+
+**Validação.** Passaram 93 testes fiscais e de migração, 63 do proxy e o quality gate. Emissão sintética sem fontes preservou o XML byte a byte. Recuperação sintética usou somente GET na SEFIN, sem alocar DPS ou duplicar arquivos. API e navegador confirmaram RBAC, prévia como texto, download e bloqueio do PDF. Em PostgreSQL 16, backup, restore e migração com o PDF desligado preservaram os 31 XMLs sintéticos por hash. O rollback de código com HOTFIX-413 manteve o schema novo e as evidências.
+
+**Fontes.** A NT 008/2026 v1.02 exige Arial regular, Arial Bold e Microsoft Sans Serif. Para a VPS Linux, obter licença expressa para as três faces, geração sob demanda e incorporação de subconjuntos no PDF. Microsoft indica licenciamento de servidor. Confirmar a disponibilidade das três faces e os direitos contratuais com o titular ou fornecedor autorizado. Uma estação Windows licenciada pode ser avaliada para geração local se a licença aplicável e o aplicativo respeitarem as permissões de incorporação (`fsType`). Esse direito é distinto da instalação dos TTFs na VPS. Fontes livres equivalentes ficam restritas a ensaios até aceitação oficial. Durante a etapa XML, o DANFSe pode ser obtido manualmente no Portal Nacional quando disponível. A etapa PDF exige aprovação separada após conferência da licença, do leiaute, das fontes incorporadas e do QR.
+
+**Implantação da etapa XML**
+
+1. Reconferir commits da VPS e do remoto, alterações efetivas e fila. Suspender novos pedidos durante a janela. Gerar dump PostgreSQL, bundle Git e cópias privadas do proxy, da configuração e dos artefatos fiscais. Verificar SHA-256, catálogo do dump, permissões e manter backups anteriores.
+2. Conciliar o HOTFIX-413 e eventuais mudanças posteriores com a candidata. Publicar por fast-forward, aplicar `alembic upgrade 3de261203nf1`, manter o PDF desligado e reiniciar a API. Conferir health, RBAC e bloqueio do PDF direto e via proxy. Em falha, voltar ao código anterior com HOTFIX-413 e preservar schema e evidências.
+3. Executar `scripts/nfse_archive_legacy_xml.py` primeiro em modo plano. Arquivar com auditoria os 31 XMLs íntegros e a cópia M65 após restituição privada e verificação. Conferir prévia, download e SHA-256 de uma nota arquivada. Recuperar as seis restantes por chave, começando por uma. Conferir hash e zero POST na SEFIN antes de avançar. Registrar resultados inconclusivos sem reemissão. Os 31 XMLs medidos somam 173.214 bytes em gzip, antes do overhead do banco e dos backups.
+
+**Aprovação copiável.** Autorizo o push fast-forward do commit `<COMMIT>` e a implantação da etapa XML na janela `<JANELA>`, com backup, migração, guarda histórica e recuperação exclusivamente por GET na SEFIN. O DANFSe local fica desabilitado. Emissão, cancelamento, substituição de notas reais e integração com Connect ficam fora da janela.

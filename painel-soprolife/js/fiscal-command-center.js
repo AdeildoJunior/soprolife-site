@@ -394,6 +394,7 @@
     fiscal_document_not_found: "Nota fora do histórico fiscal local.",
     fiscal_artifact_unavailable: "Arquivo indisponível. Consulte a SEFIN (GET) para recuperar o XML.",
     fiscal_artifact_integrity_failed: "O SHA-256 do arquivo diverge da evidência registrada.",
+    danfse_disabled: "A geração local do DANFSe está desabilitada.",
     danfse_fonts_unavailable: "Fontes oficiais indisponíveis para gerar o DANFSe.",
     danfse_portal_status_requires_confirmation: "Confira o cancelamento ou a substituição no portal antes de gerar o DANFSe.",
     danfse_special_layout_required: "Esta operação requer o DANFSe especial.",
@@ -438,7 +439,7 @@
         <div class="fiscal-document-controls">
           ${xml ? `<button type="button" class="m15-btn m15-btn-sec" data-nfse-file="view">Ver XML</button>
             <button type="button" class="m15-btn m15-btn-sec" data-nfse-file="xml">Baixar XML</button>
-            <button type="button" class="m15-btn m15-btn-sec" data-nfse-file="pdf">DANFSe PDF</button>`
+            ${state.status.danfse_enabled === true ? '<button type="button" class="m15-btn m15-btn-sec" data-nfse-file="pdf">DANFSe PDF</button>' : ""}`
             : '<span>XML ainda indisponível no painel.</span>'}
           ${available ? '<button type="button" class="m15-btn m15-btn-sec" data-prod-reconcile="' + esc(item.id) + '">Consultar SEFIN (GET)</button>' : ""}
           ${item.public_url ? `<a href="${esc(item.public_url)}" rel="noopener noreferrer" target="_blank">Abrir nota no portal</a>` : ""}
@@ -501,6 +502,7 @@
     const detail = state.documentDetail;
     if (!detail || !detail.item || !detail.xml || detail.loading) return;
     const pdf = action === "pdf";
+    if (pdf && state.status?.danfse_enabled !== true) return;
     const base = `/fiscal/documentos/${encodeURIComponent(detail.item.id)}`;
     const path = pdf ? base + "/danfse" : `${base}/arquivos/${encodeURIComponent(detail.xml.id)}/conteudo`;
     try {

@@ -30,10 +30,16 @@ description: Manter a guarda, visualização, recuperação histórica, DANFSe e
   uma DPS da manifestação posterior vinculada a uma NFS-e autorizada. Para
   conferir o evento informado, valide chave, ambiente, tipo e sequência no
   retorno autenticado da SEFIN. Registre código e SHA-256 na trilha fiscal.
-- O DANFSe é gerado em memória com o leiaute da NT 008/2026 v1.02 e os
-  campos do XML conferido. Consulte as atualizações oficiais antes de mudar
-  o mapeamento, incluindo versões futuras para operações que exigem modelo
-  especial. A API web usa fontes licenciadas em
+- Mantenha `M15_NFSE_DANFSE_ENABLED=false` na etapa XML. A API informa a
+  configuração no status, bloqueia a rota de geração e a entrega de antigos
+  PDFs locais. O painel oculta o botão DANFSe e mantém as ações de XML e
+  o link para a Consulta Pública. Emissão, consulta e guarda independem das fontes.
+- Habilite o DANFSe local em etapa aprovada separadamente, com licença das
+  três faces para instalação no ambiente de execução e incorporação no PDF.
+  Confira as permissões de incorporação e subsetting dos TTFs licenciados.
+  O DANFSe é gerado em memória com o leiaute da NT 008/2026 v1.02 e os
+  campos do XML conferido. Consulte as atualizações oficiais para acompanhar
+  o modelo normal e as operações que exigem modelo especial. A API usa
   `M15_NFSE_DANFSE_FONTS_DIR` (`arial.ttf`, `arialbd.ttf`, `micross.ttf`).
   Use `tests/visual/nfse_danfse_release.py` para conferir incorporação das
   três faces, página A4, link e marca d'água. Confira a leitura do QR da
@@ -45,5 +51,8 @@ description: Manter a guarda, visualização, recuperação histórica, DANFSe e
 
 [Documentação de produção](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual) · [NT 008 v1.02](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20260714-v1-02.pdf) · [Relatório e implantação](../../../docs/FISCAL-NFSE-DOCUMENTOS.md)
 
-Consulte o [preflight de release](../../../docs/FISCAL-NFSE-RELEASE.md) para
-o ensaio de backup, recuperação M65 e rollback com o schema preservado.
+[Licenciamento das fontes Microsoft](https://learn.microsoft.com/en-us/typography/fonts/font-faq) · [Termos da Monotype para servidor](https://www.monotype.com/terms-and-conditions) · [DANFSe no Portal Nacional](https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica)
+
+Consulte o [preflight da etapa XML](../../../docs/FISCAL-NFSE-RELEASE-02.md)
+para a operação e o [ensaio de release](../../../docs/FISCAL-NFSE-RELEASE.md)
+para backup, recuperação M65 e rollback com o schema preservado.

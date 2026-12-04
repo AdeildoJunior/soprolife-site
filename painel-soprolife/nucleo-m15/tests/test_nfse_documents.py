@@ -11,6 +11,7 @@ from pypdf import PdfReader
 import pytest
 from sqlalchemy import create_engine, inspect, select, update
 
+from app.config import Settings, get_settings
 from app.models import AuditLog, DpsNumberAllocation, FiscalArtifact, FiscalDocument
 from app.services.nfse_national.artifacts import write_artifact
 from app.services import nfse_danfse as danfse, nfse_documents as documents
@@ -81,7 +82,14 @@ def request_check(client, auth, worker, doc_id):
     return worker["run"](response.json()["id"], "reconcile")
 
 
-def test_issue_archives_exact_bytes_and_routes_are_private(worker, client, auth, db, monkeypatch):
+def test_issue_archives_exact_bytes_and_routes_are_private(worker, client, auth, db, monkeypatch, tmp_path):
+    monkeypatch.delenv("M15_NFSE_DANFSE_ENABLED", raising=False)
+    missing_fonts = tmp_path / "missing-fonts"
+    monkeypatch.setenv("M15_NFSE_DANFSE_FONTS_DIR", str(missing_fonts))
+    assert Settings().nfse_danfse_enabled is False
+    settings = get_settings()
+    monkeypatch.setattr(settings, "nfse_danfse_enabled", False)
+    monkeypatch.setattr(settings, "nfse_danfse_fonts_dir", missing_fonts)
     request = worker["confirm"]()
     worker["sefin"]["queue"] = [(201, xml_envelope())]
     report = worker["run"](request["id"])
@@ -103,12 +111,25 @@ def test_issue_archives_exact_bytes_and_routes_are_private(worker, client, auth,
     assert result.content == original() and result.headers["x-content-type-options"] == "nosniff"
     assert "no-store" in result.headers["cache-control"]
     assert "attachment" in result.headers["content-disposition"]
+    assert client.get(path, headers=auth("gestor")).content == original()
     audit = db.scalars(select(AuditLog).where(AuditLog.acao == "fiscal.artifact_viewed")).one()
     assert audit.detalhes == {"tipo": "nfse_xml", "sha256": xml["sha256"]}
     db.rollback()
-    assert client.get(f"/api/v1/fiscal/documentos/{doc_id}/danfse", headers=auth("gestor")).status_code == 409
+    assert client.get("/api/v1/fiscal/status", headers=auth("gestor")).json()["danfse_enabled"] is False
+    pdf_path = f"/api/v1/fiscal/documentos/{doc_id}/danfse"
+    assert client.get(pdf_path, headers=auth("leitura")).status_code == 403
+    blocked = client.get(pdf_path, headers=auth("gestor"))
+    assert blocked.status_code == 503
+    assert blocked.json()["erro"]["mensagem"]["codigo"] == "danfse_disabled"
+    monkeypatch.setenv("M15_NFSE_DANFSE_ENABLED", "true")
+    # Keep the cached settings object that signed the test session.
+    monkeypatch.setattr(settings, "nfse_danfse_enabled", Settings().nfse_danfse_enabled)
+    assert client.get("/api/v1/fiscal/status", headers=auth("gestor")).json()["danfse_enabled"] is True
+    unavailable = client.get(pdf_path, headers=auth("gestor"))
+    assert unavailable.status_code == 409
+    assert unavailable.json()["erro"]["mensagem"]["codigo"] == "danfse_fonts_unavailable"
     monkeypatch.setattr(danfse, "_fonts", lambda _: ("Helvetica", "Helvetica-Bold", "Helvetica"))
-    result = client.get(f"/api/v1/fiscal/documentos/{doc_id}/danfse", headers=auth("gestor"))
+    result = client.get(pdf_path, headers=auth("gestor"))
     assert result.status_code == 200
     page, = PdfReader(BytesIO(result.content)).pages
     assert tuple(map(round, (page.mediabox.width, page.mediabox.height))) == (595, 842)
@@ -118,7 +139,35 @@ def test_issue_archives_exact_bytes_and_routes_are_private(worker, client, auth,
     assert page["/Annots"][0].get_object()["/A"]["/URI"] == documents.PUBLIC_URL + ACCESS_KEY[3:]
 
 
-def test_import_is_recovered_by_key_without_dps_or_duplicate(worker, db, client, auth):
+def test_pdf_gate_also_hides_and_blocks_a_stored_danfse(worker, db, client, auth, monkeypatch, tmp_path):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "nfse_danfse_enabled", False)
+    monkeypatch.setattr(settings, "nfse_fiscal_artifacts_dir", tmp_path / "private" / "artifacts")
+    doc_id = documents.find_by_key(db, MANUAL_KEY)
+    attempt = documents.authorized_attempt(db, doc_id)
+    root = settings.resolved_fiscal_artifacts_storage_dir()
+    pdf = b"%PDF-SINTETICO"
+    stored = write_artifact(root, document_id=doc_id, attempt_id=attempt.id, kind="danfse_pdf", data=pdf)
+    artifact = FiscalArtifact(document_id=doc_id, attempt_id=attempt.id, kind="danfse_pdf",
+                              storage_relative_path=str(stored.relative_path), sha256=stored.sha256,
+                              size_bytes=stored.size_bytes, created_by=attempt.actor_id)
+    db.add(artifact)
+    db.commit()
+    listing = f"/api/v1/fiscal/documentos/{doc_id}/arquivos"
+    download = f"{listing}/{artifact.id}/conteudo"
+    db.rollback()
+    assert client.get(listing, headers=auth("gestor")).json()["itens"] == []
+    assert client.get(download, headers=auth("gestor")).status_code == 503
+    monkeypatch.setattr(settings, "nfse_danfse_enabled", True)
+    assert client.get(download, headers=auth("gestor")).content == pdf
+
+
+def test_import_is_recovered_by_key_without_fonts_dps_or_duplicate(worker, db, client, auth, monkeypatch):
+    monkeypatch.delenv("M15_NFSE_DANFSE_FONTS_DIR", raising=False)
+    monkeypatch.setenv("M15_NFSE_DANFSE_ENABLED", "false")
+    settings = get_settings()
+    monkeypatch.setattr(settings, "nfse_danfse_enabled", False)
+    monkeypatch.setattr(settings, "nfse_danfse_fonts_dir", None)
     path = "/api/v1/fiscal/producao/documentos/por-chave"
     assert client.post(path, json={"chave": MANUAL_KEY}, headers=auth("leitura")).status_code == 403
     response = client.post(path, json={"chave": MANUAL_KEY}, headers=auth("gestor"))
@@ -132,6 +181,9 @@ def test_import_is_recovered_by_key_without_dps_or_duplicate(worker, db, client,
     assert not db.get(DpsNumberAllocation, doc_id)
     assert len(documents.xml_rows(db, doc_id)) == 1
     db.rollback()
+    xml, download = file_routes(client, auth, doc_id)
+    assert xml["sha256"] == sha256(original("NFS" + MANUAL_KEY)).hexdigest()
+    assert client.get(download, headers=auth("gestor")).content == original("NFS" + MANUAL_KEY)
     worker["sefin"]["queue"] = [(404, b"{}")]
     assert request_check(client, auth, worker, doc_id)["status"] == "uncertain"
     assert db.get(FiscalDocument, doc_id).state == "issued"

@@ -14,7 +14,7 @@ from ..fiscal_schemas import (PolicyCreate, PrepareRequest, OperationRequest, Ba
 from ..models import FiscalPolicy, FiscalDocument, FiscalAttempt, FiscalPreparation, FiscalArtifact, User
 from ..pagination import PageParams, paginate
 from ..security import ROLE_ADMIN, ROLE_GESTOR, ROLE_LEITURA, require_role, user_has_explicit_role
-from ..services import nfse, nfse_documents as fiscal_documents, nfse_danfse
+from ..services import nfse, nfse_documents as fiscal_documents
 from ..services import nfse_grouped as grouped
 from ..services import nfse_production_issuance as production
 from ..services.idempotency import payload_fingerprint
@@ -91,6 +91,7 @@ def status(db: Session = Depends(get_db), settings=Depends(enabled),
     block['readiness'] = compute_provider_readiness(db, settings, environment='restricted').as_dict()
     block['production_readiness'] = compute_production_readiness(db, settings).as_dict()
     return {'enabled': settings.nfse_enabled, 'environment': settings.nfse_environment,
+            'danfse_enabled': settings.nfse_danfse_enabled,
             'provider': 'mock' if settings.nfse_environment == 'mock' else 'unavailable',
             'real_issuance_available': False, 'supported_flows': ['DIRECT', 'HOME'],
             'restricted_provider_foundation': block,
@@ -439,14 +440,16 @@ def observe_portal(document_id: str, payload: PortalObservation, request: Reques
 
 @router.get('/documentos/{document_id}/arquivos')
 def document_files(document_id: str, response: Response, db: Session = Depends(get_db),
+                   settings=Depends(enabled),
                    user: User = Depends(require_role(ROLE_GESTOR))):
     _document_access(db, document_id, user)
     response.headers.update(PRIVATE_HEADERS)
+    kinds = ['nfse_xml', 'danfse_pdf'] if settings.nfse_danfse_enabled else ['nfse_xml']
     rows = db.execute(select(
         FiscalArtifact.id, FiscalArtifact.kind, FiscalArtifact.size_bytes,
         FiscalArtifact.sha256, FiscalArtifact.xml_gzip.is_not(None).label("archived"),
     ).where(FiscalArtifact.document_id == document_id,
-            FiscalArtifact.kind.in_(['nfse_xml', 'danfse_pdf'])).order_by(
+            FiscalArtifact.kind.in_(kinds)).order_by(
         FiscalArtifact.xml_gzip.is_not(None).desc(), FiscalArtifact.created_at.desc())).all()
     archived = any(a.archived for a in rows)
     return {'itens': [{'id': a.id, 'kind': a.kind, 'size_bytes': a.size_bytes, 'sha256': a.sha256}
@@ -467,6 +470,9 @@ def download_file(document_id: str, artifact_id: str, request: Request, visualiz
     artifact = db.get(FiscalArtifact, artifact_id)
     if not artifact or artifact.document_id != document_id or artifact.kind not in {'nfse_xml', 'danfse_pdf'}:
         nfse.fail('fiscal_artifact_not_found', 404)
+    pdf = artifact.kind == 'danfse_pdf'
+    if pdf and not settings.nfse_danfse_enabled:
+        nfse.fail('danfse_disabled', 503)
     try:
         data = fiscal_documents.verified_bytes(settings, artifact)
         if artifact.kind == 'nfse_xml' and doc.environment == 'production':
@@ -476,7 +482,6 @@ def download_file(document_id: str, artifact_id: str, request: Request, visualiz
             fiscal_documents.authorized_xml(data, attempt.external_id)
     except fiscal_documents.DocumentError as exc:
         nfse.fail(str(exc))
-    pdf = artifact.kind == 'danfse_pdf'
     nfse.record(db, 'artifact_viewed' if visualizar and not pdf else 'artifact_downloaded',
                 'fiscal_document', document_id, user.id,
                 request.state.request_id, tipo=artifact.kind, sha256=artifact.sha256)
@@ -489,6 +494,8 @@ def download_file(document_id: str, artifact_id: str, request: Request, visualiz
 def render_danfse(document_id: str, request: Request, db: Session = Depends(get_db),
                   settings=Depends(enabled), user: User = Depends(require_role(ROLE_GESTOR))):
     doc = _production_document(db, document_id, user)
+    if not settings.nfse_danfse_enabled:
+        nfse.fail('danfse_disabled', 503)
     if doc.state not in {'issued', 'cancelled'}:
         nfse.fail('fiscal_artifact_not_found', 404)
     attempt = fiscal_documents.authorized_attempt(db, doc.id)
@@ -502,6 +509,8 @@ def render_danfse(document_id: str, request: Request, db: Session = Depends(get_
             and not event_code and doc.state != 'cancelled'):
         nfse.fail('danfse_portal_status_requires_confirmation')
     artifact = rows[0]
+    from ..services import nfse_danfse
+
     try:
         data = fiscal_documents.verified_bytes(settings, artifact)
         node = fiscal_documents.authorized_xml(data, attempt.external_id, require_environment=True)
