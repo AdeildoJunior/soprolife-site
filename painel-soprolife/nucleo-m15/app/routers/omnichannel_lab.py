@@ -62,7 +62,7 @@ def process(request, action, raw, db):
                 response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict")
             elif action == "message":
                 event = (Channel.WEBCHAT, origin, SITES[origin], subject, data.get("id"),
-                         data.get("text"), engine.clock())
+                         data.get("text"), engine.clock(), data.get("reply_id"))
                 response = {"processed": lab.ingest(engine, [event])}
             elif action == "poll":
                 after = data.get("after", 0)

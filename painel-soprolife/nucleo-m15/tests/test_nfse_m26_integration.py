@@ -133,7 +133,7 @@ def test_alembic_graph_fiscal_after_m26_9(tmp_path, monkeypatch):
     # WhatsApp: new additive head, existing fiscal/EEG chain unchanged.
     # SoproLife Connect (02-A, 02-C, 03-A, 03-B, 05-A, 05-B): six additive heads on top of
     # e231126msol — still one head, the fiscal chain below is untouched.
-    assert script.get_heads() == ["c291129auto"]
+    assert script.get_heads() == ["c041204prv"]
     assert script.get_revision("c271127llm").down_revision == "c271127sec"
     assert script.get_revision("c271127skb").down_revision == "c271127spi"
     assert script.get_revision("c271127spi").down_revision == "c271127pst"

@@ -144,6 +144,8 @@ class InboundEvent:
     status: StatusUpdate | None = None       # kind == STATUS
     echo_action: str | None = None           # kind == ECHO: message | revoke | edit
     echo_target: str | None = None           # WAMID original de revoke/edit
+    # CONNECT-PRIVACY-02 — id do botão/resposta rápida (só payloads `prv|…` validados pelo adaptador)
+    reply_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -175,6 +177,8 @@ class OutboundMessage:
     template: "TemplateSend | None" = field(default=None, repr=False)
     correlation: str | None = None
     autonomous: bool = False
+    # CONNECT-PRIVACY-02 — mensagem interativa do canal (botões/lista); o texto continua o fallback
+    interactive: dict | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

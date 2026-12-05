@@ -1141,3 +1141,15 @@ RBAC e acesso ao tenant. `soprolife` é o tenant permitido por padrão; sem tool
 de escrita, pacientes, prontuários ou credenciais na saída. Testes sintéticos
 em `tests/test_connect_mcp_local.py`. Não é serviço implantado nem autorização
 para conectar contas/clientes reais.
+
+## 3Z. Privacidade integrada ao motor (CONNECT-PRIVACY-02)
+
+- Entrada: segurança primeiro (urgência/clínica/mídia/opt-out seguem o caminho normal; opt-out registra a
+  revogação); conversa com humano ou bloqueada não recebe prompt; senão `Onboarding.handle`.
+- Saída: prompts como entregas autônomas do outbox; `authorize` recusa com `privacy_policy_changed`,
+  `privacy_prompt_changed`, `privacy_human_active`, `privacy_simulation_only`. Botões nativos por canal.
+- Modelos têm `purpose`; `lembretes`/`marketing` passam por `template_block` na fila e no despacho.
+- Comercial (`outreach.check_policy`) exige `lembretes` com a flag ligada.
+- Testes: `tests/test_connect_privacy.py` e `tests/test_connect_privacy_engine.py` (PG para despacho,
+  concorrência e append-only).
+

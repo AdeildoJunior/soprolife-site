@@ -476,7 +476,7 @@ def test_autonomy_policy_prevents_destructive_downgrade(pg):
     with pytest.raises(RuntimeError, match="preserve autonomy policies and delivery evidence"):
         command.downgrade(config(url), "c281128rcsec")
     assert autonomy.get_policy(s, "soprolife", "whatsapp")[0] == revision
-    assert s.scalar(text("SELECT version_num FROM alembic_version")) == "c291129auto"
+    assert s.scalar(text("SELECT version_num FROM alembic_version")) == "c041204prv"
 
 
 def test_http_roles_policy_revision_metrics_and_omnichannel(enabled, pg, monkeypatch):

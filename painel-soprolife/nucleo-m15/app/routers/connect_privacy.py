@@ -8,7 +8,6 @@ contêm telefone, nome nem conteúdo — só referência mascarada e códigos fe
 """
 from __future__ import annotations
 
-import threading
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -26,7 +25,6 @@ from ..security import ROLE_ADMIN, ROLE_GESTOR, ROLE_OPERACIONAL, can_access_eeg
 
 router = APIRouter(prefix="/connect/privacy", tags=["connect-privacy"])
 Tenant = Literal["soprolife", "eeglife"]
-_SETUP = threading.Lock()
 _REF = r"^[0-9a-f]{16,128}$"
 
 
@@ -56,12 +54,7 @@ def _ledger(request: Request, db: Session):
         if led is None:
             led = request.app.state.privacy_ledger = pv.MemoryLedger()
         return led
-    conn = db.connection()   # mesma transação da requisição (evita trava no SQLite dos testes)
-    with _SETUP:
-        from sqlalchemy import inspect
-        if not inspect(conn).has_table("connect_privacy_events"):
-            pv.SqlLedger.setup(conn, env=get_settings().env)
-    return pv.SqlLedger(db)
+    return pv.SqlLedger(db)      # tabelas canônicas da migração c041204prv
 
 
 def _fail(exc: pv.PrivacyError):
@@ -123,31 +116,37 @@ def record(ref: str, body: RecordIn, request: Request, db: Session = Depends(get
 class LinkIn(BaseModel):
     tenant: Tenant = "soprolife"
     person_id: str = Field(min_length=8, max_length=36)
-    minor: bool = False
 
 
 @router.post("/subjects/{ref}/link")
 def link(ref: str, body: LinkIn, request: Request, db: Session = Depends(get_db),
          user: User = Depends(require_role(ROLE_GESTOR))):
     tenant = _tenant(body.tenant, user)
-    if not CoreDirectory(db).exists(tenant, body.person_id):
+    directory = CoreDirectory(db)
+    if not directory.exists(tenant, body.person_id):
         raise HTTPException(404, "person_not_found")
+    minor = directory.is_minor(tenant, body.person_id)     # pela ficha, nunca pelo cliente
     try:
         out = pv.PrivacyCenter(_catalog(request), _ledger(request, db)).link_person(
-            tenant, ref, body.person_id, user_id=user.id, minor=body.minor)
+            tenant, ref, body.person_id, user_id=user.id, minor=minor)
     except pv.PrivacyError as exc:
         _fail(exc)
     audit(db, user_id=user.id, acao="connect.privacy.link", entidade="connect_privacy",
-          entidade_id=None, detalhes={"tenant": tenant, "minor": body.minor})
+          entidade_id=None, detalhes={"tenant": tenant, "minor": minor})
     db.commit()
     return out
 
 
-@router.get("/proposals")
-def proposals(request: Request, tenant: Tenant = "soprolife", db: Session = Depends(get_db),
-              user: User = Depends(require_role(ROLE_GESTOR))):
-    return {"items": pv.PrivacyCenter(_catalog(request), _ledger(request, db))
-            .canonical_proposals(_tenant(tenant, user))}
+@router.get("/people/{person_id}")
+def person_consents(person_id: str, request: Request, tenant: Tenant = "soprolife", db: Session = Depends(get_db),
+                    user: User = Depends(require_role(ROLE_GESTOR))):
+    """Consentimento CANÔNICO por finalidade da pessoa (vale em todos os canais)."""
+    tenant = _tenant(tenant, user)
+    if not CoreDirectory(db).exists(tenant, person_id):
+        raise HTTPException(404, "person_not_found")
+    canon = _ledger(request, db).canonical(tenant, person_id)
+    return {"tenant": tenant, "purposes": {p: {**v, "updated_at": v["updated_at"].isoformat()}
+                                           for p, v in canon.items()}}
 
 
 # ------------------------------------------------------------- laboratório (simulador)

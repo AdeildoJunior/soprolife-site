@@ -207,6 +207,12 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   (fora do Alembic, recusado em prod), menores e telefone compartilhado. Central em CRM › Central de
   Privacidade + simulador de celular (admin). Recusar a política só desliga a automação. §3Y e
   `docs/CONNECT_PRIVACY_ONBOARDING.md`. Site SoproLife sem página de política: publicar antes de ativar.
+- **Privacidade integrada (CONNECT-PRIVACY-02, 04/12/2026):** onboarding ligado ao motor/outbox/portões
+  (`privacy_engine.py`, flag só simulação), migration `c041204prv` (`connect_privacy_events` append-only +
+  `consent_purposes` canônico por pessoa×marca×finalidade), revogação bloqueia modelos com finalidade em
+  todos os canais, fluxo simplificado (política → lembretes), IA desabilitada, urgência/humano sem aceite.
+  Políticas completas em rascunho (fixture + `politica-de-privacidade/` no site, `noindex`, não publicado;
+  EEGLife revisada) — dependem de revisão jurídica e encarregado. §3Z.
 - **Ferramentas do copiloto (CONNECT-SOPRANA-TOOLS):** exames, laudos, relatórios, CRM, financeiro
   (leitura, papel da rota); minimização de campos sensíveis; atalhos para registros; contexto e
   esclarecimento; confirmação por token HMAC de uso único vinculado à ação exata

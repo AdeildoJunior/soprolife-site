@@ -41,7 +41,7 @@ class ChannelCodec:
     def _digest(self, purpose, *parts):
         return keyed_digest(self.key, purpose, json.dumps(parts, separators=(",", ":")))
 
-    def canonical(self, channel, account, tenant, raw, mid, body, at):
+    def canonical(self, channel, account, tenant, raw, mid, body, at, reply=None):
         if not isinstance(mid, str) or not MID.fullmatch(mid):
             raise Refused("invalid_message_id")
         if not isinstance(body, str) or not body.strip() or len(body) > UntrustedText.MAX:
@@ -52,8 +52,10 @@ class ChannelCodec:
         scope = (tenant, channel, account, sender)
         event_key = self._digest("event", *scope, mid)
         identity = TransientIdentity(raw, "igsid" if channel == Channel.INSTAGRAM else "session")
+        from ..privacy import is_payload   # PRIVACY-02: só `prv|…` atravessa como id de botão
         event = InboundEvent(tenant, channel, account, event_key, sender, "contato do canal",
-                             EventKind.MESSAGE, "text", at, UntrustedText(body))
+                             EventKind.MESSAGE, "text", at, UntrustedText(body),
+                             reply_id=reply if is_payload(reply) else None)
         return ParsedInbound(event, identity)
 
     def instagram_items(self, raw_body, signature):
@@ -80,8 +82,9 @@ class ChannelCodec:
                 at = datetime.fromtimestamp(item["timestamp"] / 1000, tz=self.clock().tzinfo)
                 if at > self.clock() or self.clock() - at >= timedelta(days=1):
                     raise Refused("outside_window")
+                quick = message.get("quick_reply") if isinstance(message.get("quick_reply"), dict) else {}
                 items.append((Channel.INSTAGRAM, account, PROFILES[account], item["sender"]["id"],
-                              message["mid"], message["text"], at))
+                              message["mid"], message["text"], at, quick.get("payload")))
         return items
 
 
@@ -100,8 +103,8 @@ class Lab(ChannelCodec):
             raise Refused("rate_limited")
         self.windows[key] = (until, used + 1)
 
-    def _event(self, channel, account, tenant, raw, mid, body, at):
-        parsed = self.canonical(channel, account, tenant, raw, mid, body, at)
+    def _event(self, channel, account, tenant, raw, mid, body, at, reply=None):
+        parsed = self.canonical(channel, account, tenant, raw, mid, body, at, reply)
         event_key = parsed.event.event_key
         scope = (tenant, channel, account, parsed.event.sender_ref)
         if event_key in self.receipts:

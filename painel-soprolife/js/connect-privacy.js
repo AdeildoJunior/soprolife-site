@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   var m15 = function () { return window.SoproM15; };
-  var P = { lembretes: "Lembretes", marketing: "Novidades / marketing", aprendizado_ia: "Aprendizado de IA" };
+  var P = { lembretes: "Lembretes", marketing: "Novidades / marketing", aprendizado_ia: "Aprendizado de IA (desabilitado)" };
   var ST = { concedido: "Concedido", recusado: "Recusado", revogado: "Revogado", pendente: "Pendente", reconsentir: "Reconsentir" };
   var ACK = { ciente: "Ciente", nao_concorda: "Não concorda", pendente: "Pendente", desatualizada: "Versão antiga" };
   var CH = { whatsapp: "WhatsApp", instagram: "Direct", webchat: "Chat do site" };

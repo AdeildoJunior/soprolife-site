@@ -154,6 +154,9 @@ class Settings(BaseSettings):
     # Soprana Intelligence + fatos verificados; só com persistência database).
     connect_soprana_kb_source: Literal["fixture", "published"] = "fixture"
     connect_soprana_autonomy: bool = False
+    # CONNECT-PRIVACY-02 — primeiro atendimento com política e consentimento por finalidade ligado ao
+    # motor/outbox. Só simulação: recusado fora de dev e com transporte real.
+    connect_privacy_onboarding: bool = False
     # CONNECT-05-D — redação assistida por LLM, SEMPRE como rascunho para aprovação
     # humana, fundamentada só na base publicada. `off` (padrão) = texto literal da
     # base. `mock` = provedor determinístico de teste (recusado em prod). `local`
@@ -683,6 +686,11 @@ class Settings(BaseSettings):
             or self.connect_outbox_poll_seconds > 5
         ):
             raise ValueError("Autonomia Soprana exige simulação em banco, base publicada e outbox ativo.")
+        if self.connect_privacy_onboarding and (
+            self.env == "prod" or not self.connect_enabled or self.connect_cloud_transport != "simulated"
+            or self.connect_whatsapp_cloud_stage != "simulated" or self.connect_rc_external_callbacks
+        ):
+            raise ValueError("Privacidade no primeiro atendimento: só simulação, fora de produção.")
         if (self.connect_pix_lab or self.pix_lab_workers) and (
             self.env == "prod" or not self.pix_lab_database_url or not self.pix_lab_signing_key
             or len(self.pix_lab_signing_key.get_secret_value().encode()) < 32

@@ -55,7 +55,9 @@ CONNECT_TABLES = ("connect_erasures", "connect_suppressions", "connect_preferenc
                   "connect_channel_addresses", "connect_autonomy_policy", "connect_channel_quota",
                   # CONNECT-05-A/B — a base da Soprana também é limpa entre testes PostgreSQL.
                   "soprana_proposals", "soprana_feedback", "soprana_facts", "soprana_personas", "soprana_llm_usage",
-                  "soprana_article_versions", "soprana_articles")
+                  "soprana_article_versions", "soprana_articles",
+                  # CONNECT-PRIVACY-02 — livro e consentimento por finalidade.
+                  "connect_privacy_events", "consent_purposes")
 
 
 class Clock:

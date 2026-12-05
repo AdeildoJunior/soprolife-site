@@ -343,8 +343,10 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - Ao concluir CADA missão do Connect: salvar
   `/home/fedorasurf/Documentos/Relatorios-IA/SOPROLIFE_CONNECT_CLAUDE.md`
   (sobrescrevendo — único relatório vigente do Claude; os anteriores ficam em
-  `Relatorios-IA/Arquivados/`) E exibir o relatório INTEGRAL na conversa, num
-  único bloco copiável.
+  `Relatorios-IA/Arquivados/`).
+- Onde o usuário está decide a resposta: no COMPUTADOR, informar SOMENTE o
+  caminho absoluto do relatório (sem reproduzi-lo); no CELULAR (ou quando ele
+  pedir), exibir o relatório INTEGRAL num único bloco copiável.
 - Enxuto e só da ÚLTIMA entrega, nesta ordem: commit, alterações, testes,
   riscos, pendências. Sem histórico de etapas anteriores.
 
@@ -355,3 +357,14 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
   `SqlStore` recusam `M15_ENV=prod`).
 - Chave de conteúdo em Git, banco, argv, log ou relatório; reutilizar chave HMAC
   como chave de conteúdo.
+
+## Privacidade no Connect (CONNECT-PRIVACY-02)
+- Primeiro atendimento ligado ao motor por `app/connect/privacy_engine.py` (flag
+  `M15_CONNECT_PRIVACY_ONBOARDING`, só simulação; recusada em prod/transporte real).
+- Prompts vão pelo OUTBOX (entrega sem autor, concessão `privacy`); o despacho
+  reconfere versão, texto, estado humano e transporte simulado.
+- Urgência, clínica, mídia e ATENDENTE nunca dependem de aceite.
+- `consent_purposes` = projeção canônica pessoa×marca×finalidade; revogação em
+  qualquer canal bloqueia modelos `lembretes`/`marketing` (`privacy_<fin>_<motivo>`).
+- `aprendizado_ia` desabilitado (validação recusa). Marketing só pessoa confirmada adulta.
+- Migration `c041204prv` (head); ao mexer, atualizar os testes que fixam o head.

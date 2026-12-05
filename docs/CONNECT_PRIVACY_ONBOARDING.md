@@ -20,10 +20,9 @@ Os textos, a estrutura e as decisões abaixo são próprios. Diferenças deliber
    envia o resumo da política com três botões: **Concordo e sigo**, **Ver política** e **Não concordo**.
 2. **Ver política** mostra o texto integral e os botões Concordo, Não concordo e Falar c/ atendente.
 3. Na ciência ficam registrados `ciencia_politica:ciente` e `atendimento:base_legal`.
-4. Perfil: **Sou o paciente** ou **Responsável (menor)**.
-5. Finalidades, em perguntas separadas: lembretes, marketing e aprendizado de IA. Marketing e IA não são
-   perguntados quando o atendimento é de menor.
-6. Na etapa `pronto`, a triagem normal da Soprana segue com `automation_allowed=true`.
+4. Uma única pergunta: lembretes. Marketing só pelo menu PRIVACIDADE e só para pessoa confirmada adulta;
+   aprendizado de IA DESABILITADO (nem oferecido, nem gravável).
+5. Na etapa `pronto`, a triagem normal da Soprana segue com `automation_allowed=true`.
 
 Comandos aceitos em qualquer etapa:
 
@@ -102,3 +101,9 @@ forjado ou malformado não registra nada.
    envios de modelo de marketing e na captura de aprendizado, consultar `allows`.
 4. Decidir como as revogações se refletem em `consents`, que hoje não tem finalidade, só canal.
 5. Na Meta: botões interativos dentro da janela de 24 h. Fora dela, só modelo aprovado.
+
+## CONNECT-PRIVACY-02 (04/12/2026)
+
+Itens 2–4 da lista acima feitos em simulação: migration `c041204prv`, onboarding no motor/outbox
+(`privacy_engine.py`), projeção canônica `consent_purposes` e bloqueio de modelos por finalidade.
+Restam: revisão jurídica, encarregado, fornecedor de assinatura ICP-Brasil e publicação das páginas.

@@ -226,6 +226,7 @@ class ConnectEngine:
     knowledge = None
     channel_controls = None
     autonomy = None
+    privacy = None          # CONNECT-PRIVACY-02: PrivacyHook (desligado = comportamento anterior)
 
     def with_knowledge(self, knowledge) -> "ConnectEngine":
         bound = copy.copy(self)
@@ -499,12 +500,13 @@ class ConnectEngine:
         # janela de 24 h, estado da conversa e política de contato. Inelegível ⇒ a base
         # nem é consultada. A triagem fixa (urgência, clínica, opt-out, instrução, humano)
         # já decidiu acima com os textos de segurança.
-        eligible = (
+        base_ok = (
             not stale and not t.opt_out and not suppressed and expires_at > now
             and not (erased_at is not None and ev.occurred_at <= erased_at)
             and c.state not in (S.BLOCKED, S.HUMAN_ACTIVE)
-            and now - ev.occurred_at < SERVICE_WINDOW and contact_block is None
+            and now - ev.occurred_at < SERVICE_WINDOW
         )
+        eligible = base_ok and contact_block is None
         knowledge_score, knowledge_gap = None, False
         if (self.autonomy is None and self.knowledge is not None and ev.text is not None
                 and t.handoff is None and not t.opt_out):
@@ -547,6 +549,13 @@ class ConnectEngine:
         if suppressed and c.state is not S.BLOCKED:
             self._block_opt_out(tx, c, key, now)
             return c
+        if self.privacy is not None and not stale:
+            # CONNECT-PRIVACY-02 — prompts de privacidade são NEUTROS (como a pergunta de identidade):
+            # podem ir a telefone compartilhado; demais bloqueios de contato continuam valendo.
+            neutral_ok = base_ok and contact_block in (None, "identity_required")
+            if self.privacy.on_inbound(self, tx, c, ev, t, eligible=neutral_ok, expires_at=expires_at,
+                                       now=now, directory=directory):
+                return c
         if knowledge_gap:
             self._trail(tx, c, "knowledge.gap", detail=t.intent)
         if self.autonomy is None:
@@ -787,6 +796,9 @@ class ConnectEngine:
                     raise ConnectError("person_not_candidate", 409)
             c.identity = IdentityLookup(IdentityStatus.CONFIRMED, person_id, 1)
             self._trail(tx, c, "identity.confirmed", user_id)
+            if self.privacy is not None:
+                self.privacy.link(tx, c, person_id, user_id, directory)   # escolhas do canal → pessoa
+                self._trail(tx, c, "privacy.linked", user_id)
             return c
         return self._run(op)
 
@@ -846,12 +858,19 @@ class ConnectEngine:
         return self._window_block(c)
 
     def _message_block(self, tx, c: Conversation, directory: ContactDirectory, msg, *,
-                       template: bool = False) -> str | None:
+                       template: bool = False, neutral: bool = False) -> str | None:
         """Bloqueio na hora de ENTREGAR: a pergunta neutra segue a própria regra; o resto, a geral."""
-        if (not template and msg is not None and msg.text == IDENTITY_QUESTION
+        if (not template and msg is not None and (msg.text == IDENTITY_QUESTION or neutral)
                 and c.identity.status is IdentityStatus.AMBIGUOUS):
             return self._question_block(tx, c, directory)
-        return self._outbound_block(tx, c, directory, template=template)
+        block = self._outbound_block(tx, c, directory, template=template)
+        if block is None and template and self.privacy is not None and msg is not None:
+            # CONNECT-PRIVACY-02 — modelo com finalidade (lembretes/marketing) exige consentimento vigente.
+            spec = decode_spec(msg.text)
+            if spec is not None:
+                purpose = self.templates.purpose(c.tenant, spec.name, spec.language)
+                block = self.privacy.template_block(tx, c, purpose, directory)
+        return block
 
     def _window_block(self, c: Conversation) -> str | None:
         if not c.last_inbound_at or self.clock() - c.last_inbound_at >= SERVICE_WINDOW:
@@ -1050,6 +1069,9 @@ class ConnectEngine:
                 if not getattr(self.adapters[self.account(c.channel, c.account_id).adapter], "needs_address", False):
                     raise ConnectError("template_channel_unsupported", 422)
                 block = self._outbound_block(tx, c, directory, template=True)
+                if block is None and self.privacy is not None:   # CONNECT-PRIVACY-02: finalidade do modelo
+                    block = self.privacy.template_block(tx, c, self.templates.purpose(tenant, name, language),
+                                                        directory)
                 if block:
                     raise ConnectError(block)
                 msg = self._queue_out(tx, c, encoded, user_id, reply_key, template_ref=spec.name)
@@ -1105,7 +1127,8 @@ class ConnectEngine:
                 return None
         msg = next((m for m in c.messages if m.id == d.message_id), None)
         spec = decode_spec(msg.text) if (d.template_ref and msg is not None) else None
-        block = self._message_block(tx, c, directory, msg, template=spec is not None)
+        privacy_grant = bool(d.autonomy and d.autonomy.get("privacy"))
+        block = self._message_block(tx, c, directory, msg, template=spec is not None, neutral=privacy_grant)
         if block is None and (msg is None or msg.cleared or msg.unreadable or not msg.text
                               or (d.template_ref and spec is None)):
             block = "content_unavailable"
@@ -1120,7 +1143,9 @@ class ConnectEngine:
                 if block is None and (draft.source or "").startswith("kb:"):
                     # CONNECT-05-E — e de novo NO transporte, com a base travada (ver dispatch).
                     guard = (c.tenant, draft.source, msg.text, draft.facts)
-        if block is None and d.autonomy is not None:
+        if block is None and privacy_grant:
+            block, autonomy_permit = self._privacy_authorize(tx, c, d, msg, directory)
+        elif block is None and d.autonomy is not None:
             from .autonomy import authorize
             block, autonomy_permit = authorize(self, tx, c, d, msg)
             ref = d.autonomy["ref"]
@@ -1148,7 +1173,9 @@ class ConnectEngine:
         text = self.templates.render(c.tenant, spec) if spec else msg.text
         out = OutboundMessage(c.tenant, acc.channel, c.account_id, c.sender_ref, text, d.author, c.id,
                               idempotency_key=d.id, recipient=recipient, template=spec, correlation=d.id,
-                              autonomous=d.autonomy is not None)
+                              autonomous=d.autonomy is not None,
+                              interactive=self.privacy.interactive(c, autonomy_permit)
+                              if privacy_grant and self.privacy is not None else None)
         return ("send", d.attempts, acc.adapter, out, guard, autonomy_permit)
 
     def _settle(self, tx, tenant, conversation_id, delivery_id, attempt, outcome, code, ref=None,
@@ -1243,7 +1270,7 @@ class ConnectEngine:
                 return ("defer", "connect_send_rate_limited", None, None)
             except SQLAlchemyError:
                 return ("defer", "connect_send_controls_unavailable", None, None)
-        if out.autonomous:
+        if out.autonomous and not getattr(autonomy_permit, "privacy", False):
             from sqlalchemy.exc import SQLAlchemyError
             try:
                 self.autonomy.take_autonomy(out.tenant, out.channel.value, autonomy_permit.limit,
@@ -1286,7 +1313,12 @@ class ConnectEngine:
             return "content_unavailable"
         if out.autonomous != (d.autonomy is not None):
             return "delivery_superseded"
-        if out.autonomous:
+        privacy_grant = bool(d.autonomy and d.autonomy.get("privacy"))
+        if out.autonomous and privacy_grant:
+            block, _ = self._privacy_authorize(tx, c, d, msg, directory)
+            if block or msg.text != out.text:
+                return block or "delivery_superseded"
+        elif out.autonomous:
             from .autonomy import authorize
             block, _ = authorize(self, tx, c, d, msg, lock=True)
             if block or msg.text != out.text:
@@ -1299,7 +1331,7 @@ class ConnectEngine:
             for candidate in c.observed_identity.candidate_ids:   # pergunta neutra: todos os candidatos
                 directory.lock_policy(c.tenant, candidate)
         spec = decode_spec(msg.text) if d.template_ref else None
-        block = self._message_block(tx, c, directory, msg, template=spec is not None)
+        block = self._message_block(tx, c, directory, msg, template=spec is not None, neutral=privacy_grant)
         if block:
             return block
         if spec:
@@ -1311,6 +1343,11 @@ class ConnectEngine:
         if getattr(adapter, "needs_address", False) and tx.address_get(_sender_key(c), self.clock()) is None:
             return "recipient_unavailable"
         return None
+
+    def _privacy_authorize(self, tx, c, d, msg, directory):
+        if self.privacy is None:
+            return "privacy_disabled", None
+        return self.privacy.authorize(self, tx, c, d, msg, directory)
 
     def _transport_gate(self, out, attempt, directory):
         from contextlib import contextmanager
