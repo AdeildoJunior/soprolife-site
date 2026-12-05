@@ -138,7 +138,8 @@ def _engine(request: Request, db: Session | None):
             request.app.state.connect_engine = engine
     cipher = request.state.connect_cipher
     if cipher is None:
-        return engine
+        from ..connect import privacy_engine
+        return privacy_engine.bind(engine, get_settings())
     s = get_settings()
     bound = engine.with_store(SqlStore(db, cipher,
                                        receipt_retention=timedelta(days=s.connect_receipt_retention_days),
@@ -150,7 +151,8 @@ def _engine(request: Request, db: Session | None):
     # CONNECT-08-B — adaptadores Direct/chat do laboratório omnicanal (desligado por padrão).
     from ..connect.omnichannel_lab.database import bind_lab
     from ..connect.channel_controls import bind_controls
-    return autonomy.bind(bind_controls(bind_lab(bound, s, db), s, db), s, db)
+    from ..connect import privacy_engine   # CONNECT-PRIVACY-02 (desligado por padrão)
+    return privacy_engine.bind(autonomy.bind(bind_controls(bind_lab(bound, s, db), s, db), s, db), s)
 
 
 def _composer(db, s):
@@ -436,6 +438,13 @@ def configure_channel(channel: str, account_id: str, payload: ChannelMode, reque
             db.rollback()
             raise HTTPException(503, "connect_controls_unavailable") from None
     return {"mode": payload.mode, "tenant": account.tenant, "channel": channel}
+
+
+@router.get("/knowledge/readiness")
+def knowledge_readiness(user: User = Depends(require_role(ROLE_GESTOR))):
+    """Contas (teste/7192/1775), janela de 24 h do histórico e mapa de capacidades — só códigos."""
+    from ..connect.knowledge_map import readiness
+    return readiness(get_settings())
 
 
 @router.get("/rc/pilot-7192")

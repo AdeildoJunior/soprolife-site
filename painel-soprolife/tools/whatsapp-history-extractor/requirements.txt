@@ -1,0 +1,6 @@
+# Versões fixadas e auditadas em 30/11/2026 (CONNECT-HISTORY-EXTRACTOR).
+# iphone_backup_decrypt 0.12.0 — MIT (James Sharkey); wheel sha256 ed05e0f04050c7dea14bfdba61a3ae2bdb9279cbb7bdc9170804a48573f2bcbd
+#   sem rede; lê o backup em modo binário; grava só em pasta temporária própria e na saída pedida.
+iphone_backup_decrypt==0.12.0
+# pycryptodome — BSD/Public Domain (dependência da anterior).
+pycryptodome==4.6.0

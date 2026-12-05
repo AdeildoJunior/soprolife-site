@@ -27,7 +27,8 @@
       "category": "marketing",
       "status": "APPROVED",
       "body": "Modelo de marketing fictício: nunca usado pelo atendimento.",
-      "params": 0
+      "params": 0,
+      "purpose": "marketing"
     },
     {
       "tenant": "soprolife",
@@ -36,7 +37,8 @@
       "category": "utility",
       "status": "PENDING",
       "body": "Modelo em revisão fictício: não pode ser enviado.",
-      "params": 0
+      "params": 0,
+      "purpose": "lembretes"
     },
     {
       "tenant": "eeglife",
@@ -46,6 +48,16 @@
       "status": "APPROVED",
       "body": "Olá! Aqui é a equipe EEGLife. Podemos continuar o seu atendimento por aqui? Responda esta mensagem quando puder.",
       "params": 0
+    },
+    {
+      "tenant": "soprolife",
+      "name": "sl_lembrete_exame",
+      "language": "pt_BR",
+      "category": "utility",
+      "status": "APPROVED",
+      "purpose": "lembretes",
+      "params": 1,
+      "body": "Lembrete fictício da SoproLife: seu exame está marcado para {{1}}. Responda se precisar remarcar."
     }
   ]
 }

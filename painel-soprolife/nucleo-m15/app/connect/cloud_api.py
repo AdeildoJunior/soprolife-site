@@ -233,9 +233,10 @@ class SimulatedGraph:
             if fault == "bad_gateway":
                 return GraphResponse(502, None, {})
             to, recipient = payload.get("to"), payload.get("recipient")
-            if not (to or recipient) or payload.get("type") not in ("text", "template"):
+            if not (to or recipient) or payload.get("type") not in ("text", "template", "interactive"):
                 return self._error(400, 100, "The parameter to is required.", False, {})
             self._seq += 1
+            self.last_type = payload.get("type")     # PRIVACY-02: prova de que botões saem como interactive
             wamid = f"wamid.SIM{self._seq:010d}AAA="
             self.accepted[wamid] = _Accepted(wamid, m.group(1), to, recipient,
                                              payload.get("biz_opaque_callback_data"),
@@ -535,7 +536,7 @@ class CloudApiAdapter:
             ref, hint, address, phone = who
             if phone is not None and address.kind == "bsuid" and self.simulated:
                 self.transport.observe_user(address.raw, phone.raw)
-            text, ctype = None, kind
+            text, ctype, reply_id = None, kind, None
             if kind == "text":
                 body = (msg.get("text") or {}).get("body") if isinstance(msg.get("text"), dict) else None
                 text = body if isinstance(body, str) else None
@@ -544,6 +545,11 @@ class CloudApiAdapter:
                 label = node.get("text") or next((v.get("title") for v in node.values()
                                                   if isinstance(v, dict) and isinstance(v.get("title"), str)), None)
                 text, ctype = (label if isinstance(label, str) else None), "text"
+                # PRIVACY-02 — id do botão: só o formato fechado `prv|…` atravessa; o resto é descartado.
+                from .privacy import is_payload
+                rid = node.get("payload") if kind == "button" else next(
+                    (v.get("id") for v in node.values() if isinstance(v, dict) and "id" in v), None)
+                reply_id = rid if is_payload(rid) else None
             elif kind not in INBOUND_TYPES:
                 ctype = "unsupported"   # localização, contato, reação, pedido, sistema…
             if isinstance(text, str) and any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
@@ -553,7 +559,7 @@ class CloudApiAdapter:
                 event_key=self._key(account, wamid), sender_ref=ref, sender_hint=hint, kind=EventKind.MESSAGE,
                 content_type=ctype, occurred_at=at,
                 text=UntrustedText(text) if isinstance(text, str) and text.strip() else None,
-                provider_ref=wamid), phone, address=address, phone=phone))
+                provider_ref=wamid, reply_id=reply_id), phone, address=address, phone=phone))
         return out
 
     def _statuses(self, value: dict, account: ChannelAccount) -> list[ParsedInbound]:
@@ -634,6 +640,8 @@ class CloudApiAdapter:
             if t.params:
                 payload["template"]["components"] = [{"type": "body", "parameters": [
                     {"type": "text", "text": p} for p in t.params]}]
+        elif (getattr(message, "interactive", None) or {}).get("type") == "interactive":
+            payload.update(type="interactive", interactive=message.interactive["interactive"])
         else:
             payload.update(type="text", text={"preview_url": False, "body": message.text})
         if message.correlation:

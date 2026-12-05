@@ -156,7 +156,10 @@ class SimulatedAdapter:
                 raise AdapterError("invalid_text_encoding", 422)
             if any(0xD800 <= ord(char) <= 0xDFFF for char in ext_id):
                 raise AdapterError("invalid_event_id", 422)
+            from .privacy import is_payload
+            rid = item.get("reply_id")
             out.append(ParsedInbound(InboundEvent(
+                reply_id=rid if is_payload(rid) else None,
                 tenant=account.tenant, channel=account.channel, account_id=account.account_id,
                 event_key=keyed_digest(self._identity_key, "connect-event-v1",
                                        f"{account.tenant}:{account.channel.value}:{account.account_id}:{ext_id}"),

@@ -739,6 +739,92 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
   teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
 
+## 3Y. Privacidade no primeiro atendimento (CONNECT-PRIVACY-ONBOARDING)
+
+- Contrato, fluxo, regras e revisão das políticas: `docs/CONNECT_PRIVACY_ONBOARDING.md`.
+- `app/connect/privacy.py` + `privacy_schema.py`; rotas `/connect/privacy/*` (`routers/connect_privacy.py`,
+  montadas só com Connect ligado e fora de prod); UI `js/connect-privacy.js` + `css/connect-privacy.css`.
+- Ainda NÃO ligado ao motor de entrada: integração exige autonomia/outbox/controles de canal e política aprovada.
+
+## 3X. Extrator local do histórico do iPhone (CONNECT-HISTORY-EXTRACTOR)
+
+- `painel-soprolife/tools/whatsapp-history-extractor/extract.py` (standalone, Windows/Fedora, offline):
+  senha por `getpass`; `iphone_backup_decrypt==0.12.0` (MIT, auditado: sem rede, leitura binária do
+  backup) decifra SÓ `ChatStorage.sqlite` (domínio `%net.whatsapp.%`) para pasta temporária 0700,
+  sobrescrita e apagada no fim; banco aberto `mode=ro`. Esquema iOS conforme WhatsApp-Chat-Exporter
+  (MIT; não é dependência). Só conversas individuais, só texto, janela (padrão 180 d), CPF/números
+  longos mascarados, sem nomes (salvo `--manter-nomes`), dedup por `ZSTANZAID` + hash; seleção manual;
+  JSON `soprolife.whatsapp-history.v1` 0600, recusado dentro da pasta do backup.
+- `app/connect/history_import.py`: `plan` (revisão sem texto, número mascarado) → `Review(approved,
+  reviewer)` → `to_changes` (formato do webhook `history`, fases 0/1/2, blocos de 200) →
+  `history_lab.capture` (fila cifrada, dedup por id `ios:<stanza>`, bloqueios). Recusa prod. Histórico
+  não alimenta Soprana nem aprendizado. Guia: `docs/CONNECT_HISTORY_EXTRACTOR_GUIA.md`.
+- Limite: id `ios:` não coincide com WAMID da Cloud API; histórico oficial e extraído do mesmo período
+  podem duplicar entre si — escolher UMA fonte por número.
+
+## 3W. Ferramentas, intérprete e confirmação vinculada (CONNECT-SOPRANA-TOOLS)
+
+- Novas consultas (rotas existentes, papel da rota): exames de espirometria (`/espirometrias`), exames sem
+  laudo (`/laudos/exames?somente_sem_laudo=true`), relatório de laudos por período (`/laudos/estatisticas`),
+  EEG (`/eeg/exames`), histórico e indicadores do CRM, linha do tempo da pessoa
+  (`/crm/pacientes/{id}/timeline`), lançamentos e repasses (gestor). 503 = "módulo desligado".
+- Minimização: chaves sensíveis (CPF, telefone, e-mail, endereço, nascimento, observações, conclusões,
+  textos clínicos, segredos) saem da resposta; listas ≤ 10. Atalhos: `records` (id, rótulo, seção) →
+  "Usar na próxima pergunta" e "Abrir no painel".
+- Confirmação vinculada: todo preparo volta com `token` HMAC (chave derivada de `M15_AUTH_SECRET`)
+  sobre usuário, método, rota, corpo, campos exigidos e opções; 10 min; uso único (memória do processo).
+  `POST /connect/soprana/copilot/confirm {token, fill}` recusa outro usuário, token adulterado/expirado/
+  reusado, campo a mais/a menos e opção fora da lista; rotas de escrita permitidas: `/followups`,
+  `/crm/contatos`, `/connect/soprana/articles`. Executa com a credencial do usuário.
+  Novo preparo: registrar contato no CRM (resultado escolhido pelo humano).
+- Contexto: o cliente envia `last_tool` e os registros mostrados; "o primeiro", "dele", "e os de hoje?"
+  usam esse contexto; um único registro em foco vale para ferramentas de pessoa; empate de ferramentas
+  de módulos diferentes ⇒ `clarify`; referência ambígua ⇒ `clarify_records`.
+- Intérprete: `M15_CONNECT_SOPRANA_COPILOT_INTERPRETER=local` (padrão) | `mock`; `external` é recusado
+  (`llm.LLM_AUTHORIZED`) e cai no local com `copilot_interpreter_blocked`. O LLM só recebe a pergunta
+  mascarada (dígitos/e-mails) + esquemas de ferramentas e devolve `{tool, args}` validado contra o
+  esquema; inválido ⇒ fallback local. Nenhum dado de registro vai ao provedor.
+- Sem preparo clínico, financeiro, fiscal, Pix ou de usuários.
+
+## 3V. Copiloto interno da Soprana (CONNECT-SOPRANA-COPILOT)
+
+- Dois contextos: **externo** (atendimento a contatos — só conhecimento publicado e os modos de §3U,
+  código inalterado) e **interno** (`app/connect/copilot.py`, funcionário autenticado).
+- `POST /connect/soprana/copilot` (operacional+) e `GET /connect/soprana/copilot/tools`. Cada
+  ferramenta chama uma rota EXISTENTE em processo (ASGI) repassando só `Authorization`, `Cookie` e
+  `X-CSRF-Token` do próprio usuário: RBAC, marca, auditoria e recusas são as da rota. Sem credencial,
+  papel ou atalho próprio.
+- Ferramentas `consulta` (GET ou POST de busca allowlisted: `/pessoas/busca`, `/connect/soprana/articles/search`):
+  resumo, pendências, agenda (`/consultas`), retornos (`/followups/fila`), CRM, funil, atendimento,
+  financeiro (`/financeiro/lucro/painel`, gestor; período do mês/ano/mês passado), busca de pessoa.
+  Qualquer outra escrita levanta `copilot_write_forbidden` antes da chamada.
+- Ferramentas `preparar` não gravam: devolvem `{method, path, body, requires}`; o painel mostra e só o
+  clique "Confirmar e gravar" do humano chama a rota de escrita com a sessão dele. Preparos: retorno
+  (`POST /followups`) e rascunho institucional (`POST /connect/soprana/articles`, que segue para revisão).
+- Rascunho institucional usa SÓ versões publicadas e vigentes (cita `kb:slug@vN`); sem fonte ⇒ recusa
+  ("Não redijo sem fonte"). Financeiro, fiscal, clínico, usuários e Pix não têm ferramenta de preparo.
+- Linguagem natural: roteador determinístico em português (sem LLM). Respostas limitadas a 10 itens.
+- UI: aba "Copiloto" na Soprana Intelligence (texto digitado sobrevive ao recarregamento da central).
+
+## 3U. Conhecimento, contas e capacidades da Soprana (CONNECT-SOPRANA-KNOWLEDGE)
+
+- `app/connect/knowledge_map.py` + `GET /connect/knowledge/readiness` (gestor; só códigos/booleanos):
+  - **Transição de contas**: teste Meta, 7192 e 1775 com variáveis próprias
+    (`M15_CONNECT_CLOUD_TEST_*`, `..._PILOT_*`, `..._PROD_*`); exige WABA, `phone_number_id` e número
+    exibido distintos (a WABA de teste da Meta pode coincidir), sufixos 7192/1775 conferidos. A etapa
+    ativa segue em `M15_CONNECT_WHATSAPP_CLOUD_STAGE`; `AUTHORIZED_UP_TO` continua `simulated`.
+  - **Janela do histórico**: `M15_CONNECT_COEXISTENCE_ONBOARDED_AT` abre a janela única de 24 h
+    (estados `not_onboarded/open/closing(≤6 h)/expired/requested`); `ready_to_request` só sem bloqueios —
+    hoje sempre falso (`HISTORY_IMPORT_ENABLED=False`, etapa do piloto não liberada). Nada é pedido à Meta.
+  - **Capacidades**: 16 módulos do Centro de Comando → rotas EXISTENTES, papel mínimo, modo da Soprana
+    (`consulta`/`rascunho`/`nunca`), quem aprova e classe de dado. Clínico, financeiro e fiscal = `nunca`.
+    Ferramentas MCP referenciadas só as do MCP local read-only. Teste garante que toda rota existe.
+- Conhecimento institucional: segue o fluxo existente (fonte obrigatória, `canonical_ref`, revisão
+  médica no clínico, proposta escrita do zero e apagada ao decidir). Sem duplicação de base.
+- Laboratório conversacional: `--public-origin https://<nó>:10444` + `SOPRANA_LAB_ENTRY_KEY` (ambiente,
+  nunca argv); pela borda, o cookie só sai com `/?k=<chave da execução>`, `Secure`; loopback inalterado.
+  A demo móvel sobe o laboratório e a borda TLS 10444 (tailnet only) junto com o painel.
+
 ## 3T. Consolidação final (CONNECT-CONSOLIDATION-FINAL)
 
 - UX-FINAL (`dec03be`) + autonomia restrita (`2d6d54f`) + laboratório de homologação (`320b03f`).
@@ -1055,3 +1141,21 @@ RBAC e acesso ao tenant. `soprolife` é o tenant permitido por padrão; sem tool
 de escrita, pacientes, prontuários ou credenciais na saída. Testes sintéticos
 em `tests/test_connect_mcp_local.py`. Não é serviço implantado nem autorização
 para conectar contas/clientes reais.
+
+## 3Z. Privacidade integrada ao motor (CONNECT-PRIVACY-02)
+
+- Entrada: segurança primeiro (urgência/clínica/mídia/opt-out seguem o caminho normal; opt-out registra a
+  revogação); conversa com humano ou bloqueada não recebe prompt; senão `Onboarding.handle`.
+- Saída: prompts como entregas autônomas do outbox; `authorize` recusa com `privacy_policy_changed`,
+  `privacy_prompt_changed`, `privacy_human_active`, `privacy_simulation_only`. Botões nativos por canal.
+- Modelos têm `purpose`; `lembretes`/`marketing` passam por `template_block` na fila e no despacho.
+- Comercial (`outreach.check_policy`) exige `lembretes` com a flag ligada.
+- Testes: `tests/test_connect_privacy.py` e `tests/test_connect_privacy_engine.py` (PG para despacho,
+  concorrência e append-only).
+
+## 3Z.1 Homologação e plano fiscal (CONNECT-PRIVACY-03)
+
+Roteiro de homologação, validação de cookies e plano de integração com a base fiscal em
+`docs/CONNECT_PRIVACY_HOMOLOGACAO.md`. Políticas geradas por `nucleo-m15/tools/privacy_policy/build.py`
+(`SOPROLIFE_SITE_DIR=<worktree do site>`).
+

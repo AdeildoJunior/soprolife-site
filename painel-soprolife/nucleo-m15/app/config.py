@@ -12,6 +12,7 @@ import secrets
 import stat
 from decimal import Decimal
 from functools import lru_cache
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -128,6 +129,13 @@ class Settings(BaseSettings):
     connect_cloud_pilot_display_phone: SecretStr | None = None
     connect_cloud_pilot_recipients: SecretStr | None = None
     connect_cloud_template_registry: Path | None = None
+    # CONNECT-SOPRANA-KNOWLEDGE — conta de produção 1775 (independente do teste e
+    # do 7192) e o instante do onboarding de coexistência do 7192, que abre a
+    # janela única de 24 h para pedir o histórico oficial. Só leitura/prontidão.
+    connect_cloud_prod_waba_id: str | None = None
+    connect_cloud_prod_phone_number_id: str | None = None
+    connect_cloud_prod_display_phone: SecretStr | None = None
+    connect_coexistence_onboarded_at: datetime | None = None
     # CONNECT-03-B — transporte real (cliente HTTP da Graph) e número de TESTE
     # da Meta. Desligado: `simulated`. Mesmo com `graph_http`, a etapa
     # `meta_test_number` é recusada enquanto activation.AUTHORIZED_UP_TO não a
@@ -146,12 +154,18 @@ class Settings(BaseSettings):
     # Soprana Intelligence + fatos verificados; só com persistência database).
     connect_soprana_kb_source: Literal["fixture", "published"] = "fixture"
     connect_soprana_autonomy: bool = False
+    # CONNECT-PRIVACY-02 — primeiro atendimento com política e consentimento por finalidade ligado ao
+    # motor/outbox. Só simulação: recusado fora de dev e com transporte real.
+    connect_privacy_onboarding: bool = False
     # CONNECT-05-D — redação assistida por LLM, SEMPRE como rascunho para aprovação
     # humana, fundamentada só na base publicada. `off` (padrão) = texto literal da
     # base. `mock` = provedor determinístico de teste (recusado em prod). `local`
     # (servidor no próprio host) e `external` ficam PREPARADOS e bloqueados até
     # etapa autorizada (ver app/connect/llm.py: LLM_AUTHORIZED).
     connect_soprana_llm_provider: Literal["off", "mock", "local", "external"] = "off"
+    # CONNECT-SOPRANA-TOOLS — intérprete do copiloto interno. `local` = roteador determinístico;
+    # LLM só escolhe ferramenta/argumentos estruturados e só `mock` está autorizado (reais bloqueados).
+    connect_soprana_copilot_interpreter: Literal["local", "mock", "external"] = "local"
     connect_soprana_llm_max_output_tokens: int = Field(default=400, ge=50, le=2000)
     connect_soprana_llm_max_input_tokens: int = Field(default=4000, ge=500, le=20000)
     connect_soprana_llm_daily_tokens: int = Field(default=200000, ge=0, le=10_000_000)
@@ -675,6 +689,11 @@ class Settings(BaseSettings):
             or self.connect_outbox_poll_seconds > 5
         ):
             raise ValueError("Autonomia Soprana exige simulação em banco, base publicada e outbox ativo.")
+        if self.connect_privacy_onboarding and (
+            self.env == "prod" or not self.connect_enabled or self.connect_cloud_transport != "simulated"
+            or self.connect_whatsapp_cloud_stage != "simulated" or self.connect_rc_external_callbacks
+        ):
+            raise ValueError("Privacidade no primeiro atendimento: só simulação, fora de produção.")
         if (self.connect_pix_lab or self.pix_lab_workers) and (
             self.env == "prod" or not self.pix_lab_database_url or not self.pix_lab_signing_key
             or len(self.pix_lab_signing_key.get_secret_value().encode()) < 32

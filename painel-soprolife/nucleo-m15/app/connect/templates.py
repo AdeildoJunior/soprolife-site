@@ -49,6 +49,7 @@ class Template:
     status: str
     body: str
     params: int
+    purpose: str = "atendimento"    # PRIVACY-02: atendimento | lembretes | marketing
 
     @property
     def usable(self) -> bool:
@@ -87,10 +88,11 @@ class TemplateRegistry:
                     or t["status"] not in ("APPROVED", "PENDING", "REJECTED", "PAUSED", "DISABLED")
                     or t["category"] not in ("utility", "marketing", "authentication")
                     or not isinstance(t["params"], int) or not 0 <= t["params"] <= 3
-                    or any("{{%d}}" % i not in t["body"] for i in range(1, t["params"] + 1))):
+                    or any("{{%d}}" % i not in t["body"] for i in range(1, t["params"] + 1))
+                    or t.get("purpose", "atendimento") not in ("atendimento", "lembretes", "marketing")):
                 raise TemplateError("template_registry_entry_invalid")
             items.append(Template(t["tenant"], t["name"], t["language"], t["category"], t["status"],
-                                  t["body"], t["params"]))
+                                  t["body"], t["params"], t.get("purpose", "atendimento")))
         return cls(items)
 
     def get(self, tenant: str, name: str, language: str) -> Template | None:
@@ -110,6 +112,10 @@ class TemplateRegistry:
         if len(params) != t.params:
             raise TemplateError("template_params_mismatch")
         return TemplateSend(t.name, t.language, params)
+
+    def purpose(self, tenant: str, name: str, language: str) -> str:
+        t = self.get(tenant, name, language)
+        return t.purpose if t else "marketing"     # desconhecido = o mais restrito
 
     def render(self, tenant: str, spec: TemplateSend) -> str:
         t = self.get(tenant, spec.name, spec.language)

@@ -366,7 +366,7 @@ def test_window_closed_needs_an_approved_template_of_the_same_brand(mem):
     with pytest.raises(ConnectError, match="service_window_closed_template_required"):
         reply(ce, cid, "u-1")
     ctx = ce.contact_context("soprolife", ce.get("soprolife", cid), EMPTY)
-    assert {t["name"] for t in ctx["templates"]} == {"sl_retomar_atendimento", "sl_retorno_contato"}
+    assert {t["name"] for t in ctx["templates"]} == {"sl_retomar_atendimento", "sl_retorno_contato", "sl_lembrete_exame"}
     key = uuid.uuid4()
     for name, params, code in (("eeg_retomar_atendimento", [], "template_not_found"),
                                ("sl_promocao_marco", [], "template_not_approved"),

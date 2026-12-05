@@ -129,6 +129,22 @@ class CoreDirectory:
         return ContactPolicy(consent,
                              bool(person.nao_contatar), bool(person.arquivado or person.arquivado_em))
 
+    def is_minor(self, tenant: str, person_id: str) -> bool:
+        """Menor pela FICHA: nascimento há menos de 18 anos ou vínculo ativo de menor com responsável.
+        Sem nascimento e sem vínculo = adulto presumido (marketing ainda exige identidade confirmada)."""
+        from datetime import date
+        from ..models import Person, PersonRelationship
+        person = self.db.get(Person, person_id)
+        if person is None:
+            return False
+        born = person.data_nascimento
+        if born is not None:
+            today = date.today()
+            if (today.year - born.year - ((today.month, today.day) < (born.month, born.day))) < 18:
+                return True
+        return self.db.scalar(select(PersonRelationship.id).where(
+            PersonRelationship.minor_person_id == person_id, PersonRelationship.active.is_(True)).limit(1)) is not None
+
     def exists(self, tenant: str, person_id: str) -> bool:
         from ..models import Person, PersonContact
         person = self.db.get(Person, person_id) if self._scope(tenant, [person_id]) else None
@@ -181,9 +197,13 @@ class FixtureDirectory:
     """Diretório fictício: {tenant: {identificador: [person_id]}} + políticas."""
 
     def __init__(self, contacts: dict[str, dict[str, list[str]]],
-                 policies: dict[str, ContactPolicy] | None = None):
+                 policies: dict[str, ContactPolicy] | None = None, minors: set[str] | None = None):
         self._contacts = contacts
         self._policies = policies or {}
+        self._minors = minors or set()
+
+    def is_minor(self, tenant: str, person_id: str) -> bool:
+        return person_id in self._minors
 
     def lookup(self, tenant: str, identity: TransientIdentity) -> IdentityLookup:
         return _classify(list(self._contacts.get(tenant, {}).get(identity.raw, [])))

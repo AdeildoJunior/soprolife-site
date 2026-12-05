@@ -181,10 +181,12 @@ def test_m24a_auditoria_final_tem_exatamente_uma_head(tmp_path, monkeypatch):
     # Custos analíticos (0b90ea2) já publicados: cadeia anterior preservada.
     # Funil prospectivo: head aditiva; guardas e cadeia fiscal preservadas.
     # WhatsApp: new additive head, existing fiscal/EEG chain unchanged.
-    assert script.get_heads() == ["m261204cnxf"]
+    assert script.get_heads() == ["m261205prvx"]
+    assert script.get_revision("m261205prvx").down_revision == ("m261204cnxf", "c041204prv")
     assert script.get_revision("m261204cnxf").down_revision == (
         "3de261203nf1", "c291129auto",
     )
+    assert script.get_revision("c041204prv").down_revision == "c291129auto"
     assert script.get_revision("3de261203nf1").down_revision == "e231126msol"
     assert script.get_revision("c271127llm").down_revision == "c271127sec"
     assert script.get_revision("c271127skb").down_revision == "c271127spi"

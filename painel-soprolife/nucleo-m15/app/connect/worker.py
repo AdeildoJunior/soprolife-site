@@ -40,7 +40,9 @@ def make_engine(settings, *, template=None):
         from .omnichannel_lab.database import bind_lab
         from .channel_controls import bind_controls
         from .autonomy import bind as bind_autonomy
-        return bind_autonomy(bind_controls(bind_lab(bound, settings, session), settings, session), settings, session)
+        from .privacy_engine import bind as bind_privacy   # CONNECT-PRIVACY-02
+        return bind_privacy(bind_autonomy(bind_controls(bind_lab(bound, settings, session), settings, session),
+                                          settings, session), settings)
     return engine, bind
 
 

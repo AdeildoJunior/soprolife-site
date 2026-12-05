@@ -237,7 +237,7 @@
     "financeiro": ["legacy","financeiro"], "fiscal": ["fiscal"],
     "parcerias": ["partnerships"],
     "parcerias-pastore": ["legacy","pastore"],
-    "connect": ["connect"], "soprana": ["connect"], "connect-pix": ["connect"], "connect-saude": ["connect"], "soprana-revisao-medica": ["clinical-review"],
+    "connect": ["connect"], "soprana": ["connect"], "connect-pix": ["connect"], "connect-saude": ["connect"], "connect-privacidade": ["connect"], "soprana-revisao-medica": ["clinical-review"],
   };
   gate.carregar = function (group) {
     if (gate.estado !== "ready" || (!gate.administrativo &&
@@ -342,6 +342,11 @@
         await window.SoproM15.api("/connect/pix-lab/overview");
         document.querySelectorAll("[data-pix-entry]").forEach(function (el) { el.hidden = false; });
       } catch (e) { /* laboratório Pix desligado */ }
+      // CONNECT-PRIVACY-ONBOARDING — Central de Privacidade: só com a rota respondendo (fora de prod).
+      try {
+        await window.SoproM15.api("/connect/privacy/policies?tenant=soprolife");
+        document.querySelectorAll("[data-privacy-entry]").forEach(function (el) { el.hidden = false; });
+      } catch (e) { /* Central de Privacidade indisponível */ }
     }
     // CONNECT-RC-02 — saúde operacional: gestor E monitoramento respondendo (Connect ligado).
     if (gate.can("gestor")) {

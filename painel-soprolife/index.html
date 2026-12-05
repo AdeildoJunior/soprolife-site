@@ -149,6 +149,10 @@
           <svg class="nav-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="6.5" r="2.5"/><path d="M1 15c0-3 2.5-4.5 6-4.5s6 1.5 6 4.5"/><circle cx="14" cy="5.5" r="2"/><path d="M17 13.5c0-2-1.5-3.5-3-3.5"/></svg>
           CRM
         </button>
+        <!-- CONNECT-PRIVACY-ONBOARDING: Central de Privacidade; só aparece com a rota respondendo. -->
+        <button class="nav-item nav-sub" data-section="connect-privacidade" data-parent="crm" data-privacy-entry hidden>
+          Central de Privacidade
+        </button>
 
         <button class="nav-item" data-section="leads">
           <svg class="nav-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="14" height="13" rx="2"/><path d="M2 9h14M6 2v4M12 2v4"/></svg>
@@ -430,6 +434,11 @@
 
       <section id="crm" class="section">
         <div id="crmView"></div>
+      </section>
+
+      <section id="connect-privacidade" class="section" aria-label="Central de Privacidade">
+        <nav class="cc-crumbs" aria-label="Você está em"><button type="button" class="cc-crumb" data-go-section="crm">CRM</button><span aria-hidden="true">›</span><span aria-current="page">Central de Privacidade</span></nav>
+        <div id="privacyRoot" class="pv-root"></div>
       </section>
 
       <section id="connect" class="section" aria-labelledby="connectTitle">
@@ -1089,12 +1098,14 @@
   <link rel="stylesheet" href="./css/cc-navigation.css?v=2026112901">
   <link rel="stylesheet" href="./css/connect-inbox.css?v=2026113001">
   <script type="application/x-soprolife-module" data-cc-groups="connect" src="./js/connect-inbox.js?v=2026113001"></script>
-  <link rel="stylesheet" href="./css/soprana-intelligence.css?v=2026112901">
-  <script type="application/x-soprolife-module" data-cc-groups="connect" src="./js/soprana-intelligence.js?v=2026113001"></script>
+  <link rel="stylesheet" href="./css/soprana-intelligence.css?v=2026113006">
+  <script type="application/x-soprolife-module" data-cc-groups="connect" src="./js/soprana-intelligence.js?v=2026113008"></script>
   <link rel="stylesheet" href="./css/connect-pix.css?v=2026112803">
   <script type="application/x-soprolife-module" data-cc-groups="connect" src="./js/connect-pix.js?v=2026112803"></script>
   <link rel="stylesheet" href="./css/connect-health.css?v=2026112901">
   <script type="application/x-soprolife-module" data-cc-groups="connect" src="./js/connect-health.js?v=2026112901"></script>
+  <link rel="stylesheet" href="./css/connect-privacy.css?v=2026120403">
+  <script type="application/x-soprolife-module" data-cc-groups="connect" src="./js/connect-privacy.js?v=2026120403"></script>
   <script type="application/x-soprolife-module" data-cc-groups="clinical-review" src="./js/soprana-medical-review.js?v=2026112702"></script>
   <!-- M22: fechamento mensal da Pastore. O exame permanece não monetário;
        o módulo cria um único recibo agregado somente após confirmação. -->

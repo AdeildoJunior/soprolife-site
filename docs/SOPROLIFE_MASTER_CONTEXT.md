@@ -318,6 +318,41 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Ensaios (RC-02):** `tests/test_connect_rc02_drills.py` e
   `scripts/connect-rc-drill.sh`; rollback para código anterior ao RC-SECURITY
   ignora a pausa por canal — fechar por flag antes.
+- **Extrator do histórico do iPhone (CONNECT-HISTORY-EXTRACTOR):** ferramenta local
+  `tools/whatsapp-history-extractor` (só ChatStorage.sqlite, senha local, backup só leitura, seleção
+  manual, minimização) + `history_import` (revisão por conversa → fila cifrada do history_lab). §3X.
+- **Privacidade no primeiro atendimento (CONNECT-PRIVACY-ONBOARDING, 04/12/2026):** `app/connect/privacy.py`
+  — política versionada por marca (rascunhos, não aprovados), botões por canal, ciência ≠ consentimento,
+  finalidades separadas (lembretes/marketing/aprendizado_ia), livro append-only `connect_privacy_events`
+  (fora do Alembic, recusado em prod), menores e telefone compartilhado. Central em CRM › Central de
+  Privacidade + simulador de celular (admin). Recusar a política só desliga a automação. §3Y e
+  `docs/CONNECT_PRIVACY_ONBOARDING.md`. Site SoproLife sem página de política: publicar antes de ativar.
+- **Privacidade integrada (CONNECT-PRIVACY-02, 04/12/2026):** onboarding ligado ao motor/outbox/portões
+  (`privacy_engine.py`, flag só simulação), migration `c041204prv` (`connect_privacy_events` append-only +
+  `consent_purposes` canônico por pessoa×marca×finalidade), revogação bloqueia modelos com finalidade em
+  todos os canais, fluxo simplificado (política → lembretes), IA desabilitada, urgência/humano sem aceite.
+  Políticas completas em rascunho (fixture + `politica-de-privacidade/` no site, `noindex`, não publicado;
+  EEGLife revisada) — dependem de revisão jurídica e encarregado. §3Z.
+- **Privacidade pronta para homologação (CONNECT-PRIVACY-03, 04/12/2026):** políticas rascunho-3 (art. 33,
+  retenção concreta, portal), cookies do site revogáveis com limpeza do `_ga` (22 páginas validadas), demo
+  móvel com a flag ligada, revisão visual da Central. Plano de integração fiscal em
+  `docs/CONNECT_PRIVACY_HOMOLOGACAO.md`: entra DEPOIS do `connect-production-sync` do Codex; head de produção
+  `3de261203nf1`. NFS-e nunca depende de consentimento.
+- **Ferramentas do copiloto (CONNECT-SOPRANA-TOOLS):** exames, laudos, relatórios, CRM, financeiro
+  (leitura, papel da rota); minimização de campos sensíveis; atalhos para registros; contexto e
+  esclarecimento; confirmação por token HMAC de uso único vinculado à ação exata
+  (`/connect/soprana/copilot/confirm`); intérprete LLM estruturado só `mock` (reais bloqueados) com
+  fallback local. Contrato §3W.
+- **Copiloto interno (CONNECT-SOPRANA-COPILOT):** aba "Copiloto" + `POST /connect/soprana/copilot`;
+  ferramentas executam rotas existentes com a credencial do próprio funcionário (nunca mais que o
+  painel); consultas só leitura; ações apenas preparadas e gravadas por confirmação humana; rascunho
+  institucional só de conteúdo publicado. Atendimento externo segue restrito. Contrato §3V.
+- **Conhecimento e capacidades (CONNECT-SOPRANA-KNOWLEDGE):** `GET /connect/knowledge/readiness`
+  (gestor) — contas teste/7192/1775 independentes (variáveis próprias, sem liberar etapa), janela única
+  de 24 h do histórico da coexistência (`M15_CONNECT_COEXISTENCE_ONBOARDED_AT`, importação segue
+  recusada) e mapa de capacidades da Soprana sobre 16 módulos reaproveitando rotas/MCP/papéis
+  (clínico/financeiro/fiscal = nunca). Laboratório conversacional acessível pela demo do tailnet
+  (porta 10444, chave de entrada por execução). Contrato §3U.
 - **Consolidação (CONNECT-CONSOLIDATION-FINAL):** UX-FINAL + autonomia restrita do Codex
   (`2d6d54f`, head `c291129auto`, só simulação, nasce pausada) + laboratório de homologação
   (`320b03f`, isolado em loopback). Autoria `soprana_auto` para entrega com autonomia; aba

@@ -83,6 +83,20 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - `app/routers/connect.py` — API com RBAC existente e `can_access_eeg`.
 - `fixtures/connect/knowledge-base.json` — base FICTÍCIA (não é aprovação real).
 
+- Privacidade (§3Y, `privacy.py`): ciência da política ≠ consentimento; recusar a política nunca nega
+  atendimento humano; finalidade nova = entrada em `OPTIONAL` + `QUESTIONS` + `purposes` das duas políticas;
+  mudar texto de finalidade = subir a versão dela (força reconsentimento); equipe só recusa/revoga; livro
+  só INSERT; botões validados com `fullmatch` (o `$` do Python aceita `\n` final). Ativação real só com
+  política `aprovada` + migração Alembic + passagem pelo portão de autonomia/outbox.
+- Histórico do iPhone (§3X): só pelo extrator local + revisão por conversa; nunca ler outro arquivo do
+  backup, nunca mudar a criptografia do aparelho, nunca enviar a LLM; uma fonte de histórico por número.
+- Copiloto (§3W): escrita só via `confirm` com token HMAC da ação exata; nova escrita = incluir em
+  `WRITE_PATHS` com revisão; nunca preparo clínico/financeiro/fiscal/Pix; intérprete LLM só `mock`.
+- `app/connect/copilot.py` — copiloto interno (§3V): só rotas existentes com a credencial do usuário;
+  nunca escreve (preparo + confirmação humana); nada de ferramenta para financeiro/fiscal/clínico/Pix de escrita.
+- `app/connect/knowledge_map.py` — contas teste/7192/1775, janela de 24 h do histórico e mapa de
+  capacidades (§3U). Toda capacidade nova reaproveita rota existente; clínico/financeiro/fiscal = `nunca`.
+
 ## Regra permanente de testes e economia (CONNECT-CONSOLIDATION-FINAL)
 - Rodar SOMENTE os testes diretamente afetados pela mudança.
 - Conferir a coleta antes de executar (`pytest --collect-only -q <arquivos>`): nenhum diretório solto.
@@ -341,6 +355,12 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
   do teste seguinte); `audit_logs` é append-only e acumula — medir por delta
   ou por `entidade_id`.
 
+## Alembic na integração final (05/12/2026)
+- Head única `m261205prvx` = união vazia de `m261204cnxf` (fiscal+Connect) e
+  `c041204prv` (privacidade). `c041204prv` mantém o pai `c291129auto` porque já
+  estava aplicada nos bancos da demo e do laboratório Soprana: nunca reescrever
+  `down_revision` de revisão já aplicada em banco a preservar.
+
 ## Relatório de entrega (regra permanente)
 - Salve o relatório vigente em `~/Documentos/Relatorios-IA/` no arquivo
   canônico do agente (`SOPROLIFE_CONNECT_CODEX.md` ou
@@ -358,3 +378,21 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
   `SqlStore` recusam `M15_ENV=prod`).
 - Chave de conteúdo em Git, banco, argv, log ou relatório; reutilizar chave HMAC
   como chave de conteúdo.
+
+## Privacidade no Connect (CONNECT-PRIVACY-02)
+- Primeiro atendimento ligado ao motor por `app/connect/privacy_engine.py` (flag
+  `M15_CONNECT_PRIVACY_ONBOARDING`, só simulação; recusada em prod/transporte real).
+- Prompts vão pelo OUTBOX (entrega sem autor, concessão `privacy`); o despacho
+  reconfere versão, texto, estado humano e transporte simulado.
+- Urgência, clínica, mídia e ATENDENTE nunca dependem de aceite.
+- `consent_purposes` = projeção canônica pessoa×marca×finalidade; revogação em
+  qualquer canal bloqueia modelos `lembretes`/`marketing` (`privacy_<fin>_<motivo>`).
+- `aprendizado_ia` desabilitado (validação recusa). Marketing só pessoa confirmada adulta.
+- Migration `c041204prv` (head); ao mexer, atualizar os testes que fixam o head.
+- Políticas: fonte única `nucleo-m15/tools/privacy_policy/` (fixture + página do site); nunca inventar dado
+  institucional — o que não tem fonte fica “[a confirmar]”.
+- Cookies do site: validar com `tools/validar-consentimento-cookies.cjs` do soprolife-site (0 requisição
+  de terceiro antes do aceite e após revogar).
+- Integração com produção fiscal: só depois do `connect-production-sync` do Codex; ver
+  `docs/CONNECT_PRIVACY_HOMOLOGACAO.md` §4. Modelos de NFS-e/Pix = `purpose: atendimento`.
+

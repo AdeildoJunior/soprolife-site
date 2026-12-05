@@ -48,6 +48,22 @@ def check_policy(db, conversation, directory, active_session, now):
         raise HTTPException(409, "contact_blocked")
     if conversation.channel == "whatsapp" and policy.consent_whatsapp != "concedido":
         raise HTTPException(409, "consent_required")
+    from ...config import get_settings
+    if get_settings().connect_privacy_onboarding:
+        # CONNECT-PRIVACY-02 — recuperação comercial é contato PROATIVO: exige consentimento de
+        # lembretes vigente (do interlocutor ou, com pessoa confirmada, o canônico da pessoa).
+        from .. import privacy as pv
+        from ..privacy_engine import _HOOK
+        catalog = _HOOK.catalog if _HOOK else pv.PolicyCatalog.load()
+        person = conversation.identity_person_id if conversation.identity_status == "confirmed" else None
+        ledger = pv.SqlLedger(db)
+        snap = pv.snapshot(ledger.events(conversation.tenant, conversation.sender_ref),
+                           catalog.current(conversation.tenant), person_id=person,
+                           minor_hint=bool(person and directory.is_minor(conversation.tenant, person)),
+                           canonical=ledger.canonical(conversation.tenant, person) if person else None)
+        ok, why = pv.allows(snap, "lembretes")
+        if not ok:
+            raise HTTPException(409, "privacy_lembretes_" + why)
     if conversation.channel == "webchat" and not active_session:
         raise HTTPException(409, "session_closed")
     inbound = funnel.aware(conversation.last_inbound_at)

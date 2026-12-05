@@ -15,6 +15,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -4577,3 +4578,58 @@ class SopranaUnitAuthorization(Base):
     partner_unit_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("partner_units.id"), primary_key=True)
     authorized_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
     authorized_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# ---------------------------------------------------------------- CONNECT-PRIVACY-02
+PRIVACY_PURPOSES = "purpose IN ('ciencia_politica','atendimento','vinculo','lembretes','marketing','aprendizado_ia')"
+
+
+class ConnectPrivacyEvent(Base):
+    """Livro append-only de privacidade por interlocutor do canal (HMAC), nunca telefone/nome/conteúdo.
+    No PostgreSQL um gatilho recusa UPDATE e DELETE (migração c041204prv)."""
+
+    __tablename__ = "connect_privacy_events"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+        CheckConstraint(PRIVACY_PURPOSES, name="purpose"),
+        CheckConstraint("actor IN ('titular','responsavel','equipe','sistema')", name="actor"),
+        Index("ix_connect_privacy_subject", "tenant", "subject_ref", "seq"),
+    )
+    seq: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    id: Mapped[str] = mapped_column(String(36), unique=True, nullable=False)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    subject_ref: Mapped[str] = mapped_column(String(128), nullable=False)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(30), nullable=False)
+    decision: Mapped[str] = mapped_column(String(30), nullable=False)
+    actor: Mapped[str] = mapped_column(String(20), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    purpose_version: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    minor: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    shared_contact: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    person_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("people.id"), index=True)
+    staff_user: Mapped[str | None] = mapped_column(String(UUID_LEN))
+    reason: Mapped[str | None] = mapped_column(String(30))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ConsentPurpose(Base):
+    """Consentimento CANÔNICO por pessoa, marca e finalidade (projeção do livro; vale em todos os
+    canais da pessoa). Escrito só pelo livro na mesma transação do evento que o originou."""
+
+    __tablename__ = "consent_purposes"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("purpose IN ('lembretes','marketing','aprendizado_ia')", name="purpose"),
+        CheckConstraint("status IN ('concedido','recusado','revogado')", name="status"),
+    )
+    person_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("people.id"), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(30), primary_key=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    purpose_version: Mapped[str] = mapped_column(String(10), nullable=False)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    source_event_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

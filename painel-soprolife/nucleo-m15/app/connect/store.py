@@ -263,6 +263,8 @@ TRAIL_ACTIONS = frozenset({
     # CONNECT-05-B — base publicada no atendimento: lacuna e correção humana.
     "knowledge.gap", "draft.corrected",
     "autonomy.queued", "autonomy.assisted", "autonomy.handoff", "autonomy.resolved", "autonomy.suppressed",
+    # CONNECT-PRIVACY-02 — primeiro atendimento (só códigos; nunca conteúdo).
+    "privacy.queued", "privacy.recorded", "privacy.held", "privacy.linked", "privacy.optout_recorded",
     *(f"state.{s.value}" for s in S),
 })
 _DETAIL = re.compile(r"^[a-z0-9_.@:\-]{1,80}$")
