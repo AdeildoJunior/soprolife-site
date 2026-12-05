@@ -83,6 +83,11 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - `app/routers/connect.py` — API com RBAC existente e `can_access_eeg`.
 - `fixtures/connect/knowledge-base.json` — base FICTÍCIA (não é aprovação real).
 
+- Privacidade (§3Y, `privacy.py`): ciência da política ≠ consentimento; recusar a política nunca nega
+  atendimento humano; finalidade nova = entrada em `OPTIONAL` + `QUESTIONS` + `purposes` das duas políticas;
+  mudar texto de finalidade = subir a versão dela (força reconsentimento); equipe só recusa/revoga; livro
+  só INSERT; botões validados com `fullmatch` (o `$` do Python aceita `\n` final). Ativação real só com
+  política `aprovada` + migração Alembic + passagem pelo portão de autonomia/outbox.
 - Histórico do iPhone (§3X): só pelo extrator local + revisão por conversa; nunca ler outro arquivo do
   backup, nunca mudar a criptografia do aparelho, nunca enviar a LLM; uma fonte de histórico por número.
 - Copiloto (§3W): escrita só via `confirm` com token HMAC da ação exata; nova escrita = incluir em

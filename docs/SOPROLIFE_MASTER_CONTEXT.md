@@ -201,6 +201,12 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
 - **Extrator do histórico do iPhone (CONNECT-HISTORY-EXTRACTOR):** ferramenta local
   `tools/whatsapp-history-extractor` (só ChatStorage.sqlite, senha local, backup só leitura, seleção
   manual, minimização) + `history_import` (revisão por conversa → fila cifrada do history_lab). §3X.
+- **Privacidade no primeiro atendimento (CONNECT-PRIVACY-ONBOARDING, 04/12/2026):** `app/connect/privacy.py`
+  — política versionada por marca (rascunhos, não aprovados), botões por canal, ciência ≠ consentimento,
+  finalidades separadas (lembretes/marketing/aprendizado_ia), livro append-only `connect_privacy_events`
+  (fora do Alembic, recusado em prod), menores e telefone compartilhado. Central em CRM › Central de
+  Privacidade + simulador de celular (admin). Recusar a política só desliga a automação. §3Y e
+  `docs/CONNECT_PRIVACY_ONBOARDING.md`. Site SoproLife sem página de política: publicar antes de ativar.
 - **Ferramentas do copiloto (CONNECT-SOPRANA-TOOLS):** exames, laudos, relatórios, CRM, financeiro
   (leitura, papel da rota); minimização de campos sensíveis; atalhos para registros; contexto e
   esclarecimento; confirmação por token HMAC de uso único vinculado à ação exata

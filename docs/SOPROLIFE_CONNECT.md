@@ -739,6 +739,13 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   entrada + `max_output_tokens`; devolução só para baixo; consumo acima do
   teto ⇒ `llm_budget_overrun`, dia fechado (`Budget.status`).
 
+## 3Y. Privacidade no primeiro atendimento (CONNECT-PRIVACY-ONBOARDING)
+
+- Contrato, fluxo, regras e revisão das políticas: `docs/CONNECT_PRIVACY_ONBOARDING.md`.
+- `app/connect/privacy.py` + `privacy_schema.py`; rotas `/connect/privacy/*` (`routers/connect_privacy.py`,
+  montadas só com Connect ligado e fora de prod); UI `js/connect-privacy.js` + `css/connect-privacy.css`.
+- Ainda NÃO ligado ao motor de entrada: integração exige autonomia/outbox/controles de canal e política aprovada.
+
 ## 3X. Extrator local do histórico do iPhone (CONNECT-HISTORY-EXTRACTOR)
 
 - `painel-soprolife/tools/whatsapp-history-extractor/extract.py` (standalone, Windows/Fedora, offline):

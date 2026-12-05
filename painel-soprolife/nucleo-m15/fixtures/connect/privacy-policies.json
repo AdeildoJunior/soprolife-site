@@ -1,0 +1,71 @@
+{
+  "_aviso": "RASCUNHO para revisão jurídica (CONNECT-PRIVACY-ONBOARDING). Nenhum texto aqui foi aprovado nem publicado. Ativação real exige status=aprovada, revisor humano e URL pública da política.",
+  "policies": [
+    {
+      "tenant": "soprolife",
+      "version": "2026-12-04.rascunho-1",
+      "status": "rascunho",
+      "effective_from": null,
+      "approved_by": null,
+      "policy_url": null,
+      "brand_name": "SoproLife",
+      "assistant_name": "Soprana",
+      "summary": [
+        "Usamos seu nome, telefone e as informações que você enviar para agendar, orientar o preparo e realizar seu exame de espirometria ou sua consulta.",
+        "Dados de saúde são sensíveis: só a equipe do seu atendimento tem acesso, e não vendemos nem cedemos seus dados.",
+        "A Soprana é uma assistente automática: ela não faz diagnóstico nem prescrição. Você pode pedir uma pessoa da equipe a qualquer momento.",
+        "Lembretes, novidades e o uso das conversas para melhorar a assistente só acontecem se você autorizar — e você pode mudar de ideia quando quiser."
+      ],
+      "full_text": [
+        "Controladora: a operadora da marca SoproLife, responsável pelos dados tratados em razão do seu atendimento.",
+        "Dados tratados: identificação e contato (nome, telefone/WhatsApp, e-mail quando fornecido, data de nascimento quando necessária), dados de saúde necessários ao exame (pedido médico, medicações, informações clínicas relevantes, resultado e laudo) e o conteúdo das conversas nos canais de atendimento.",
+        "Finalidades e bases legais: atendimento, agendamento, realização do exame e entrega do laudo (tutela da saúde, art. 11, II, f; execução de contrato, art. 7º, V); guarda de documentação clínica (obrigação legal, art. 11, II, a); lembretes de exame e retorno, novidades e campanhas, e uso de conversas para treinar e avaliar a assistente automática (consentimento específico e destacado, art. 7º, I e art. 11, I, revogável a qualquer tempo).",
+        "Assistente automática: a Soprana responde perguntas operacionais com base em informações aprovadas pela equipe. Ela não diagnostica, não prescreve e transfere para uma pessoa em qualquer assunto clínico, urgência ou quando você pedir.",
+        "Compartilhamento: médico solicitante e médico responsável pelo laudo, estabelecimento parceiro onde o exame ocorrer, prestadores de hospedagem e comunicação (inclusive a Meta, quando você usa WhatsApp ou Instagram), e autoridades quando houver determinação legal.",
+        "Crianças e adolescentes: o tratamento ocorre no melhor interesse do paciente, com participação do responsável legal. Não enviamos campanhas nem usamos conversas de menores para treinar a assistente.",
+        "Telefone compartilhado: quando mais de uma pessoa usa o mesmo número, as autorizações valem para quem conversa naquele momento e não são transferidas automaticamente para outro cadastro.",
+        "Guarda: pelo tempo necessário às finalidades e pelos prazos legais de documentação clínica; o conteúdo das conversas segue o prazo de retenção do canal e é eliminado ou anonimizado depois.",
+        "Seus direitos (art. 18): confirmação, acesso, correção, anonimização, bloqueio ou eliminação, portabilidade, informação sobre compartilhamento, informação sobre a possibilidade de não consentir e revogação. Escreva PRIVACIDADE a qualquer momento nesta conversa ou peça a uma pessoa da equipe."
+      ],
+      "purposes": {
+        "atendimento": {"version": "1", "basis": "tutela_saude_contrato"},
+        "lembretes": {"version": "1", "basis": "consentimento"},
+        "marketing": {"version": "1", "basis": "consentimento"},
+        "aprendizado_ia": {"version": "1", "basis": "consentimento"}
+      }
+    },
+    {
+      "tenant": "eeglife",
+      "version": "2026-12-04.rascunho-1",
+      "status": "rascunho",
+      "effective_from": null,
+      "approved_by": null,
+      "policy_url": null,
+      "brand_name": "EEGLife",
+      "assistant_name": "assistente EEGLife",
+      "summary": [
+        "Usamos seu nome, telefone e as informações que você enviar para agendar, orientar o preparo e realizar seu eletroencefalograma.",
+        "Dados de saúde são sensíveis: só a equipe do seu atendimento tem acesso, e não vendemos nem cedemos seus dados.",
+        "Esta é uma assistente automática: ela não faz diagnóstico nem prescrição. Você pode pedir uma pessoa da equipe a qualquer momento.",
+        "Lembretes, novidades e o uso das conversas para melhorar a assistente só acontecem se você autorizar — e você pode mudar de ideia quando quiser."
+      ],
+      "full_text": [
+        "Controladora: a operadora da marca EEGLife, responsável pelos dados tratados em razão do seu atendimento.",
+        "Dados tratados: identificação e contato, pedido médico e informações clínicas necessárias ao exame, o registro do eletroencefalograma, o laudo e o conteúdo das conversas nos canais de atendimento.",
+        "Finalidades e bases legais: atendimento, agendamento, realização do exame e entrega do laudo (tutela da saúde, art. 11, II, f; execução de contrato, art. 7º, V); guarda de documentação clínica (obrigação legal, art. 11, II, a); lembretes, novidades e uso de conversas para melhorar a assistente (consentimento específico, revogável a qualquer tempo).",
+        "Assistente automática: responde perguntas operacionais aprovadas pela equipe, não diagnostica nem prescreve e transfere para uma pessoa em assunto clínico, urgência ou quando você pedir.",
+        "Compartilhamento: médico solicitante, médico laudador (que pode ser externo), estabelecimento parceiro, prestadores de hospedagem e comunicação (inclusive a Meta em WhatsApp e Instagram) e autoridades quando houver determinação legal.",
+        "Crianças e adolescentes: atendimento com participação do responsável legal; sem campanhas e sem uso das conversas para treinar a assistente.",
+        "Telefone compartilhado: as autorizações valem para quem conversa naquele momento e não passam automaticamente para outro cadastro.",
+        "Guarda: prazos legais de documentação clínica; conversas seguem a retenção do canal.",
+        "Seus direitos (art. 18): escreva PRIVACIDADE a qualquer momento ou peça a uma pessoa da equipe."
+      ],
+      "purposes": {
+        "atendimento": {"version": "1", "basis": "tutela_saude_contrato"},
+        "lembretes": {"version": "1", "basis": "consentimento"},
+        "marketing": {"version": "1", "basis": "consentimento"},
+        "aprendizado_ia": {"version": "1", "basis": "consentimento"}
+      }
+    }
+  ]
+}
