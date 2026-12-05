@@ -2,6 +2,7 @@
 from datetime import date
 from decimal import Decimal
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -109,6 +110,23 @@ class GroupedRecipientChange(FiscalInput):
 
 class AccessKeyLookup(FiscalInput):
     chave: str = Field(min_length=50, max_length=53)
+
+
+class DocumentSearch(FiscalInput):
+    numero: str | None = Field(None, pattern=r"^[0-9]{1,13}$")
+    chave: str | None = Field(None, min_length=50, max_length=53)
+    paciente: str | None = Field(None, min_length=3, max_length=160)
+    de: date | None = None
+    ate: date | None = None
+    cursor: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_filters(self):
+        if not any((self.numero, self.chave, self.paciente, self.de, self.ate)):
+            raise ValueError("Informe ao menos um filtro.")
+        if self.de and self.ate and self.de > self.ate:
+            raise ValueError("O início do período deve preceder o fim.")
+        return self
 
 
 class PortalObservation(FiscalInput):

@@ -9,37 +9,72 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-04 (FISCAL-NFSE-RELEASE-02; candidata local).
+Última atualização em 2026-12-04 (FISCAL-NFSE-DANFSE-FINAL, candidata local).
 
-## Preflight do release fiscal — 04/12/2026
+## DANFSe e pesquisa de notas arquivadas
+
+A candidata sobre `6103878` adiciona pesquisa local por número, chave,
+paciente vinculado e data de emissão do XML. Os resultados são paginados.
+A trilha registra a contagem e mantém fora dela os filtros informados.
+O gerador `nt008-1.02-r1` usa SHA-256, chave e ambiente do original,
+confere eventos fiscais e gera PDF em memória para visualização,
+impressão e download. O PDF identifica o renderizador nos metadados.
+
+A VPS continua com o PDF desabilitado. A ativação depende de direito
+documentado para uso das três fontes na VPS e incorporação no PDF, validação
+visual com essas fontes e autorização. Até lá, o Portal Nacional é a opção
+para obtenção manual. A prévia HTML, o XML e a pesquisa funcionam sem fontes.
+Preflight, licenciamento e contrato futuro de envio autorizado em
+[FISCAL-NFSE-DANFSE-FINAL](FISCAL-NFSE-DANFSE-FINAL.md).
+
+## Visualização informativa da NFS-e em produção — 04/12/2026
+
+A VPS e `origin/painel-soprolife-v01` estão em
+`6103878ce5ca6927c2dd37ff2425cf4681b136ab`. O botão **Visualizar nota**
+abre a prévia HTML para gestor/admin a partir do XML arquivado. Prestador,
+tomador, serviço, valores, tributos, situação, chave e QR são montados sob
+demanda. As ações de XML são separadas e o DANFSe local segue desabilitado.
+
+O primeiro smoke detectou que o proxy omitia `Cache-Control: private, no-store`
+da resposta JSON. Após rollback para `a94db0b`, a regra foi corrigida para
+o GET exato da prévia. O cache do navegador também foi desativado na chamada.
+Os dois proxies foram recarregados e o smoke confirmou saúde, RBAC, auditoria,
+prévia, QR, integridade do download e bloqueio do PDF.
+O schema `3de261203nf1`, o acervo de 38 XMLs e o HOTFIX-413 foram preservados.
+Evidências e backups em [FISCAL-NFSE-VISUAL-DEPLOY](FISCAL-NFSE-VISUAL-DEPLOY.md).
+
+## Etapa XML da NFS-e em produção — 04/12/2026
+
+A etapa XML foi implantada inicialmente em
+`a94db0b6372f9fc36d18d04d3c68bf5d23aefa0e`. A migração
+`e231126msol` → `3de261203nf1` foi aplicada. O HOTFIX-413 foi incorporado
+à branch produtiva, com a cópia do proxy anterior preservada no backup.
+API, proxy e painel responderam HTTP 200. A operação fiscal voltou ao modo
+normal com o path do worker ativo, a fila vazia e DANFSe local desabilitado.
+
+Os 38 documentos emitidos têm XML original íntegro e auditado no
+PostgreSQL. A guarda local aproveitou 31 XMLs legados e a cópia M65
+verificada. Os outros seis entraram por chave, com seis GETs e zero POST
+na SEFIN. Backup pré-deploy e backup pós-recuperação foram verificados
+e mantidos. Em eventual rollback de código, preservar o schema e as
+evidências no banco. Evidências e resultado em
+[FISCAL-NFSE-DEPLOY-01](FISCAL-NFSE-DEPLOY-01.md).
 
 Na VPS, o `systemd-timesyncd` estava sincronizado e o chrony inativo. O
 E0008 histórico decorreu da diferença entre os carimbos da DPS e da SEFIN.
-A origem da diferença histórica permanece indeterminada. A candidata
+A origem da diferença histórica permanece indeterminada. O worker
 revalida NTP imediatamente antes do envio e recusa `dhEmi` futuro.
 Uma falha inicial ao guardar o XML dispara uma tentativa de gravação
 com a mesma resposta privada e verificada do worker.
 
-O inventário local prepara 31 XMLs íntegros para arquivamento. A cópia
-M65 verificada fora da VPS recupera mais uma nota após transferência
-privada autorizada. Seis importações pedem GET por chave. O ensaio em
-PostgreSQL 16 descartável validou backup, restore, migração e rollback
-de código com o HOTFIX-413.
-
-A etapa XML está pronta para aprovação independente. Ela opera sem fontes
-e deixa `M15_NFSE_DANFSE_ENABLED=false` na API. O DANFSe local fica
-disponível em etapa posterior, após comprovação das licenças e validação
-visual e do QR. A Consulta Pública continua disponível por link.
-O [preflight vigente](FISCAL-NFSE-RELEASE-02.md) contém plano e texto
-de aprovação. O [ensaio anterior](FISCAL-NFSE-RELEASE.md) documenta
-relógios, backup e rollback.
+O DANFSe local fica desabilitado por padrão
+(`M15_NFSE_DANFSE_ENABLED=false`). A ativação em etapa separada depende
+de licença das fontes, conferência do leiaute e leitura do QR. A Consulta
+Pública continua disponível por link. O
+[preflight](FISCAL-NFSE-RELEASE-02.md) documenta o licenciamento, e o
+[ensaio anterior](FISCAL-NFSE-RELEASE.md) registra relógios, backup e rollback.
 
 ## Documentos da NFS-e — 04/12/2026
-
-A VPS foi consultada em leitura. O checkout está em `77c8a5f`, com
-o HOTFIX-413 ativo no arquivo do proxy, e a revisão do banco é `e231126msol`.
-A candidata preserva o hotfix e acrescenta `3de261203nf1` sobre a revisão
-produtiva.
 
 O XML autorizado passa a ser guardado em gzip no próprio `FiscalArtifact`.
 SHA-256 e tamanho correspondem aos bytes originais. O PostgreSQL compartilhado
@@ -57,10 +92,8 @@ sequência. O arquivo original e a evidência da autorização permanecem
 disponíveis no histórico de uma nota com cancelamento ou substituição
 confirmados.
 
-Em 04/12 havia 38 documentos emitidos no painel. Seis não tinham registro de
-XML e um dos 32 registros apontava para um arquivo ausente na raiz ativa.
-O timer de backup PostgreSQL estava ativo. O diagnóstico, os testes e a
-proposta de implantação estão em [FISCAL-NFSE-DOCUMENTOS](FISCAL-NFSE-DOCUMENTOS.md).
+O diagnóstico, os testes e as estimativas de guarda estão em
+[FISCAL-NFSE-DOCUMENTOS](FISCAL-NFSE-DOCUMENTOS.md).
 
 ## Hotfix HTTP 413 da assinatura externa — 28/11/2026
 

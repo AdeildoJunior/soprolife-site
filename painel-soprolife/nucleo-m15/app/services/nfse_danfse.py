@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
+from threading import Lock
 
 from reportlab.graphics import renderPDF
 from reportlab.graphics.barcode.qr import QrCodeWidget
@@ -16,17 +17,28 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfbase.ttfonts import TTFont, TTFontParser
 from reportlab.pdfgen.canvas import Canvas
 
+from . import nfse_documents as evidence
 from .nfse_documents import DocumentError, PUBLIC_URL, NS, xml_text as tag
 
 ASSETS = Path(__file__).with_name('nfse_assets')
-TINT = colors.Color(.95, .95, .95)
+RENDERER_VERSION = 'nt008-1.02-r1'
+TINT = colors.CMYKColor(0, 0, 0, .05)
+BLACK = colors.CMYKColor(0, 0, 0, 1)
+WATERMARK = colors.CMYKColor(0, 0, 0, .35)
 COLUMN = 5.1
 LEFT = .30
 WIDTH = COLUMN * 4
 HEIGHT = A4[1]
+_render_lock = Lock()
+
+
+def _embedding_permitted(os2_table: bytes) -> bool:
+    # The renderer subsets outlines and exports ordinary PDFs. A preview-only
+    # font requires read-only enforcement this format path does not provide.
+    return len(os2_table) >= 10 and int.from_bytes(os2_table[8:10], 'big') in (0, 8)
 
 
 @lru_cache
@@ -37,9 +49,17 @@ def _fonts(directory: Path | None):
              ('DanArialBold', 'arialbd.ttf', b'Arial-BoldMT'),
              ('DanMSSans', 'micross.ttf', b'MicrosoftSansSerif'))
     try:
-        fonts = [TTFont(name, str(directory / path)) for name, path, _ in files]
-        if any(font.face.name != expected for font, (_, _, expected) in zip(fonts, files)):
-            raise DocumentError('danfse_fonts_unavailable')
+        faces = [(name, (directory / path).read_bytes(), expected) for name, path, expected in files]
+        fonts = []
+        for name, data, expected in faces:
+            if not _embedding_permitted(TTFontParser(BytesIO(data)).get_table('OS/2')):
+                raise DocumentError('danfse_font_embedding_denied')
+            font = TTFont(name, BytesIO(data))
+            if font.face.name != expected:
+                raise DocumentError('danfse_fonts_unavailable')
+            fonts.append(font)
+    except DocumentError:
+        raise
     except Exception as exc:
         raise DocumentError('danfse_fonts_unavailable') from exc
     for font in fonts:
@@ -121,6 +141,7 @@ class Layout:
         self.buffer = BytesIO()
         self.pdf = Canvas(self.buffer, pagesize=A4, pageCompression=1)
         self.pdf.setTitle('DANFSe v2.0')
+        self.pdf.setCreator(f'SoproLife DANFSe {RENDERER_VERSION}')
         self.regular, self.bold, self.content = fonts
         self.y = 4.34
 
@@ -132,7 +153,7 @@ class Layout:
 
     def text(self, x, y, text, width, *, size=7, font=None, max_lines=1, center=False):
         font = font or self.content
-        self.pdf.setFillColor(colors.black)
+        self.pdf.setFillColor(BLACK)
         self.pdf.setFont(font, size)
         line = ''
         lines = []
@@ -223,7 +244,7 @@ class Layout:
             self.pdf.saveState()
             self.pdf.translate(A4[0] / 2, HEIGHT / 2)
             self.pdf.rotate(45)
-            self.pdf.setFillColor(colors.Color(.65, .65, .65, alpha=.6))
+            self.pdf.setFillColor(WATERMARK)
             self.pdf.setFont(self.regular, 55)
             self.pdf.drawCentredString(0, 0, watermark)
             self.pdf.restoreState()
@@ -232,16 +253,20 @@ class Layout:
         return self.buffer.getvalue()
 
 
-def _party(layout, title, node, path, *, issuer=False):
+def _party(layout, title, node, path, *, issuer_fallback=None):
     party = node.find('/'.join(f'n:{part}' for part in path.split('/')), NS)
-    if party is None:
+    if party is None and issuer_fallback is None:
         layout.section(f'{title} NÃO IDENTIFICADO NA NFS-e')
         return
-    p = lambda key: tag(party, key)
+
+    def p(key):
+        fallback = key.replace('end/endNac/', 'enderNac/', 1).replace('end/endExt/', 'enderExt/', 1)
+        if fallback.startswith('end/'):
+            fallback = 'enderNac/' + fallback.removeprefix('end/')
+        return tag(party, key) or tag(issuer_fallback, fallback)
+
     layout.section(title)
-    addr = 'enderNac' if issuer else 'end'
-    national = addr if issuer else 'end/endNac'
-    foreign = 'enderExt' if issuer else 'end/endExt'
+    addr, national, foreign = 'end', 'end/endNac', 'end/endExt'
     code = p(f'{national}/cMun')
     city = place(code) if code else join(p(f'{foreign}/xCidade'), p(f'{foreign}/xEstProvReg'))
     zipcode = p(f'{national}/CEP') or p(f'{foreign}/cEndPost')
@@ -254,6 +279,38 @@ def _party(layout, title, node, path, *, issuer=False):
 
 
 def render(node, fonts_dir: Path | None, *, cancelled=False, substituted=False) -> bytes:
+    # ReportLab keeps mutable font subset state in the registered TTFonts.
+    with _render_lock:
+        return _render(node, fonts_dir, cancelled=cancelled, substituted=substituted)
+
+
+def generate(db, settings, doc) -> tuple[bytes, str]:
+    """Generate from locally authorized evidence after caller authorization."""
+    if not settings.nfse_danfse_enabled:
+        raise DocumentError('danfse_disabled')
+    if doc.environment != 'production' or doc.state not in {'issued', 'cancelled'}:
+        raise DocumentError('fiscal_artifact_not_found')
+    attempt = evidence.authorized_attempt(db, doc.id)
+    rows = evidence.xml_rows(db, doc.id)
+    if not attempt or not rows:
+        raise DocumentError('fiscal_artifact_not_found')
+    observation, _ = evidence.latest_observation(db, doc.id)
+    event = evidence.confirmed_event(db, doc.id, cancellation_only=True)
+    event_code = event.detalhes['codigo'] if event else None
+    observed_event = evidence.PORTAL_EVENT_CODES.get(observation)
+    if observed_event in evidence.CANCELLATION_CODES and observed_event != event_code:
+        # A known cancellation is not evidence of a later substitution.
+        if not (doc.state == 'cancelled' and not event_code and observation == 'cancelada'):
+            raise DocumentError('danfse_portal_status_requires_confirmation')
+    artifact = rows[0]
+    data = evidence.verified_bytes(settings, artifact)
+    node = evidence.authorized_xml(data, attempt.external_id, require_environment=True)
+    return render(node, settings.nfse_danfse_fonts_dir,
+                  cancelled=doc.state == 'cancelled' or bool(event_code),
+                  substituted=event_code == '105102'), artifact.sha256
+
+
+def _render(node, fonts_dir, *, cancelled, substituted):
     dps = node.find('n:DPS/n:infDPS', NS)
     n = lambda path: tag(node, path)
     d = lambda path: tag(dps, path)
@@ -267,7 +324,7 @@ def render(node, fonts_dir: Path | None, *, cancelled=False, substituted=False) 
     if ctrib[:4] in {'9902', '9903', '9904', '9905'}:
         raise DocumentError('danfse_special_layout_required')
     layout = Layout(_fonts(fonts_dir))
-    city = '' if ctrib.startswith('99') else place(d('cLocEmi'), n('xLocEmi'))
+    city = '' if ctrib.startswith('99') else place(n('emit/enderNac/cMun') or d('cLocEmi'), n('xLocEmi'))
     layout.header(key, city,
                   describe(n('ambGer'), {'1': 'Prefeitura', '2': 'Sistema Nacional da NFS-e'}),
                   describe(d('tpAmb'), {'1': 'Produção'}), (
@@ -281,7 +338,8 @@ def render(node, fonts_dir: Path | None, *, cancelled=False, substituted=False) 
             '103': 'NFS-e Avulsa', '107': 'NFS-e MEI'})),
         ('FINALIDADE', describe(d('IBSCBS/finNFSe'), {'0': 'NFS-e regular'})),
     ))
-    _party(layout, 'PRESTADOR / FORNECEDOR', node, 'emit', issuer=True)
+    _party(layout, 'PRESTADOR / FORNECEDOR', node, 'DPS/infDPS/prest',
+           issuer_fallback=node.find('n:emit', NS) if d('tpEmit') == '1' else None)
     layout.row(('Simples Nacional na Data de Competência',
                 describe(d('prest/regTrib/opSimpNac'), {
                     '1': 'Não optante', '2': 'Optante – MEI', '3': 'Optante – ME/EPP'}), 2),
@@ -308,7 +366,9 @@ def render(node, fonts_dir: Path | None, *, cancelled=False, substituted=False) 
                      max(1, int((description_height - .53) * cm / 8) + 1))
     _taxes(layout, n, d, competence)
     _totals(layout, n, d)
-    available = max(.75, 29.36 - layout.y)
+    available = 29.36 - layout.y
+    if available < 1.05:
+        raise DocumentError('danfse_layout_overflow')
     additional, tax_totals = _complement(node, n, d)
     layout.paragraph('Informações Complementares', additional, available - .5,
                      max(1, int((available - 1.05) * cm / 8) + 1))

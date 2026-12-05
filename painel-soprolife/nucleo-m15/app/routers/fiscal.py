@@ -10,12 +10,13 @@ from ..config import get_settings
 from ..db import get_db
 from ..fiscal_schemas import (PolicyCreate, PrepareRequest, OperationRequest, BatchRequest,
                               GroupedPrepareRequest, GroupedRecipientChange,
-                              ProductionIssueConfirmation, AccessKeyLookup, PortalObservation)
+                              ProductionIssueConfirmation, AccessKeyLookup, DocumentSearch, PortalObservation)
 from ..models import FiscalPolicy, FiscalDocument, FiscalAttempt, FiscalPreparation, FiscalArtifact, User
 from ..pagination import PageParams, paginate
 from ..security import ROLE_ADMIN, ROLE_GESTOR, ROLE_LEITURA, require_role, user_has_explicit_role
 from ..services import nfse, nfse_documents as fiscal_documents
 from ..services import nfse_grouped as grouped
+from ..services import nfse_search
 from ..services import nfse_production_issuance as production
 from ..services.idempotency import payload_fingerprint
 from ..services.nfse_national import fiscal_config
@@ -419,6 +420,23 @@ def by_access_key(payload: AccessKeyLookup, response: Response, db: Session = De
     return fiscal_documents.status(db, doc)
 
 
+@router.post('/producao/documentos/pesquisar')
+def search_documents(payload: DocumentSearch, request: Request, response: Response,
+                     db: Session = Depends(get_db), settings=Depends(enabled),
+                     user: User = Depends(require_role(ROLE_GESTOR))):
+    try:
+        results = nfse_search.search(db, settings, payload, allow_eeg=user_has_explicit_role(user, ROLE_ADMIN))
+    except InvalidIdentifierError:
+        nfse.fail('fiscal_access_key_invalid', 422)
+    except fiscal_documents.DocumentError as exc:
+        nfse.fail(str(exc), 422)
+    nfse.record(db, 'nfse_archive_searched', 'fiscal_archive', None, user.id,
+                request.state.request_id, total=len(results['itens']))
+    db.commit()
+    response.headers.update(PRIVATE_HEADERS)
+    return results
+
+
 @router.get('/producao/documentos/{document_id}/evidencias')
 def document_evidence(document_id: str, response: Response, db: Session = Depends(get_db),
                       user: User = Depends(require_role(ROLE_GESTOR))):
@@ -457,9 +475,10 @@ def document_files(document_id: str, response: Response, db: Session = Depends(g
                       for a in rows if not archived or a.kind != 'nfse_xml' or a.archived]}
 
 
-def _artifact_response(data, media_type, document_id, suffix):
+def _artifact_response(data, media_type, document_id, suffix, *, inline=False):
+    disposition = 'inline' if inline else 'attachment'
     return Response(data, media_type=media_type, headers={
-        **PRIVATE_HEADERS, 'Content-Disposition': f'attachment; filename="nfse-{document_id}.{suffix}"',
+        **PRIVATE_HEADERS, 'Content-Disposition': f'{disposition}; filename="nfse-{document_id}.{suffix}"',
     })
 
 
@@ -527,35 +546,22 @@ def document_preview(document_id: str, request: Request, response: Response,
 
 
 @router.get('/documentos/{document_id}/danfse')
-def render_danfse(document_id: str, request: Request, db: Session = Depends(get_db),
+def render_danfse(document_id: str, request: Request, visualizar: bool = False, db: Session = Depends(get_db),
                   settings=Depends(enabled), user: User = Depends(require_role(ROLE_GESTOR))):
     doc = _production_document(db, document_id, user)
     if not settings.nfse_danfse_enabled:
         nfse.fail('danfse_disabled', 503)
-    if doc.state not in {'issued', 'cancelled'}:
-        nfse.fail('fiscal_artifact_not_found', 404)
-    attempt = fiscal_documents.authorized_attempt(db, doc.id)
-    rows = fiscal_documents.xml_rows(db, doc.id)
-    if not attempt or not rows:
-        nfse.fail('fiscal_artifact_not_found', 404)
-    observation, _ = fiscal_documents.latest_observation(db, doc.id)
-    event = fiscal_documents.confirmed_event(db, doc.id, cancellation_only=True)
-    event_code = event.detalhes['codigo'] if event else None
-    if (fiscal_documents.PORTAL_EVENT_CODES.get(observation) in fiscal_documents.CANCELLATION_CODES
-            and not event_code and doc.state != 'cancelled'):
-        nfse.fail('danfse_portal_status_requires_confirmation')
-    artifact = rows[0]
     from ..services import nfse_danfse
 
     try:
-        data = fiscal_documents.verified_bytes(settings, artifact)
-        node = fiscal_documents.authorized_xml(data, attempt.external_id, require_environment=True)
-        pdf = nfse_danfse.render(node, settings.nfse_danfse_fonts_dir,
-                                  cancelled=doc.state == 'cancelled' or bool(event_code),
-                                  substituted=event_code == '105102')
+        pdf, source_hash = nfse_danfse.generate(db, settings, doc)
     except fiscal_documents.DocumentError as exc:
+        if str(exc) == 'fiscal_artifact_not_found':
+            nfse.fail(str(exc), 404)
         nfse.fail(str(exc))
     nfse.record(db, 'danfse_generated', 'fiscal_document', doc.id, user.id,
-                request.state.request_id, tipo='danfse_pdf', sha256=artifact.sha256)
+                request.state.request_id, tipo='danfse_pdf', sha256=source_hash,
+                renderizador=nfse_danfse.RENDERER_VERSION,
+                modo='visualizar' if visualizar else 'baixar')
     db.commit()
-    return _artifact_response(pdf, 'application/pdf', doc.id, 'pdf')
+    return _artifact_response(pdf, 'application/pdf', doc.id, 'pdf', inline=visualizar)

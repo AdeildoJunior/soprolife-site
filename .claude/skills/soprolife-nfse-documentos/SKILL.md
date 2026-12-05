@@ -26,10 +26,19 @@ description: Manter a guarda, visualização, recuperação histórica, DANFSe e
   usa o worker M66, no máximo dois GETs, e o A1 do systemd. Consulta de
   chave conhecida dispensa montar uma DPS ou alocar número. Um GET sem
   evidência suficiente deixa o resultado da consulta inconclusivo.
+- A pesquisa de notas arquivadas usa POST local com resposta `private, no-store`.
+  Combine número, chave, paciente vinculado e período de emissão do XML.
+  Respeite a segregação de EEG, paginação e auditoria só da contagem.
 - Registre somente estados fechados observados no portal. Separe a rejeição de
   uma DPS da manifestação posterior vinculada a uma NFS-e autorizada. Para
   conferir o evento informado, valide chave, ambiente, tipo e sequência no
   retorno autenticado da SEFIN. Registre código e SHA-256 na trilha fiscal.
+- A prévia HTML usa `GET /fiscal/documentos/{id}/visualizacao` e exige XML
+  compactado verificado e perfil gestor/admin. Preserve a máscara de CPF,
+  a renderização como texto e a trilha `fiscal.nfse_visual_viewed`.
+  Confirme `private, no-store` e `nosniff` na API e nos dois proxies, com
+  teste do GET exato. Decodifique o QR da amostra e compare seu destino
+  com a consulta oficial. Use dados sintéticos para validar a interface.
 - Mantenha `M15_NFSE_DANFSE_ENABLED=false` na etapa XML. A API informa a
   configuração no status, bloqueia a rota de geração e a entrega de antigos
   PDFs locais. O painel oculta o botão DANFSe e mantém as ações de XML e
@@ -37,17 +46,39 @@ description: Manter a guarda, visualização, recuperação histórica, DANFSe e
 - Habilite o DANFSe local em etapa aprovada separadamente, com licença das
   três faces para instalação no ambiente de execução e incorporação no PDF.
   Confira as permissões de incorporação e subsetting dos TTFs licenciados.
+  O renderizador `nt008-1.02-r1` aceita `fsType` 0 ou 8 neste fluxo, que
+  gera PDF comum com subconjuntos. A licença de implantação é requisito separado.
   O DANFSe é gerado em memória com o leiaute da NT 008/2026 v1.02 e os
   campos do XML conferido. Consulte as atualizações oficiais para acompanhar
   o modelo normal e as operações que exigem modelo especial. A API usa
   `M15_NFSE_DANFSE_FONTS_DIR` (`arial.ttf`, `arialbd.ttf`, `micross.ttf`).
   Use `tests/visual/nfse_danfse_release.py` para conferir incorporação das
   três faces, página A4, link e marca d'água. Confira a leitura do QR da
-  página renderizada com as fontes finais.
+  página renderizada com as fontes finais. Confirme que o proxy carregou
+  a regra do GET exato do DANFSe antes de habilitar o botão.
+- `nfse_danfse.generate` consome nota já autorizada pelo chamador e devolve
+  bytes em memória e SHA-256 de origem. Preserve a versão nos metadados e
+  auditoria. No painel, a aba fornece a impressão nativa e o blob é revogado
+  no fechamento, fim da sessão ou após 15 minutos. Mantenha o envio pelo
+  Connect separado e condicionado a autorização explícita, conforme
+  [FISCAL-NFSE-DANFSE-FINAL](../../../docs/FISCAL-NFSE-DANFSE-FINAL.md).
 - Rode a regressão fiscal, o proxy e a migração em PostgreSQL descartável.
   Use dados e retornos sintéticos. A proposta de implantação inclui dump e
   restauração testada do PostgreSQL, cópia privada de artefatos anteriores,
   verificação do proxy e consulta histórica observada com zero POST.
+- Em recuperação coordenada na VPS, pause o path do worker após drenar a
+  fila e retire o spool da configuração efetiva da API durante a janela.
+  Autorize uma consulta `reconcile` por vez. Inicie o worker somente com a
+  campainha do pedido verificado. Confira método, chave, ambiente, hash,
+  ledger e zero POST antes de continuar. Restaure o spool da API e o path
+  original após o smoke. Use o modelo de autorização auditada e mantenha o
+  acesso ao acervo pelo usuário e grupo do worker.
+
+Em 04/12/2026, a etapa XML entrou em produção no commit `a94db0b`.
+O [relatório de implantação](../../../docs/FISCAL-NFSE-DEPLOY-01.md)
+registra 38 XMLs íntegros, o schema, os backups e o restabelecimento da fila.
+A [implantação da prévia HTML](../../../docs/FISCAL-NFSE-VISUAL-DEPLOY.md)
+registra o commit `6103878`, a correção do cache e o smoke pós-deploy.
 
 [Documentação de produção](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual) · [NT 008 v1.02](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20260714-v1-02.pdf) · [Relatório e implantação](../../../docs/FISCAL-NFSE-DOCUMENTOS.md)
 

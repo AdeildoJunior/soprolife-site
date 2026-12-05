@@ -1,0 +1,13 @@
+# FISCAL-NFSE-DANFSE-FINAL — 04/12/2026
+
+**Entrega.** Busca no Fiscal por número, chave, paciente vinculado e data de emissão do XML, com filtros combináveis e paginação. O PDF `nt008-1.02-r1` é gerado sob demanda para visualização, impressão pelo leitor do navegador e download. O servidor usa memória e não cria temporários ou cópias permanentes. A prévia do navegador é descartada ao fechar, ao encerrar a sessão ou após 15 minutos. HTML e XML original continuam disponíveis.
+
+**Integridade.** O modelo normal segue a NT 008 v1.02, com uma página A4, QR para a Consulta Pública e marcas de cancelamento ou substituição confirmados. Divergências de evento bloqueiam a geração. RBAC, segregação EEG, `private, no-store` e HOTFIX-413 preservados. A auditoria de PDF registra versão, modo e SHA-256 do XML. A pesquisa registra a contagem, sem guardar os filtros.
+
+**Licença pendente.** O Portal Nacional é a opção confirmada sem licença adicional para obtenção manual do PDF oficial. Uma estação Windows já licenciada pode viabilizar uso local se as permissões de incorporação dos arquivos reais permitirem. A licença Windows não autoriza instalar esses TTFs na VPS Linux. Para automação na VPS, a opção a confirmar é uma licença perpétua de servidor para Arial regular, Arial Bold e Microsoft Sans Serif, com incorporação, subsetting e distribuição dos PDFs. Nenhuma oferta desse tipo foi confirmada. A flag do PDF segue desabilitada.
+
+**Preflight.** VPS em `6103878`, health 200, fila vazia, schema `3de261203nf1` e backup diário bem-sucedido. Leitura dos 38 XMLs confirmou integridade e campos mínimos do modelo normal. Nenhuma migração nova. Para liberar o PDF após autorização, conferir o contrato, provisionar os três TTFs fora do Git, executar `tests/visual/nfse_danfse_release.py` com amostras sintéticas, validar A4, fontes incorporadas, QR e impressão e conferir API e ambos os proxies. O layout especial segue bloqueado enquanto aguarda especificação própria.
+
+**Validação.** Passaram 69 testes fiscais e de migração, 65 do proxy e o quality gate. Busca e paginação conferidas também em PostgreSQL restaurado com 31 notas sintéticas. Chromium e Firefox validaram pesquisa, abertura da aba de PDF, download e encerramento de sessão com dados sintéticos. Três amostras A4, normal, cancelada e substituída, tiveram o QR decodificado. A conferência final da tipografia depende dos arquivos licenciados.
+
+**Connect futuro.** O serviço devolve PDF em memória e hash de origem. Um adaptador futuro deve validar o perfil, confirmar documento e destinatário autorizados, verificar o consentimento do canal e auditar tentativa e entrega com idempotência, versão e hash. Nenhum envio, contratação, emissão, push ou deploy nesta etapa.

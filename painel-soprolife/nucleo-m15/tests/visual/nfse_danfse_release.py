@@ -19,15 +19,23 @@ def validate(fonts_dir: Path, output_dir: Path):
     node = nfse_documents.authorized_xml(original(), ACCESS_KEY, require_environment=True)
     fonts_seen = set()
     specimens = {}
-    for name, cancelled in (("danfse-sintetico.pdf", False), ("danfse-sintetico-cancelado.pdf", True)):
-        pdf = nfse_danfse.render(node, fonts_dir, cancelled=cancelled)
-        page, = PdfReader(BytesIO(pdf)).pages
+    for name, watermark in (("danfse-sintetico.pdf", None),
+                            ("danfse-sintetico-cancelado.pdf", "CANCELADA"),
+                            ("danfse-sintetico-substituido.pdf", "SUBSTITUÍDA")):
+        pdf = nfse_danfse.render(node, fonts_dir, cancelled=watermark == "CANCELADA",
+                                substituted=watermark == "SUBSTITUÍDA")
+        reader = PdfReader(BytesIO(pdf))
+        page, = reader.pages
+        if nfse_danfse.RENDERER_VERSION not in reader.metadata.creator:
+            raise ValueError("Versão do renderizador ausente no PDF.")
         if tuple(map(round, (page.mediabox.width, page.mediabox.height))) != (595, 842):
             raise ValueError("O DANFSe deve ter uma página A4.")
         target = page["/Annots"][0].get_object()["/A"]["/URI"]
         if target != nfse_documents.PUBLIC_URL + ACCESS_KEY[3:]:
             raise ValueError("A anotação do QR não corresponde à chave sintética.")
-        if cancelled != ("CANCELADA" in page.extract_text()):
+        page_text = page.extract_text()
+        found = {status for status in ("CANCELADA", "SUBSTITUÍDA") if status in page_text}
+        if found != ({watermark} if watermark else set()):
             raise ValueError("Marca d'água divergente.")
         for font_ref in page["/Resources"]["/Font"].values():
             font = font_ref.get_object()

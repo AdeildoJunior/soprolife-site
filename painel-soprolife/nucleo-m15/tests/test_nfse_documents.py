@@ -17,7 +17,7 @@ from app.services.nfse_national.artifacts import write_artifact
 from app.services import nfse_danfse as danfse, nfse_documents as documents
 from app.services.nfse_national.wire import WireFormatError, decode_nfse_document_response
 from tests.test_nfse_m66_production_command_center import (
-    ACCESS_KEY, MANUAL_KEY, _methods, envelope, prod_env, spool, worker, world,
+    ACCESS_KEY, GOOD_NAME, MANUAL_KEY, _methods, envelope, prod_env, spool, worker, world,
 )
 from tests.test_nfse_migrations import config as alembic_config, postgres_url
 
@@ -131,12 +131,68 @@ def test_issue_archives_exact_bytes_and_routes_are_private(worker, client, auth,
     monkeypatch.setattr(danfse, "_fonts", lambda _: ("Helvetica", "Helvetica-Bold", "Helvetica"))
     result = client.get(pdf_path, headers=auth("gestor"))
     assert result.status_code == 200
-    page, = PdfReader(BytesIO(result.content)).pages
+    assert result.headers["content-disposition"].startswith("attachment;")
+    inline = client.get(pdf_path + "?visualizar=true", headers=auth("gestor"))
+    assert inline.status_code == 200
+    assert inline.headers["content-disposition"].startswith("inline;")
+    for pdf in (result, inline):
+        assert pdf.headers["cache-control"] == "private, no-store"
+    reader = PdfReader(BytesIO(result.content))
+    assert danfse.RENDERER_VERSION in reader.metadata.creator
+    page, = reader.pages
     assert tuple(map(round, (page.mediabox.width, page.mediabox.height))) == (595, 842)
     content = page.extract_text()
     for fragment in ("DANFSe v2.0", ACCESS_KEY[3:], "TRIBUTAÇÃO IBS / CBS", "R$ 220,00", "Tomador Sintético", "Rio de Janeiro / RJ"):
         assert fragment in content
     assert page["/Annots"][0].get_object()["/A"]["/URI"] == documents.PUBLIC_URL + ACCESS_KEY[3:]
+    generated = db.scalars(select(AuditLog).where(AuditLog.acao == "fiscal.danfse_generated")).all()
+    assert {row.detalhes["modo"] for row in generated} == {"baixar", "visualizar"}
+    assert all(row.detalhes["renderizador"] == danfse.RENDERER_VERSION and
+               row.detalhes["sha256"] == xml["sha256"] for row in generated)
+    assert [row.id for row in db.scalars(select(FiscalArtifact).where(
+        FiscalArtifact.document_id == doc_id, FiscalArtifact.kind.in_(("nfse_xml", "danfse_pdf"))))] == [xml["id"]]
+
+
+@pytest.mark.parametrize("flags, allowed", [
+    (0, True), (8, True), (2, False), (4, False), (0x108, False), (0x208, False), (0x4000, False),
+])
+def test_danfse_checks_embedding_and_subsetting_permissions(flags, allowed):
+    assert danfse._embedding_permitted(b"\x00" * 8 + flags.to_bytes(2, "big")) is allowed
+    assert not danfse._embedding_permitted(b"\x00" * 9)
+
+
+def test_search_matches_archived_number_key_patient_and_emission_period(worker, db, client, auth, monkeypatch):
+    request = worker["confirm"]()
+    worker["sefin"]["queue"] = [(201, xml_envelope())]
+    worker["run"](request["id"])
+    imported_id = documents.find_by_key(db, MANUAL_KEY)
+    db.rollback()
+    worker["sefin"]["queue"] = [(200, xml_envelope("NFS" + MANUAL_KEY))]
+    assert request_check(client, auth, worker, imported_id)["status"] == "reconciled"
+    route = "/api/v1/fiscal/producao/documentos/pesquisar"
+    headers = auth("gestor")
+    assert client.post(route, json={"numero": "42"}).status_code == 401
+    assert client.post(route, json={"numero": "42"}, headers=auth("leitura")).status_code == 403
+    assert client.post(route, json={}, headers=headers).status_code == 422
+    assert client.post(route, json={"de": "2026-09-17", "ate": "2026-09-15"}, headers=headers).status_code == 422
+    filters = {"numero": "00042", "paciente": GOOD_NAME, "de": "2026-09-16", "ate": "2026-09-16"}
+    response = client.post(route, json=filters, headers=headers)
+    assert response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
+    assert {row["id"] for row in response.json()["itens"]} == {request["document_id"], imported_id}
+    assert {row["emissao"] for row in response.json()["itens"]} == {"2026-09-16"}
+    assert GOOD_NAME not in response.text
+    assert client.post(route, json={**filters, "ate": "2026-09-17", "de": "2026-09-17"},
+                       headers=headers).json()["itens"] == []
+    by_key = client.post(route, json={"chave": MANUAL_KEY}, headers=headers).json()["itens"]
+    assert [row["id"] for row in by_key] == [imported_id]
+    from app.services import nfse_search
+    monkeypatch.setattr(nfse_search, "PAGE_SIZE", 1)
+    first = client.post(route, json=filters, headers=headers).json()
+    second = client.post(route, json={**filters, "cursor": first["proximo"]}, headers=headers).json()
+    assert first["itens"] != second["itens"] and second["proximo"] is None
+    audits = db.scalars(select(AuditLog).where(AuditLog.acao == "fiscal.nfse_archive_searched")).all()
+    assert audits and all(set(row.detalhes) == {"total"} for row in audits)
+    assert _methods(worker["sefin"]) == ["POST", "GET"]
 
 
 def test_pdf_gate_also_hides_and_blocks_a_stored_danfse(worker, db, client, auth, monkeypatch, tmp_path):

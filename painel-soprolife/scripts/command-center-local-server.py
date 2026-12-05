@@ -162,6 +162,10 @@ _M15_LOTE_DOWNLOAD_PATHS = frozenset({
 })
 _M15_FISCAL_DOWNLOAD_RE = re.compile(rf"^/fiscal/documentos/{_UUID}/arquivos/{_UUID}/conteudo$")
 _M15_FISCAL_VISUAL_RE = re.compile(rf"/fiscal/documentos/{_UUID}/visualizacao")
+_M15_FISCAL_SEARCH_PATHS = {
+    "/fiscal/producao/documentos/pesquisar",
+    "/fiscal/producao/documentos/por-chave",
+}
 _M15_TIPOS_FISCAIS = frozenset({"application/pdf", "application/xml"})
 _M15_TIPOS_PDF = frozenset({"application/pdf"})
 _M15_TIPOS_PDF_OU_ZIP = frozenset({"application/pdf", "application/zip"})
@@ -695,7 +699,8 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
                 )
                 if disposition:
                     self.send_header("Content-Disposition", disposition)
-            if is_pdf or (method == "GET" and _M15_FISCAL_VISUAL_RE.fullmatch(suffix)):
+            if (is_pdf or (method == "GET" and _M15_FISCAL_VISUAL_RE.fullmatch(suffix))
+                    or (method == "POST" and suffix in _M15_FISCAL_SEARCH_PATHS)):
                 # Artefatos e a visualização fiscal contêm dados privados.
                 self.send_header("Cache-Control", "private, no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")

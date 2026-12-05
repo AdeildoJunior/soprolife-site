@@ -44,6 +44,7 @@
     // M66 — produção: fila por exame, um de cada vez, com confirmação dupla.
     production: null, prodModal: null, prodBusy: false, prodPoll: null,
     documentDetail: null,
+    documentSearch: null,
     // M26.34 — NFS-e agrupada: composição escolhida à mão, tomador próprio.
     // `preview` é sempre o que o BACKEND respondeu: a tela nunca soma valores
     // por conta própria, para não existir um total que só a tela conhece.
@@ -55,6 +56,7 @@
       summaries: {},
     },
   };
+  let releasePdfPreview = null;
 
   // Bloqueios que dizem respeito à identidade fiscal do PACIENTE. Num
   // documento agrupado quem vai na nota é o tomador escolhido, então um
@@ -400,6 +402,10 @@
     fiscal_xml_invalid: "O XML arquivado não pôde ser interpretado.",
     danfse_disabled: "A geração local do DANFSe está desabilitada.",
     danfse_fonts_unavailable: "Fontes oficiais indisponíveis para gerar o DANFSe.",
+    danfse_font_embedding_denied: "A fonte configurada não permite a incorporação neste PDF.",
+    danfse_layout_overflow: "Os campos desta nota excedem o espaço do modelo de impressão.",
+    danfse_xml_incomplete: "O XML não contém os campos necessários para gerar o DANFSe.",
+    fiscal_search_invalid_patient: "Informe ao menos três caracteres do nome do paciente.",
     danfse_portal_status_requires_confirmation: "Confira o cancelamento ou a substituição no portal antes de gerar o DANFSe.",
     danfse_special_layout_required: "Esta operação requer o DANFSe especial.",
   };
@@ -497,15 +503,35 @@
     const detail = state.documentDetail;
     const item = detail && detail.item;
     const xml = detail && detail.xml;
+    const search = state.documentSearch;
+    const filters = search?.filters || {};
     const available = !!state.status.production_issuance?.worker_configured;
     return `<article class="panel fiscal-document-panel" data-nfse-panel>
       <div class="panel-header"><h3 tabindex="-1" data-nfse-heading>Documentos NFS-e</h3></div>
       <form class="fiscal-document-controls fiscal-document-form" data-nfse-lookup>
+        <label>Número da nota <input name="numero" inputmode="numeric" pattern="[0-9]{1,13}" maxlength="13"
+          autocomplete="off" value="${esc(filters.numero)}"></label>
         <label>Chave de acesso <input name="chave" maxlength="53" minlength="50"
-          autocomplete="off" spellcheck="false" required></label>
-        <button type="submit" class="m15-btn m15-btn-sec">Localizar</button>
+          autocomplete="off" spellcheck="false" value="${esc(filters.chave)}"></label>
+        <label>Paciente <input name="paciente" minlength="3" maxlength="160" autocomplete="off"
+          value="${esc(filters.paciente)}"></label>
+        <label>Emissão de <input type="date" name="de" value="${esc(filters.de)}"></label>
+        <label>Emissão até <input type="date" name="ate" value="${esc(filters.ate)}"></label>
+        <button type="submit" class="m15-btn m15-btn-sec" ${search?.busy ? "disabled" : ""}>Pesquisar</button>
         <a href="https://www.nfse.gov.br/ConsultaPublica/" target="_blank" rel="noopener noreferrer">Consulta pública</a>
       </form>
+      ${search?.busy ? '<p role="status">Pesquisando notas arquivadas…</p>' : ""}
+      ${search?.message ? `<p role="status" class="fiscal-live-status is-error">${esc(search.message)}</p>` : ""}
+      ${search?.items.length ? `<ul class="fiscal-note-results" aria-label="Resultados da pesquisa">
+        ${search.items.map((row) => `<li>
+          <button type="button" class="m15-btn m15-btn-sec" data-nfse-document="${esc(row.id)}">${esc(
+            row.numero ? `NFS-e nº ${row.numero}` : "Abrir NFS-e",
+          )}</button>
+          <span>${esc(fmtDate(row.emissao))} · ${esc(row.situacao === "substituted" ? "Substituída" : STATE_LABELS[row.situacao])}</span>
+          <code>${esc(row.chave)}</code>
+        </li>`).join("")}</ul>` : ""}
+      ${search?.done && !search.items.length && !search.next ? '<p role="status">Nenhuma nota arquivada encontrada.</p>' : ""}
+      ${search?.next ? `<button type="button" class="m15-btn m15-btn-sec" data-nfse-more ${search.busy ? "disabled" : ""}>Mais resultados</button>` : ""}
       ${detail && detail.loading ? '<p role="status">Consultando histórico fiscal…</p>' : ""}
       ${detail && detail.message ? `<p class="fiscal-live-status${detail.error ? " is-error" : ""}" role="status">
         ${esc(detail.message)}</p>` : ""}
@@ -528,7 +554,9 @@
             aria-expanded="${!!detail.note}" ${detail.noteLoading ? "disabled" : ""}>${detail.noteLoading ? "Carregando nota…" : "Visualizar nota"}</button>` : ""}
             <button type="button" class="m15-btn m15-btn-sec" data-nfse-file="view">Ver XML</button>
             <button type="button" class="m15-btn m15-btn-sec" data-nfse-file="xml">Baixar XML</button>
-            ${state.status.danfse_enabled === true ? '<button type="button" class="m15-btn m15-btn-sec" data-nfse-file="pdf">DANFSe PDF</button>' : ""}`
+            ${state.status.danfse_enabled === true ? `
+              <button type="button" class="m15-btn m15-btn-sec" data-nfse-file="pdf-preview">Visualizar ou imprimir DANFSe</button>
+              <button type="button" class="m15-btn m15-btn-sec" data-nfse-file="pdf">Baixar DANFSe</button>` : ""}`
             : '<span>XML ainda indisponível no painel.</span>'}
           ${available ? '<button type="button" class="m15-btn m15-btn-sec" data-prod-reconcile="' + esc(item.id) + '">Consultar SEFIN (GET)</button>' : ""}
           ${item.public_url ? `<a href="${esc(item.public_url)}" rel="noopener noreferrer" target="_blank">Abrir nota no portal</a>` : ""}
@@ -580,6 +608,33 @@
     return `/fiscal/producao/documentos/${encodeURIComponent(id)}/evidencias`;
   }
 
+  async function searchArchive(filters, previous = null) {
+    const search = { filters, items: previous?.items || [], next: previous?.next, busy: true };
+    state.documentSearch = search;
+    if (!previous) state.documentDetail = null;
+    render();
+    try {
+      if (!Object.keys(filters).length) {
+        search.message = "Informe ao menos um filtro.";
+        return;
+      }
+      const result = await api("/fiscal/producao/documentos/pesquisar", {
+        method: "POST", body: JSON.stringify({ ...filters, cursor: previous?.next }), cache: "no-store",
+      });
+      search.items = [...search.items, ...result.itens];
+      search.next = result.proximo;
+      search.done = true;
+    } catch (error) {
+      search.message = errorMessage(error);
+    } finally {
+      search.busy = false;
+      if (state.documentSearch === search) {
+        render();
+        root()?.querySelector(previous && search.next ? "[data-nfse-more]" : ".fiscal-note-results button")?.focus();
+      }
+    }
+  }
+
   async function openNote() {
     const detail = state.documentDetail;
     if (!detail?.item || detail.xml?.arquivado !== true || detail.loading || detail.noteLoading) return;
@@ -619,18 +674,43 @@
   async function fiscalFile(action) {
     const detail = state.documentDetail;
     if (!detail || !detail.item || !detail.xml || detail.loading) return;
-    const pdf = action === "pdf";
+    const preview = action === "pdf-preview";
+    const pdf = preview || action === "pdf";
     if (pdf && state.status?.danfse_enabled !== true) return;
     const base = `/fiscal/documentos/${encodeURIComponent(detail.item.id)}`;
     const path = pdf ? base + "/danfse" : `${base}/arquivos/${encodeURIComponent(detail.xml.id)}/conteudo`;
+    const popup = preview ? window.open("about:blank", "_blank") : null;
     try {
-      const blob = await m15().apiBlob(path + (action === "view" ? "?visualizar=true" : ""), {
-        aceitaBlob: [pdf ? "application/pdf" : "application/xml"],
+      if (preview && !popup) throw new Error("Permita a abertura da aba para visualizar e imprimir o PDF.");
+      if (popup) {
+        popup.opener = null;
+        popup.document.title = "DANFSe";
+        popup.document.body.textContent = "Carregando DANFSe…";
+      }
+      const blob = await m15().apiBlob(path + (action === "view" || preview ? "?visualizar=true" : ""), {
+        aceitaBlob: [pdf ? "application/pdf" : "application/xml"], cache: "no-store",
       });
-      if (detail !== state.documentDetail) return;
+      if (detail !== state.documentDetail || popup?.closed) {
+        popup?.close();
+        return;
+      }
       if (action === "view") {
         detail.preview = await xmlText(blob);
         delete detail.note;
+      } else if (popup) {
+        const url = URL.createObjectURL(blob);
+        releasePdfPreview?.();
+        const close = () => {
+          clearInterval(watch);
+          clearTimeout(expiry);
+          URL.revokeObjectURL(url);
+          popup.close();
+          releasePdfPreview = null;
+        };
+        const watch = setInterval(() => { if (popup.closed) close(); }, 1000);
+        const expiry = setTimeout(close, 15 * 60 * 1000);
+        releasePdfPreview = close;
+        popup.location.replace(url);
       } else {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -642,6 +722,7 @@
       detail.error = false;
       detail.message = "";
     } catch (error) {
+      popup?.close();
       detail.message = DOCUMENT_ERRORS[error.code] || errorMessage(error);
       detail.error = true;
     }
@@ -1146,6 +1227,10 @@
     }
     const fileButton = event.target.closest("[data-nfse-file]");
     if (fileButton) { fiscalFile(fileButton.dataset.nfseFile); return; }
+    if (event.target.closest("[data-nfse-more]") && state.documentSearch?.next && !state.documentSearch.busy) {
+      searchArchive(state.documentSearch.filters, state.documentSearch);
+      return;
+    }
 
     const issueBtn = event.target.closest("[data-prod-issue]");
     if (issueBtn) {
@@ -1330,8 +1415,16 @@
     const form = event.target;
     if (form.matches(`#${ROOT} [data-nfse-lookup]`)) {
       event.preventDefault();
-      const chave = new FormData(form).get("chave").trim();
-      openDocument("/fiscal/producao/documentos/por-chave", { method: "POST", body: JSON.stringify({ chave }) });
+      const filters = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()])
+        .filter(([, value]) => value));
+      if (filters.chave && Object.keys(filters).length === 1) {
+        state.documentSearch = { filters, items: [] };
+        openDocument("/fiscal/producao/documentos/por-chave", {
+          method: "POST", body: JSON.stringify(filters), cache: "no-store",
+        });
+      } else {
+        searchArchive(filters);
+      }
     } else if (form.matches(`#${ROOT} [data-nfse-observation]`) && state.documentDetail?.item) {
       event.preventDefault();
       const status = new FormData(form).get("status");
@@ -1421,6 +1514,8 @@
   document.addEventListener("soprolife:cadastro", load);
   if (m15()) m15().onSessionChange(() => {
     state.documentDetail = null;
+    state.documentSearch = null;
+    releasePdfPreview?.();
     render();
     load();
   });

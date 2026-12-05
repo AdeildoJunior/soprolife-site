@@ -15,7 +15,7 @@ from .models import AuditLog
 ALLOWED_KEYS = {
     "public_code", "campos", "status", "tipo", "canal", "motivo", "followup",
     "candidatos_identidade", "nova_data", "resultado", "modo", "source_type",
-    "total", "validas", "rejeitadas", "ambiguas", "sha256", "batch_id",
+    "total", "validas", "rejeitadas", "ambiguas", "sha256", "batch_id", "renderizador",
     "decisao", "contexto", "campo", "marcador", "codigo", "fila", "papel",
     "ativo", "report_version_id", "delivery_mode", "institutional_status",
     "reason_code",
