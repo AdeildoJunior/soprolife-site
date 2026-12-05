@@ -699,9 +699,10 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
                 )
                 if disposition:
                     self.send_header("Content-Disposition", disposition)
-            if (is_pdf or (method == "GET" and _M15_FISCAL_VISUAL_RE.fullmatch(suffix))
+            if (is_pdf or suffix == "/connect" or suffix.startswith("/connect/")
+                    or (method == "GET" and _M15_FISCAL_VISUAL_RE.fullmatch(suffix))
                     or (method == "POST" and suffix in _M15_FISCAL_SEARCH_PATHS)):
-                # Artefatos e a visualização fiscal contêm dados privados.
+                # Connect e documentos fiscais têm respostas privadas por sessão.
                 self.send_header("Cache-Control", "private, no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
             upstream_request_id = _safe_request_id(response.getheader("X-Request-ID"))

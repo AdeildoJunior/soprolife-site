@@ -18,6 +18,8 @@
  *
  *   M15_TEST_PYTHON=/venv/bin/python PLAYWRIGHT_MODULE=/…/playwright \
  *   [CONNECT_SCREENSHOT_DIR=/pasta] [CONNECT_BROWSERS=chromium,firefox] node painel-soprolife/scripts/test-connect-inbox-browser.cjs
+ *
+ *   CONNECT_CACHE_ONLY=1 executa apenas a regressão do cache entre sessões.
  */
 "use strict";
 const assert = require("node:assert/strict");
@@ -140,12 +142,60 @@ async function login(browser, base, who, errors, viewport = { width: 1440, heigh
   const page = await ctx.newPage();
   page.on("pageerror", e => errors.push(who + ": " + e.message));
   await page.goto(base);
+  await signIn(page, who);
+  return page;
+}
+
+async function signIn(page, who) {
   await page.locator("#loginForm").waitFor();
   await page.fill("#loginForm [name=email]", `${who}@connect.local`);
   await page.fill("#loginForm [name=password]", SENHA);
   await page.click("#loginForm button[type=submit]");
   await page.waitForFunction(() => document.body.dataset.authPublished === "true", null, { timeout: 30000 });
-  return page;
+}
+
+async function checkSessionCache(browser, base) {
+  const errors = [];
+  const page = await login(browser, base, "admin", errors);
+  const fetchProtected = async (route, status) => {
+    // URLs idênticas entre as sessões, sem cache-buster ou interceptação.
+    const result = await page.evaluate(async suffix => {
+      const response = await fetch("api/m15" + suffix);
+      return {
+        status: response.status,
+        policy: response.headers.get("Cache-Control"),
+        body: await response.json(),
+      };
+    }, route);
+    assert.equal(result.status, status, route);
+    assert.match(result.policy || "", /\bno-store\b/i, route);
+    return result.body;
+  };
+
+  const eegInbox = "/connect/inbox?tenant=eeglife";
+  const inbox = await fetchProtected(eegInbox, 200);
+  assert(inbox.itens.length > 0, "admin vê conversas da EEGLife");
+  const id = inbox.itens[0].id;
+  assert(id);
+  const eegDetail = `/connect/conversations/${id}?tenant=eeglife`;
+  const eegSoprana = "/connect/soprana/overview?tenant=eeglife";
+  const soproSoprana = "/connect/soprana/overview?tenant=soprolife";
+  const eegRoutes = [eegInbox, eegDetail, eegSoprana];
+  await fetchProtected(eegDetail, 200);
+  await fetchProtected(eegSoprana, 200);
+  assert.equal((await fetchProtected(soproSoprana, 200)).can.edit, true);
+
+  await page.click("#topbarSair");
+  await page.locator("#loginForm").waitFor();
+  for (const route of eegRoutes) await fetchProtected(route, 401);
+
+  await signIn(page, "oper1");
+  for (const route of eegRoutes) await fetchProtected(route, 403);
+  assert.equal((await fetchProtected(soproSoprana, 200)).can.edit, false,
+    "a mesma URL precisa refletir as permissões da nova sessão");
+  await fetchProtected("/connect/inbox?tenant=soprolife", 200);
+  assert.deepEqual(errors, []);
+  await page.context().close();
 }
 async function openConnect(page) {
   await page.locator('.nav-item[data-section=connect]').waitFor({ state: "visible", timeout: 15000 });
@@ -197,10 +247,18 @@ async function sendText(page, text) {
   let browser;
   try {
     const only = (process.env.CONNECT_BROWSERS || "chromium,firefox").split(",");
+    const cacheOnly = process.env.CONNECT_CACHE_ONLY === "1";
     for (const [engine, name] of [[chromium, "chromium"], [firefox, "firefox"]].filter(([, n]) => only.includes(n))) {
       const envx = await environment(name);
       const { base } = envx;
       browser = await engine.launch({ headless: true });
+      if (cacheOnly) {
+        await checkSessionCache(browser, base);
+        console.log(`${name}: no-store, logout e troca de sessão na mesma URL PASS`);
+        await browser.close();
+        browser = null;
+        continue;
+      }
       const errors = [];
       const page = await login(browser, base, "oper1", errors);
       await openConnect(page);
@@ -580,6 +638,7 @@ async function sendText(page, text) {
                   "Cloud API (entrada oficial, aceite → entregue → lida, eco do app, modelo fora da janela) PASS");
       await browser.close(); browser = null;
     }
+    if (cacheOnly) return;
     // Connect desligado (mesma resposta 404 `connect_disabled` de M15_ENV=prod).
     {
       const { base } = await environment("desligado", false);

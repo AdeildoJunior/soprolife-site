@@ -503,6 +503,33 @@ class ProxyM15Tests(unittest.TestCase):
         handler = self.run_m15("GET", "/painel-soprolife/api/m15" + path)
         self.assertEqual(handler.statuses[-1], 502)
 
+    def test_respostas_connect_tem_no_store_e_preservam_status(self):
+        routes = (
+            ("GET", "/connect/inbox?tenant=eeglife", b"", 200, "no-store"),
+            ("GET", "/connect/conversations/fixture", b"", 401, None),
+            ("GET", "/connect/conversations/fixture/stamp", b"", 403, None),
+            ("GET", "/connect/soprana/overview", b"", 404, None),
+            ("POST", "/connect/inbox/search", b"{}", 200, "public, max-age=600"),
+        )
+        for method, path, payload, status, upstream_cache in routes:
+            with self.subTest(method=method, path=path, status=status):
+                body = b'{"resultado":"sintetico"}'
+                headers = {"Content-Type": "application/json"}
+                if upstream_cache is not None:
+                    headers["Cache-Control"] = upstream_cache
+                FakeConnection.response = FakeResponse(status, body, headers)
+                handler = self.run_m15(method, "/painel-soprolife/api/m15" + path, body=payload)
+                self.assertEqual(handler.statuses, [status])
+                self.assertEqual(handler.wfile.getvalue(), body)
+                self.assertEqual(handler.response_headers["cache-control"], "private, no-store")
+                self.assertEqual(handler.response_headers["x-content-type-options"], "nosniff")
+
+    def test_no_store_do_connect_respeita_limite_do_namespace(self):
+        outside = self.run_m15("GET", "/painel-soprolife/api/m15/connectivity")
+        self.assertNotIn("cache-control", outside.response_headers)
+        inside = self.run_m15("GET", "/painel-soprolife/api/m15/connect")
+        self.assertEqual(inside.response_headers["cache-control"], "private, no-store")
+
     def test_visualizacao_fiscal_json_e_privada_na_rota_exata(self):
         ident = "11111111-1111-4111-8111-111111111111"
         path = f"/painel-soprolife/api/m15/fiscal/documentos/{ident}/visualizacao"
