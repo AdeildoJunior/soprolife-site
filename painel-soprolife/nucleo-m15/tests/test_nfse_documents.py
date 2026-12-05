@@ -161,7 +161,15 @@ def test_danfse_checks_embedding_and_subsetting_permissions(flags, allowed):
     assert not danfse._embedding_permitted(b"\x00" * 9)
 
 
-def test_search_matches_archived_number_key_patient_and_emission_period(worker, db, client, auth, monkeypatch):
+def test_search_matches_archived_number_key_patient_and_emission_period(worker, db, client, auth, monkeypatch, tmp_path):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "nfse_danfse_enabled", False)
+    monkeypatch.setattr(settings, "nfse_danfse_fonts_dir", tmp_path / "fontes-ainda-nao-licenciadas")
+
+    def fonts_must_remain_unused(*args):
+        pytest.fail("Pesquisa, HTML e XML não devem carregar fontes do DANFSe.")
+
+    monkeypatch.setattr(danfse, "_fonts", fonts_must_remain_unused)
     request = worker["confirm"]()
     worker["sefin"]["queue"] = [(201, xml_envelope())]
     worker["run"](request["id"])
@@ -185,6 +193,18 @@ def test_search_matches_archived_number_key_patient_and_emission_period(worker, 
                        headers=headers).json()["itens"] == []
     by_key = client.post(route, json={"chave": MANUAL_KEY}, headers=headers).json()["itens"]
     assert [row["id"] for row in by_key] == [imported_id]
+    prefix = f"/api/v1/fiscal/documentos/{imported_id}"
+    html = client.get(prefix + "/visualizacao", headers=headers)
+    assert html.status_code == 200 and html.json()["chave"] == MANUAL_KEY
+    assert html.headers["cache-control"] == "private, no-store"
+    artifact, download = file_routes(client, auth, imported_id)
+    xml = client.get(download, headers=headers)
+    assert xml.content == original("NFS" + MANUAL_KEY)
+    assert sha256(xml.content).hexdigest() == artifact["sha256"]
+    for suffix in ("/danfse", "/danfse?visualizar=true"):
+        blocked = client.get(prefix + suffix, headers=headers)
+        assert blocked.status_code == 503
+        assert blocked.json()["erro"]["mensagem"]["codigo"] == "danfse_disabled"
     from app.services import nfse_search
     monkeypatch.setattr(nfse_search, "PAGE_SIZE", 1)
     first = client.post(route, json=filters, headers=headers).json()

@@ -5,6 +5,17 @@ description: Manter a guarda, visualização, recuperação histórica, DANFSe e
 
 # Documentos da NFS-e
 
+## Relatórios
+
+- Salve o relatório de cada entrega fiscal em `~/Documentos/Relatorios-IA/`.
+  Mantenha na raiz a versão vigente da missão e arquive versões anteriores
+  em `~/Documentos/Relatorios-IA/Arquivados/`, com nome datado e sem
+  sobrescrever arquivos existentes. Preserve referências históricas do Git.
+- Exiba o relatório integral na conversa somente quando o usuário informar
+  que está pelo celular. No computador, responda apenas com o caminho salvo.
+
+## Operação
+
 - Consulte o [MASTER](../../../docs/SOPROLIFE_MASTER_CONTEXT.md), a revisão de
   produção e o proxy em serviço. Preserve o HOTFIX-413 ao preparar uma candidata.
 - `FiscalArtifact(kind='nfse_xml')` é a evidência do XML recebido da SEFIN.
@@ -43,6 +54,11 @@ description: Manter a guarda, visualização, recuperação histórica, DANFSe e
   configuração no status, bloqueia a rota de geração e a entrega de antigos
   PDFs locais. O painel oculta o botão DANFSe e mantém as ações de XML e
   o link para a Consulta Pública. Emissão, consulta e guarda independem das fontes.
+- A pesquisa fiscal pode ser liberada com a mesma flag em `false`, mesmo
+  sem fontes configuradas. Confirme no preflight que API e proxies entregam
+  pesquisa e HTML com `no-store`, que o XML preserva o SHA-256 e que as
+  rotas de PDF retornam 503 ao perfil autorizado. Valide perfil sem acesso
+  e HOTFIX-413. A obtenção manual de DANFSe permanece no Portal Nacional.
 - Habilite o DANFSe local em etapa aprovada separadamente, com licença das
   três faces para instalação no ambiente de execução e incorporação no PDF.
   Confira as permissões de incorporação e subsetting dos TTFs licenciados.
