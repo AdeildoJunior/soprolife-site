@@ -1153,3 +1153,9 @@ para conectar contas/clientes reais.
 - Testes: `tests/test_connect_privacy.py` e `tests/test_connect_privacy_engine.py` (PG para despacho,
   concorrência e append-only).
 
+## 3Z.1 Homologação e plano fiscal (CONNECT-PRIVACY-03)
+
+Roteiro de homologação, validação de cookies e plano de integração com a base fiscal em
+`docs/CONNECT_PRIVACY_HOMOLOGACAO.md`. Políticas geradas por `nucleo-m15/tools/privacy_policy/build.py`
+(`SOPROLIFE_SITE_DIR=<worktree do site>`).
+

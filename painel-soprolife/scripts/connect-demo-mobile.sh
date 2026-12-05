@@ -16,7 +16,8 @@
 # - Senha aleatória nova a cada start, em ~/.local/state/soprolife-connect-demo (0700); destruída ao parar.
 #   Desligamento automático após CONNECT_DEMO_HOURS (padrão 12 h); a borda cai junto (BindsTo).
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+SELF="$(readlink -f "$0")"
+cd "$(dirname "$SELF")/../.."
 ROOT=$PWD
 UNIT=soprolife-connect-demo-mobile
 EDGE=soprolife-connect-demo-edge
@@ -130,7 +131,7 @@ EOF
   done
   systemctl --user start "$LAB_EDGE"
   echo "demo no ar; desligamento automático em ${HOURS} h."
-  "$0" status
+  "$SELF" status
   ;;
 status)
   echo "demo: $(systemctl --user is-active "$UNIT" 2>/dev/null || true) · borda: $(systemctl --user is-active "$EDGE" 2>/dev/null || true)"

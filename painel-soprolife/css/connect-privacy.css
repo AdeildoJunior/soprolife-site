@@ -70,3 +70,13 @@
 }
 #connect-privacidade .pv-scroll { overflow-x: auto; }
 #connect-privacidade .pv-table th, #connect-privacidade .pv-table td { white-space: nowrap; }
+/* CONNECT-PRIVACY-03 — tabela cabe na coluna do desktop; finalidade quebra linha. */
+#connect-privacidade .pv-table th, #connect-privacidade .pv-table td { padding: 6px 6px; }
+#connect-privacidade .pv-table tbody th { white-space: normal; min-width: 120px; }
+#connect-privacidade .pv-table thead th { white-space: normal; font-size: .72rem; }
+#connect-privacidade .pv-table td { min-width: 0; }
+/* style.css impõe `table { min-width: 860px }` globalmente: anulado só aqui. */
+#connect-privacidade table.pv-table { min-width: 0; }
+#connect-privacidade .pv-table th, #connect-privacidade .pv-table td { padding: 6px 8px; }
+#connect-privacidade .pv-table th { letter-spacing: 0; }
+#connect-privacidade .pv-table thead th { text-transform: none; font-size: .78rem; }

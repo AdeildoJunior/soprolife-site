@@ -147,10 +147,16 @@
       tabs, toggles,
       el("div", { class: "pv-phone pv-ph-" + s.channel },
         el("div", { class: "pv-ph-top", text: (state.tenant === "eeglife" ? "EEGLife" : "SoproLife") + " · " + CH[s.channel] }),
-        el("div", { class: "pv-chat", "aria-live": "polite" }, s.log.length ? s.log.map(function (e, i) { return bubble(e, i === lastBot); })
-          : el("div", { class: "pv-sys", text: "Escreva a primeira mensagem como se fosse o paciente." })),
+        stickBottom(el("div", { class: "pv-chat", "aria-live": "polite" }, s.log.length ? s.log.map(function (e, i) { return bubble(e, i === lastBot); })
+          : el("div", { class: "pv-sys", text: "Escreva a primeira mensagem como se fosse o paciente." }))),
         form),
-      el("p", { class: "pv-muted", text: "Etapa: " + (s.step || "—") + " · automação " + (s.auto ? "liberada" : "bloqueada") }));
+      el("p", { class: "pv-muted", text: "Etapa: " + (s.step || "—") + " · automação " + (s.auto ? "liberada" : "aguardando o primeiro atendimento") }));
+  }
+
+  // CONNECT-PRIVACY-03 — o chat acompanha a última mensagem (antes ficava parado na boas-vindas).
+  function stickBottom(node) {
+    requestAnimationFrame(function () { node.scrollTop = node.scrollHeight; });
+    return node;
   }
 
   function overview(d) {
@@ -166,7 +172,9 @@
     var table = el("table", { class: "pv-table" },
       el("thead", {}, el("tr", {}, el("th", { text: "Finalidade" }), ["concedido", "recusado", "revogado", "pendente", "reconsentir"].map(function (k) { return el("th", { text: ST[k] }); }))),
       el("tbody", {}, Object.keys(P).map(function (p) {
-        return el("tr", {}, el("th", { text: P[p] }), ["concedido", "recusado", "revogado", "pendente", "reconsentir"].map(function (k) { return el("td", { text: String(d.purposes[p][k]) }); }));
+        return el("tr", {}, el("th", { text: P[p] }), ["concedido", "recusado", "revogado", "pendente", "reconsentir"].map(function (k) {
+          var off = (pol.disabled || []).indexOf(p) >= 0;   // desabilitada: nada a contar
+          return el("td", { text: off ? "—" : String(d.purposes[p][k]) }); }));
       })));
     var list = el("ul", { class: "pv-subjects" }, d.subjects.length ? d.subjects.map(function (s) {
       return el("li", {}, el("button", { type: "button", class: "pv-subj" + (state.selected === s.ref ? " on" : ""), onclick: function () { openSubject(s.ref); } },

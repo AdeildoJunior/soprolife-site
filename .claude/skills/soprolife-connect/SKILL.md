@@ -368,3 +368,10 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
   qualquer canal bloqueia modelos `lembretes`/`marketing` (`privacy_<fin>_<motivo>`).
 - `aprendizado_ia` desabilitado (validação recusa). Marketing só pessoa confirmada adulta.
 - Migration `c041204prv` (head); ao mexer, atualizar os testes que fixam o head.
+- Políticas: fonte única `nucleo-m15/tools/privacy_policy/` (fixture + página do site); nunca inventar dado
+  institucional — o que não tem fonte fica “[a confirmar]”.
+- Cookies do site: validar com `tools/validar-consentimento-cookies.cjs` do soprolife-site (0 requisição
+  de terceiro antes do aceite e após revogar).
+- Integração com produção fiscal: só depois do `connect-production-sync` do Codex; ver
+  `docs/CONNECT_PRIVACY_HOMOLOGACAO.md` §4. Modelos de NFS-e/Pix = `purpose: atendimento`.
+

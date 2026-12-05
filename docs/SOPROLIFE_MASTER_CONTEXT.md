@@ -213,6 +213,11 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   todos os canais, fluxo simplificado (política → lembretes), IA desabilitada, urgência/humano sem aceite.
   Políticas completas em rascunho (fixture + `politica-de-privacidade/` no site, `noindex`, não publicado;
   EEGLife revisada) — dependem de revisão jurídica e encarregado. §3Z.
+- **Privacidade pronta para homologação (CONNECT-PRIVACY-03, 04/12/2026):** políticas rascunho-3 (art. 33,
+  retenção concreta, portal), cookies do site revogáveis com limpeza do `_ga` (22 páginas validadas), demo
+  móvel com a flag ligada, revisão visual da Central. Plano de integração fiscal em
+  `docs/CONNECT_PRIVACY_HOMOLOGACAO.md`: entra DEPOIS do `connect-production-sync` do Codex; head de produção
+  `3de261203nf1`. NFS-e nunca depende de consentimento.
 - **Ferramentas do copiloto (CONNECT-SOPRANA-TOOLS):** exames, laudos, relatórios, CRM, financeiro
   (leitura, papel da rota); minimização de campos sensíveis; atalhos para registros; contexto e
   esclarecimento; confirmação por token HMAC de uso único vinculado à ação exata
