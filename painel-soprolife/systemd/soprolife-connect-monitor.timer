@@ -1,0 +1,13 @@
+# SoproLife Connect — timer do monitoramento (CONNECT-RC-01).
+# PREPARADO, NÃO INSTALADO: só por decisão humana (docs/CONNECT_RUNBOOK_RC.md, seção M).
+
+[Unit]
+Description=SoproLife Connect — monitoramento a cada 5 minutos
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

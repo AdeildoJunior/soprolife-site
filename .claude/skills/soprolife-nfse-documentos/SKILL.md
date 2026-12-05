@@ -59,6 +59,11 @@ description: Manter a guarda, visualização, recuperação histórica, DANFSe e
   pesquisa e HTML com `no-store`, que o XML preserva o SHA-256 e que as
   rotas de PDF retornam 503 ao perfil autorizado. Valide perfil sem acesso
   e HOTFIX-413. A obtenção manual de DANFSe permanece no Portal Nacional.
+- Antes de publicar a pesquisa, confira via SSH o HEAD em serviço, o diff
+  do proxy, a fila e o acervo, e verifique o backup privado da janela. Se
+  o Tailnet exigir reautenticação, aguarde a confirmação de acesso. O health
+  do painel confirma a resposta da API e do banco, enquanto as verificações
+  de implantação dependem da sessão SSH.
 - Habilite o DANFSe local em etapa aprovada separadamente, com licença das
   três faces para instalação no ambiente de execução e incorporação no PDF.
   Confira as permissões de incorporação e subsetting dos TTFs licenciados.
@@ -95,6 +100,10 @@ O [relatório de implantação](../../../docs/FISCAL-NFSE-DEPLOY-01.md)
 registra 38 XMLs íntegros, o schema, os backups e o restabelecimento da fila.
 A [implantação da prévia HTML](../../../docs/FISCAL-NFSE-VISUAL-DEPLOY.md)
 registra o commit `6103878`, a correção do cache e o smoke pós-deploy.
+A pesquisa por número, chave, paciente e período entrou em produção no
+commit `bbfc243`. O relatório em
+`~/Documentos/Relatorios-IA/FISCAL-NFSE-SEARCH-DEPLOY.md` registra a
+paginação, as verificações nos dois proxies e o DANFSe desligado.
 
 [Documentação de produção](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual) · [NT 008 v1.02](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20260714-v1-02.pdf) · [Relatório e implantação](../../../docs/FISCAL-NFSE-DOCUMENTOS.md)
 

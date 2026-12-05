@@ -79,6 +79,90 @@ class Settings(BaseSettings):
     # Stable HMAC key: rotates neither with Meta credentials nor login sessions.
     whatsapp_identity_key: SecretStr | None = Field(None, validation_alias="WHATSAPP_IDENTITY_KEY")
 
+    # CONNECT-01 — SoproLife Connect (caixa de entrada omnichannel).
+    # Desligado por padrão; nesta fase só existe o modo `simulation`, em
+    # memória de processo e recusado quando env=prod. Independente do
+    # receptor WhatsApp acima, que continua com seu próprio portão.
+    connect_omnichannel_lab: bool = False
+    # CONNECT-INTEGRATION-03 — painel operacional do laboratório Pix (09-C). Banco
+    # PRÓPRIO `pix_lab_*` em loopback (nunca o banco do núcleo), chave HMAC do PSP
+    # simulado e workers. Tudo desligado por padrão e recusado em prod.
+    connect_pix_lab: bool = False
+    pix_lab_database_url: SecretStr | None = None
+    pix_lab_signing_key: SecretStr | None = None
+    pix_lab_workers: bool = False
+    connect_enabled: bool = False
+    # CONNECT-UX-FINAL — prévia da última mensagem na FILA (decisão do controlador; desligada por
+    # padrão). Mesmo ligada, some em conversa bloqueada, sensível (urgência, clínica, instrução
+    # suspeita), mídia, conteúdo expirado/eliminado; sequências longas de dígitos são mascaradas.
+    connect_inbox_preview: bool = False
+    connect_mode: Literal["simulation"] = "simulation"
+    connect_sim_secret: SecretStr | None = None
+    connect_identity_key: SecretStr | None = None
+    # CONNECT-02-A — persistência. `database` grava nas tabelas connect_*
+    # (PostgreSQL isolado; SQLite só em teste) com conteúdo cifrado por
+    # AES-256-GCM. `memory` mantém a simulação de processo (demonstração).
+    # As chaves de conteúdo (`v1:<base64 32 bytes>,v2:...`) ficam fora do Git
+    # e do banco, e são independentes das chaves HMAC acima.
+    connect_persistence: Literal["database", "memory"] = "database"
+    connect_content_keys: SecretStr | None = None
+    connect_content_key_active: str | None = None
+    connect_content_retention_hours: int = Field(24, ge=1, le=24 * 30)
+    connect_metadata_retention_days: int = Field(30, ge=1, le=365)
+    connect_receipt_retention_days: int = Field(30, ge=14, le=365)
+    # CONNECT-02-C — despachante do outbox dentro do processo da API (só
+    # simulação, nunca em prod; padrão desligado). A CLI `connect despachar`
+    # faz o mesmo trabalho fora do processo.
+    connect_outbox_worker: bool = False
+    connect_outbox_poll_seconds: float = Field(2.0, ge=0.5, le=60)
+    # CONNECT-03-A — WhatsApp Cloud API. Só `simulated` é autorizada neste build
+    # (activation.py recusa as demais); a ponte para o funil/CRM existentes só
+    # liga com o MESMO número do receptor legado.
+    connect_whatsapp_cloud_stage: Literal["simulated", "meta_test_number", "pilot_business_7192",
+                                          "production_1775"] = "simulated"
+    connect_funnel_bridge: bool = False
+    connect_rc_controls: bool = False
+    connect_rc_external_callbacks: bool = False
+    connect_cloud_pilot_waba_id: str | None = None
+    connect_cloud_pilot_phone_number_id: str | None = None
+    connect_cloud_pilot_display_phone: SecretStr | None = None
+    connect_cloud_pilot_recipients: SecretStr | None = None
+    connect_cloud_template_registry: Path | None = None
+    # CONNECT-03-B — transporte real (cliente HTTP da Graph) e número de TESTE
+    # da Meta. Desligado: `simulated`. Mesmo com `graph_http`, a etapa
+    # `meta_test_number` é recusada enquanto activation.AUTHORIZED_UP_TO não a
+    # liberar. Segredos só em m15.env (SecretStr); nunca em Git, argv, log ou tela.
+    connect_cloud_transport: Literal["simulated", "graph_http"] = "simulated"
+    connect_cloud_test_tenant: Literal["soprolife", "eeglife"] = "soprolife"
+    connect_cloud_test_waba_id: str | None = None
+    connect_cloud_test_phone_number_id: str | None = None
+    connect_cloud_test_display_phone: str | None = None
+    connect_cloud_app_secret: SecretStr | None = None
+    connect_cloud_verify_token: SecretStr | None = None
+    connect_cloud_access_token: SecretStr | None = None
+    connect_cloud_test_recipients: SecretStr | None = None
+    # CONNECT-05-B — de onde saem os rascunhos da Soprana no atendimento:
+    # `fixture` (base fixa da 02-C, padrão) ou `published` (base PUBLICADA da
+    # Soprana Intelligence + fatos verificados; só com persistência database).
+    connect_soprana_kb_source: Literal["fixture", "published"] = "fixture"
+    connect_soprana_autonomy: bool = False
+    # CONNECT-05-D — redação assistida por LLM, SEMPRE como rascunho para aprovação
+    # humana, fundamentada só na base publicada. `off` (padrão) = texto literal da
+    # base. `mock` = provedor determinístico de teste (recusado em prod). `local`
+    # (servidor no próprio host) e `external` ficam PREPARADOS e bloqueados até
+    # etapa autorizada (ver app/connect/llm.py: LLM_AUTHORIZED).
+    connect_soprana_llm_provider: Literal["off", "mock", "local", "external"] = "off"
+    connect_soprana_llm_max_output_tokens: int = Field(default=400, ge=50, le=2000)
+    connect_soprana_llm_max_input_tokens: int = Field(default=4000, ge=500, le=20000)
+    connect_soprana_llm_daily_tokens: int = Field(default=200000, ge=0, le=10_000_000)
+    connect_soprana_llm_context_turns: int = Field(default=6, ge=0, le=20)
+    connect_soprana_llm_timeout_seconds: float = Field(default=20.0, ge=1.0, le=60.0)
+    connect_soprana_llm_local_url: str = "http://127.0.0.1:11434"
+    connect_soprana_llm_local_model: str = ""
+    connect_soprana_llm_external_model: str = "claude-opus-5-5"
+    connect_soprana_llm_external_effort: Literal["low", "medium", "high"] = "low"
+    connect_soprana_llm_external_api_key: SecretStr | None = None
+
     # Fiscal foundation: only the in-process mock has an implementation.
     nfse_enabled: bool = False
     nfse_environment: Literal["mock", "restricted", "production"] = "mock"
@@ -583,6 +667,31 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _regras_de_prod(self) -> "Settings":
+        if self.connect_soprana_autonomy and (
+            self.env != "dev" or not self.connect_enabled or self.connect_persistence != "database"
+            or self.connect_soprana_kb_source != "published"
+            or self.connect_whatsapp_cloud_stage != "simulated" or self.connect_cloud_transport != "simulated"
+            or self.connect_rc_external_callbacks or not self.connect_outbox_worker
+            or self.connect_outbox_poll_seconds > 5
+        ):
+            raise ValueError("Autonomia Soprana exige simulação em banco, base publicada e outbox ativo.")
+        if (self.connect_pix_lab or self.pix_lab_workers) and (
+            self.env == "prod" or not self.pix_lab_database_url or not self.pix_lab_signing_key
+            or len(self.pix_lab_signing_key.get_secret_value().encode()) < 32
+        ):
+            raise ValueError("Pix lab exige ambiente não produtivo, banco pix_lab_* e chave de laboratório.")
+        if self.connect_omnichannel_lab and (
+            self.env == "prod" or self.connect_cloud_transport != "simulated"
+            or self.connect_persistence != "database"
+        ):
+            raise ValueError("CONNECT-08 exige simulação local com persistência em banco.")
+        if self.connect_rc_controls and (self.env == "prod" or self.connect_persistence != "database"):
+            raise ValueError("Controles do Connect RC exigem banco e ambiente de homologação.")
+        if self.connect_rc_external_callbacks and (
+            not self.connect_rc_controls or self.connect_cloud_transport != "graph_http"
+            or self.connect_whatsapp_cloud_stage not in ("meta_test_number", "pilot_business_7192")
+        ):
+            raise ValueError("Callbacks externos exigem controles do RC e etapa de homologação Graph.")
         if self.env == "prod":
             secret = self.auth_secret or ""
             if len(secret) < MIN_SECRET_LEN or len(set(secret)) < MIN_SECRET_DISTINCT:

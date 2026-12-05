@@ -614,14 +614,16 @@ def test_assets_alterados_tem_cache_busting_atual():
     divergência.
     """
 
-    # O JS da correção técnica já está em 2026102301; CSS e guarda
-    # acompanham esse contrato sem reverter o código respiratório publicado.
+    # O JS subiu para 2026112301 (médico solicitante, b9de1c0) sem o CSS e sem
+    # o pino; CONNECT-03-B sobe o CSS junto e traz o pino, como manda a regra.
     import re
 
     versoes = set(
         re.findall(r"report-workflow\.(?:js|css)\?v=(\d+)", INDEX_HTML)
     )
     assert versoes, "os assets precisam continuar versionados"
-    assert versoes == {"2026102301"}, (
+    # CONNECT-05-C liberou a revisão médica no CSS do shell clínico; CONNECT-05-D
+    # sobe o JS junto e traz o pino, como manda a regra.
+    assert versoes == {"2026112701"}, (
         "JS e CSS têm que subir juntos, na versão desta etapa: " + str(versoes)
     )

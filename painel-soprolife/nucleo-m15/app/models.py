@@ -3940,3 +3940,640 @@ Index("ix_cc_people_name_fts", func.to_tsvector(literal_column("'simple'"), Pers
 Index("ix_cc_partner_name_prefix", func.lower(Partner.nome).label("name_lower"), postgresql_ops={"name_lower": "text_pattern_ops"})
 Index("ix_cc_unit_name_prefix", func.lower(PartnerUnit.nome).label("name_lower"), postgresql_ops={"name_lower": "text_pattern_ops"})
 Index("ix_cc_fiscal_external", FiscalAttempt.external_id)
+
+
+# ----------------------------------------------------------------------------
+# CONNECT-02-A — persistência do SoproLife Connect (simulação, dados sintéticos).
+#
+# Tabelas próprias, separadas do receptor oficial (`whatsapp_*`, w141126wa).
+# Pessoas, contatos, consentimentos, leads e usuários continuam nas tabelas
+# existentes e só são REFERENCIADOS por ID. Conteúdo (texto de mensagem,
+# rascunho e preferência) existe apenas cifrado (AES-GCM, app/connect/crypto.py):
+# `*_ct` nulo significa expirado/eliminado. Toda tabela filha carrega `tenant`
+# e referencia a conversa por FK composta (id, tenant), de modo que o banco
+# recusa uma mensagem da EEGLife pendurada numa conversa da SoproLife.
+# ----------------------------------------------------------------------------
+from sqlalchemy import ForeignKeyConstraint, LargeBinary  # noqa: E402
+
+CONNECT_TENANTS = "tenant IN ('soprolife','eeglife')"
+CONNECT_CHANNELS = "channel IN ('whatsapp','instagram','webchat')"
+CONNECT_STATES = "('new','triage','awaiting_human','human_active','resolved','blocked')"
+CONNECT_IDENTITY = "('unknown','suggested','ambiguous','confirmed')"
+CONNECT_REASONS = ("('urgency_signal','clinical_question','opt_out_requested',"
+                   "'untrusted_instruction_detected','identity_required','human_requested','operator_decision')")
+CONNECT_CONTENT_STATES = "content_state IN ('present','absent','expired','erased')"
+CONNECT_CONTENT_SHAPE = ("(content_state = 'present' AND content_ct IS NOT NULL AND content_nonce IS NOT NULL "
+                         "AND content_key_version IS NOT NULL) OR (content_state <> 'present' AND content_ct IS NULL "
+                         "AND content_nonce IS NULL AND content_key_version IS NULL)")
+
+
+class ConnectConversation(Base):
+    __tablename__ = "connect_conversations"
+    __table_args__ = (
+        UniqueConstraint("tenant", "channel", "account_id", "sender_ref", name="uq_connect_conversation_sender"),
+        UniqueConstraint("id", "tenant", name="uq_connect_conversation_id_tenant"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+        CheckConstraint(f"state IN {CONNECT_STATES}", name="state"),
+        CheckConstraint("priority IN ('normal','urgent')", name="priority"),
+        CheckConstraint(f"identity_status IN {CONNECT_IDENTITY}", name="identity_status"),
+        CheckConstraint(f"observed_status IN {CONNECT_IDENTITY}", name="observed_status"),
+        CheckConstraint(f"handoff_reason IS NULL OR handoff_reason IN {CONNECT_REASONS}", name="handoff_reason"),
+        CheckConstraint("version >= 1", name="version"),
+        CheckConstraint("state <> 'human_active' OR assigned_to IS NOT NULL", name="active_has_owner"),
+        Index("ix_connect_conversations_tenant_state", "tenant", "state"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    account_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    sender_ref: Mapped[str] = mapped_column(String(64), nullable=False)
+    sender_hint: Mapped[str] = mapped_column(String(16), nullable=False)
+    state: Mapped[str] = mapped_column(String(20), nullable=False)
+    priority: Mapped[str] = mapped_column(String(10), nullable=False, default="normal")
+    identity_status: Mapped[str] = mapped_column(String(12), nullable=False, default="unknown")
+    identity_person_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("people.id"))
+    identity_candidates: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    observed_status: Mapped[str] = mapped_column(String(12), nullable=False, default="unknown")
+    observed_person_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("people.id"))
+    observed_candidates: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # IDs técnicos de cadastros existentes, só para validar a confirmação humana.
+    observed_candidate_ids: Mapped[list | None] = mapped_column(JSON)
+    observed_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    assigned_to: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), index=True)
+    handoff_reason: Mapped[str | None] = mapped_column(String(40))
+    flags: Mapped[list | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    first_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_human_reply_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+
+class ConnectEventReceipt(Base):
+    """Recibo mínimo de entrega: deduplicação persistente, sem corpo."""
+
+    __tablename__ = "connect_event_receipts"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+        CheckConstraint("kind IN ('message','echo','status','system')", name="kind"),
+        Index("ix_connect_event_receipts_expires_at", "expires_at"),
+    )
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(20), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ConnectMessage(Base):
+    __tablename__ = "connect_messages"
+    __table_args__ = (
+        ForeignKeyConstraint(["conversation_id", "tenant"],
+                             ["connect_conversations.id", "connect_conversations.tenant"],
+                             name="fk_connect_messages_conversation_tenant", ondelete="CASCADE"),
+        UniqueConstraint("conversation_id", "author_id", "reply_key", name="uq_connect_message_reply_key"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("direction IN ('in','out')", name="direction"),
+        CheckConstraint("content_type IN ('text','image','audio','document','video','sticker','unsupported')",
+                        name="content_type"),
+        CheckConstraint(CONNECT_CONTENT_STATES, name="content_state"),
+        CheckConstraint(CONNECT_CONTENT_SHAPE, name="content_shape"),
+        CheckConstraint("direction = 'out' OR (author_id IS NULL AND reply_key IS NULL)", name="inbound_has_no_author"),
+        Index("ix_connect_messages_conversation_at", "conversation_id", "at"),
+        Index("ix_connect_messages_expires_present", "expires_at", "content_state"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    direction: Mapped[str] = mapped_column(String(3), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(12), nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    author_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    provider_ref: Mapped[str | None] = mapped_column(String(255))
+    reply_key: Mapped[str | None] = mapped_column(String(UUID_LEN))
+    reply_draft_id: Mapped[str | None] = mapped_column(String(UUID_LEN))
+    content_state: Mapped[str] = mapped_column(String(10), nullable=False)
+    content_key_version: Mapped[str | None] = mapped_column(String(8))
+    content_nonce: Mapped[bytes | None] = mapped_column(LargeBinary)
+    content_ct: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+
+class ConnectDraft(Base):
+    __tablename__ = "connect_drafts"
+    __table_args__ = (
+        ForeignKeyConstraint(["conversation_id", "tenant"],
+                             ["connect_conversations.id", "connect_conversations.tenant"],
+                             name="fk_connect_drafts_conversation_tenant", ondelete="CASCADE"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("status IN ('pending_approval','approved','discarded')", name="status"),
+        CheckConstraint(CONNECT_CONTENT_STATES, name="content_state"),
+        CheckConstraint(CONNECT_CONTENT_SHAPE, name="content_shape"),
+        CheckConstraint("status <> 'pending_approval' OR content_state = 'present'", name="pending_has_content"),
+        Index("ix_connect_drafts_conversation", "conversation_id"),
+        Index("ix_connect_drafts_expires_present", "expires_at", "content_state"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    kb_ref: Mapped[str] = mapped_column(String(80), nullable=False)   # entrada@versão da base aprovada
+    # CONNECT-05-C — versões exatas dos fatos usados (`slug@vN`), conferidas no envio.
+    knowledge_facts: Mapped[list | None] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    decided_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    content_state: Mapped[str] = mapped_column(String(10), nullable=False)
+    content_key_version: Mapped[str | None] = mapped_column(String(8))
+    content_nonce: Mapped[bytes | None] = mapped_column(LargeBinary)
+    content_ct: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+
+class ConnectPreference(Base):
+    """Preferência operacional por contato: chave e valor de catálogo fechado, cifrado."""
+
+    __tablename__ = "connect_preferences"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("pref_key IN ('canal_preferido','melhor_horario','unidade_preferida','idioma')",
+                        name="pref_key"),
+        Index("ix_connect_preferences_expires_at", "expires_at"),
+    )
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    sender_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    pref_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value_key_version: Mapped[str] = mapped_column(String(8), nullable=False)
+    value_nonce: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    value_ct: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ConnectSuppression(Base):
+    """Bloqueio por remetente/conta (opt-out). Sem corpo; sobrevive a eliminação e expurgo."""
+
+    __tablename__ = "connect_suppressions"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+        CheckConstraint("reason IN ('opt_out_requested')", name="reason"),
+    )
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(20), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sender_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    reason: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ConnectErasure(Base):
+    """Lápide de eliminação por remetente: impede o conteúdo de reaparecer.
+
+    Qualquer conteúdo com instante <= `erased_at` daquele remetente é tratado
+    como eliminado — inclusive reentrega atrasada e linha trazida de volta por
+    restauração de backup (`reapply_erasures`).
+    """
+
+    __tablename__ = "connect_erasures"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+    )
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(20), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sender_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    erased_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    erased_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+
+
+# CONNECT-02-C — outbox transacional e marcas de leitura do Connect.
+CONNECT_OUTBOX_STATES = "('queued','sending','retry_wait','sent','failed','uncertain','cancelled')"
+CONNECT_PROVIDER_STATUS = "('accepted','sent','delivered','read','failed')"
+
+
+class ConnectOutbox(Base):
+    """Entrega com autorização humana ou de autonomia simulada. Sem texto: o conteúdo é o da
+    mensagem (cifrado em `connect_messages`). `id` é a chave de idempotência
+    enviada ao provedor; `message_id` é único, então uma mensagem tem no máximo
+    uma entrega."""
+
+    __tablename__ = "connect_outbox"
+    __table_args__ = (
+        ForeignKeyConstraint(["conversation_id", "tenant"],
+                             ["connect_conversations.id", "connect_conversations.tenant"],
+                             name="fk_connect_outbox_conversation_tenant", ondelete="CASCADE"),
+        UniqueConstraint("message_id", name="uq_connect_outbox_message"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(f"state IN {CONNECT_OUTBOX_STATES}", name="state"),
+        CheckConstraint("attempts >= 0 AND reconcile_attempts >= 0", name="attempts"),
+        CheckConstraint("state <> 'sending' OR lease_until IS NOT NULL", name="sending_has_lease"),
+        CheckConstraint("state <> 'sent' OR provider_ref IS NOT NULL", name="sent_has_ref"),
+        CheckConstraint(f"provider_status IS NULL OR provider_status IN {CONNECT_PROVIDER_STATUS}",
+                        name="provider_status"),
+        CheckConstraint("(author_id IS NULL) = (autonomy IS NOT NULL) "
+                        "AND (autonomy IS NULL OR template_ref IS NULL)", name="authorization"),
+        Index("ix_connect_outbox_due", "state", "next_attempt_at"),
+        Index("ix_connect_outbox_conversation", "conversation_id"),
+        Index("ix_connect_outbox_provider_ref", "provider_ref"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    conversation_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+    message_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+    author_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    autonomy: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    state: Mapped[str] = mapped_column(String(12), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reconcile_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(40))
+    provider_ref: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # CONNECT-03-A — status do provedor (webhooks) e modelo aprovado usado.
+    provider_status: Mapped[str | None] = mapped_column(String(10))
+    provider_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    provider_error: Mapped[str | None] = mapped_column(String(40))
+    template_ref: Mapped[str | None] = mapped_column(String(60))
+
+
+class ConnectChannelAddress(Base):
+    """CONNECT-03-A — endereço de resposta do contato no canal (BSUID ou telefone), CIFRADO.
+
+    Necessário para responder pela Cloud API sem guardar o identificador em
+    claro. AAD = marca + "address" + canal:conta:remetente. Expira; eliminação e
+    opt-out apagam a linha.
+    """
+
+    __tablename__ = "connect_channel_addresses"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+        CheckConstraint("kind IN ('phone','bsuid')", name="kind"),
+        Index("ix_connect_channel_addresses_expires_at", "expires_at"),
+    )
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(20), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sender_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    key_version: Mapped[str] = mapped_column(String(8), nullable=False)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ConnectChannelControl(Base):
+    """Modo operacional persistente para uma conta conhecida do Connect."""
+
+    __tablename__ = "connect_channel_controls"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+        CheckConstraint("mode IN ('active','inbound_only','paused')", name="mode"),
+    )
+
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(12), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(12), nullable=False)
+
+
+class ConnectChannelQuota(Base):
+    """Cota efêmera de uma conta/origem ou destinatário pseudonimizado."""
+
+    __tablename__ = "connect_channel_quota"
+    __table_args__ = (
+        CheckConstraint("used > 0", name="positive"),
+        Index("ix_connect_channel_quota_expires", "expires"),
+    )
+
+    bucket: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class ConnectAutonomyPolicy(Base):
+    """Configuração revisada por marca e canal. Sem texto de conversas."""
+
+    __tablename__ = "connect_autonomy_policy"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(CONNECT_CHANNELS, name="channel"),
+    )
+
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(12), primary_key=True)
+    revision: Mapped[str] = mapped_column(String(32), nullable=False)
+    policy: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class ConnectPendingStatus(Base):
+    """CONNECT-03-B — status do provedor que ainda não casou com nenhuma entrega.
+
+    Sem conteúdo e sem telefone: só WAMID, status, instante, correlação e
+    código de erro. Aplicado quando a entrega ganha o WAMID; expira sozinho.
+    """
+
+    __tablename__ = "connect_pending_statuses"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("status IN ('sent','delivered','read','failed')", name="status"),
+        Index("ix_connect_pending_statuses_expires_at", "expires_at"),
+        Index("ix_connect_pending_statuses_correlation", "correlation"),
+    )
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    provider_ref: Mapped[str] = mapped_column(String(255), primary_key=True)
+    status: Mapped[str] = mapped_column(String(10), primary_key=True)
+    status_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    correlation: Mapped[str | None] = mapped_column(String(36))
+    error_code: Mapped[str | None] = mapped_column(String(12))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ConnectReadMark(Base):
+    """Até onde cada atendente leu cada conversa (indicador de não lidas)."""
+
+    __tablename__ = "connect_read_marks"
+    __table_args__ = (
+        ForeignKeyConstraint(["conversation_id", "tenant"],
+                             ["connect_conversations.id", "connect_conversations.tenant"],
+                             name="fk_connect_read_marks_conversation_tenant", ondelete="CASCADE"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+    )
+    conversation_id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id", ondelete="CASCADE"),
+                                         primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# ----------------------------------------------------------------------------
+# CONNECT-05-A — Soprana Intelligence: base de conhecimento versionada,
+# persona por marca e retornos humanos. Conteúdo INSTITUCIONAL (nunca dado de
+# paciente); preço, horário e endereço nunca são texto livre aqui.
+# ----------------------------------------------------------------------------
+SOPRANA_CATEGORIES = ("('servicos','exames','preparo','unidades','horarios','precos','pagamentos',"
+                      "'telemedicina','faq')")
+SOPRANA_STATES = "('draft','approved','published','archived')"
+
+
+class SopranaArticle(Base):
+    __tablename__ = "soprana_articles"
+    __table_args__ = (
+        UniqueConstraint("tenant", "slug", name="uq_soprana_articles_tenant_slug"),
+        UniqueConstraint("id", "tenant", name="uq_soprana_articles_id_tenant"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(f"category IN {SOPRANA_CATEGORIES}", name="category"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    category: Mapped[str] = mapped_column(String(20), nullable=False)
+    slug: Mapped[str] = mapped_column(String(60), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SopranaArticleVersion(Base):
+    """Uma versão de artigo. Publicada = a única que a Soprana usa (e só dentro da validade)."""
+
+    __tablename__ = "soprana_article_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(["article_id", "tenant"], ["soprana_articles.id", "soprana_articles.tenant"],
+                             name="fk_soprana_versions_article_tenant", ondelete="CASCADE"),
+        UniqueConstraint("article_id", "version", name="uq_soprana_article_versions_article_id"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(f"state IN {SOPRANA_STATES}", name="state"),
+        CheckConstraint("version >= 1", name="version"),
+        CheckConstraint("valid_until IS NULL OR valid_from IS NULL OR valid_until >= valid_from", name="validity"),
+        CheckConstraint("state NOT IN ('approved','published') OR (approved_by IS NOT NULL AND approved_by <> author_id)",
+                        name="four_eyes"),
+        CheckConstraint("state <> 'published' OR published_by IS NOT NULL", name="published_has_actor"),
+        Index("ix_soprana_versions_one_published", "article_id", unique=True,
+              postgresql_where=text("state = 'published'"), sqlite_where=text("state = 'published'")),
+        Index("ix_soprana_article_versions_tenant_state", "tenant", "state"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    article_id: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    keywords: Mapped[list | None] = mapped_column(JSON)
+    source: Mapped[str] = mapped_column(String(200), nullable=False)
+    canonical_ref: Mapped[str | None] = mapped_column(String(40))
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_until: Mapped[date | None] = mapped_column(Date)
+    change_note: Mapped[str | None] = mapped_column(String(200))
+    author_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # CONNECT-05-B — fatos verificados ligados (por slug); renderizados por código, nunca copiados.
+    fact_slugs: Mapped[list | None] = mapped_column(JSON)
+    from_proposal_id: Mapped[str | None] = mapped_column(String(UUID_LEN))   # CONNECT-05-C — derivado de proposta
+
+
+class SopranaPersona(Base):
+    """Personalidade e limites da Soprana por marca, versionada com o mesmo fluxo."""
+
+    __tablename__ = "soprana_personas"
+    __table_args__ = (
+        UniqueConstraint("tenant", "version", name="uq_soprana_personas_tenant"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(f"state IN {SOPRANA_STATES}", name="state"),
+        CheckConstraint("state NOT IN ('approved','published') OR (approved_by IS NOT NULL AND approved_by <> author_id)",
+                        name="four_eyes"),
+        Index("ix_soprana_personas_one_published", "tenant", unique=True,
+              postgresql_where=text("state = 'published'"), sqlite_where=text("state = 'published'")),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(40), nullable=False)
+    tone: Mapped[str] = mapped_column(String(200), nullable=False)
+    greeting: Mapped[str | None] = mapped_column(String(300))
+    closing: Mapped[str | None] = mapped_column(String(300))
+    extra_limits: Mapped[list | None] = mapped_column(JSON)
+    max_answer_chars: Mapped[int] = mapped_column(Integer, nullable=False)
+    change_note: Mapped[str | None] = mapped_column(String(200))
+    author_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SopranaFeedback(Base):
+    """Retorno humano para aprendizado FUTURO. Nunca aplicado sozinho; nunca conteúdo de paciente."""
+
+    __tablename__ = "soprana_feedback"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("kind IN ('correction','missing_answer','outdated','wrong_category')", name="kind"),
+        CheckConstraint("status IN ('new','accepted','rejected')", name="status"),
+        CheckConstraint("status = 'new' OR (reviewed_by IS NOT NULL AND reviewed_by <> created_by)",
+                        name="reviewed_by_other"),
+        Index("ix_soprana_feedback_tenant_status", "tenant", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    article_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("soprana_articles.id",
+                                                                                 ondelete="SET NULL"))
+    article_version: Mapped[int | None] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    note: Mapped[str] = mapped_column(String(600), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reviewed_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resulting_version_id: Mapped[str | None] = mapped_column(String(UUID_LEN))
+
+
+# CONNECT-05-B — fatos VERIFICADOS e aprovados (preço, horário, unidade/endereço,
+# pagamento). Valor sempre estruturado (nunca texto livre); unidade e endereço
+# vêm AO VIVO do cadastro existente `partner_units`; formas de pagamento usam o
+# vocabulário do atendimento. Mesmo fluxo de quatro olhos da base.
+SOPRANA_FACT_KINDS = "('preco','horario','unidade','pagamento')"
+
+
+class SopranaFact(Base):
+    __tablename__ = "soprana_facts"
+    __table_args__ = (
+        UniqueConstraint("tenant", "slug", "version", name="uq_soprana_facts_tenant"),
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint(f"kind IN {SOPRANA_FACT_KINDS}", name="kind"),
+        CheckConstraint(f"state IN {SOPRANA_STATES}", name="state"),
+        CheckConstraint("version >= 1", name="version"),
+        CheckConstraint("valid_until IS NULL OR valid_from IS NULL OR valid_until >= valid_from", name="validity"),
+        CheckConstraint("state NOT IN ('approved','published') OR (approved_by IS NOT NULL AND approved_by <> author_id)",
+                        name="four_eyes"),
+        CheckConstraint("kind <> 'preco' OR (amount IS NOT NULL AND amount > 0 AND service_ref IS NOT NULL)",
+                        name="price_shape"),
+        CheckConstraint("kind <> 'unidade' OR partner_unit_id IS NOT NULL", name="unit_shape"),
+        CheckConstraint("kind <> 'horario' OR schedule IS NOT NULL", name="hours_shape"),
+        CheckConstraint("kind <> 'pagamento' OR payment_methods IS NOT NULL", name="payment_shape"),
+        Index("ix_soprana_facts_one_published", "tenant", "slug", unique=True,
+              postgresql_where=text("state = 'published'"), sqlite_where=text("state = 'published'")),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    slug: Mapped[str] = mapped_column(String(60), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    service_ref: Mapped[str | None] = mapped_column(String(60))
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    partner_unit_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("partner_units.id"))
+    schedule: Mapped[list | None] = mapped_column(JSON)
+    payment_methods: Mapped[list | None] = mapped_column(JSON)
+    note: Mapped[str | None] = mapped_column(String(200))
+    source: Mapped[str] = mapped_column(String(200), nullable=False)
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_until: Mapped[date | None] = mapped_column(Date)
+    change_note: Mapped[str | None] = mapped_column(String(200))
+    author_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SopranaProposal(Base):
+    """Proposta de aprendizado: correção humana → proposta → aprovação (outra pessoa) → nova versão."""
+
+    __tablename__ = "soprana_proposals"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("origin IN ('draft_correction','knowledge_gap','manual')", name="origin"),
+        CheckConstraint("status IN ('pending','approved','rejected','expired')", name="status"),
+        CheckConstraint("status IN ('pending','expired') OR (reviewed_by IS NOT NULL AND reviewed_by <> created_by)",
+                        name="reviewed_by_other"),
+        # CONNECT-05-D — sinal do atendimento nunca tem texto; editorial só enquanto pendente.
+        CheckConstraint("(status = 'pending' AND origin = 'draft_correction' AND title IS NULL AND body IS NULL "
+                        "AND redacted_at IS NULL) OR "
+                        "(status = 'pending' AND origin <> 'draft_correction' AND title IS NOT NULL "
+                        "AND body IS NOT NULL AND redacted_at IS NULL) OR "
+                        "(status <> 'pending' AND title IS NULL AND body IS NULL AND note IS NULL "
+                        "AND redacted_at IS NOT NULL)", name="content_only_while_pending"),
+        CheckConstraint("article_id IS NOT NULL OR (category IS NOT NULL AND slug IS NOT NULL)", name="target"),
+        Index("ix_soprana_proposals_tenant_status", "tenant", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    article_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("soprana_articles.id",
+                                                                                 ondelete="SET NULL"))
+    base_version: Mapped[int | None] = mapped_column(Integer)
+    category: Mapped[str | None] = mapped_column(String(20))
+    slug: Mapped[str | None] = mapped_column(String(60))
+    origin: Mapped[str] = mapped_column(String(20), nullable=False)
+    origin_ref: Mapped[str | None] = mapped_column(String(80))      # ex.: "kb:valores@2" — nunca conversa/paciente
+    # CONNECT-05-C — conteúdo só existe enquanto pendente; decisão ou expiração apaga.
+    title: Mapped[str | None] = mapped_column(String(120))
+    body: Mapped[str | None] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reviewed_by: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resulting_version_id: Mapped[str | None] = mapped_column(String(UUID_LEN))
+    redacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SopranaLLMUsage(Base):
+    """CONNECT-05-D — consumo da redação assistida por marca/dia/provedor (só contagens)."""
+
+    __tablename__ = "soprana_llm_usage"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("requests >= 0 AND input_tokens >= 0 AND output_tokens >= 0 AND fallbacks >= 0 "
+                        "AND rejected >= 0", name="non_negative"),
+    )
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20), primary_key=True)
+    requests: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    fallbacks: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    rejected: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+class SopranaUnitAuthorization(Base):
+    """CONNECT-05-C — unidade do cadastro existente autorizada EXPLICITAMENTE para uma marca."""
+
+    __tablename__ = "soprana_unit_authorizations"
+    __table_args__ = (CheckConstraint(CONNECT_TENANTS, name="tenant"),)
+    tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
+    partner_unit_id: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("partner_units.id"), primary_key=True)
+    authorized_by: Mapped[str] = mapped_column(String(UUID_LEN), ForeignKey("users.id"), nullable=False)
+    authorized_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

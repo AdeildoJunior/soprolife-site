@@ -9,11 +9,46 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-04 (FISCAL-NFSE-DANFSE-FINAL, candidata local).
+Última atualização em 2026-12-04 (CONNECT-PRODUCTION-SYNC, candidata local).
+
+## Connect sobre a pesquisa fiscal — 04/12/2026
+
+A branch local `codex/connect-production-sync` integra a consolidação
+`cd8f6b7` sobre a produção `bbfc243`. A pesquisa fiscal, a prévia HTML
+com QR, a guarda do XML e o HOTFIX-413 ficam preservados. O DANFSe local
+permanece desabilitado. O proxy é idêntico ao do commit produtivo.
+
+No Alembic, `3de261203nf1` (produção fiscal) e `c291129auto` (candidata
+Connect) partem de `e231126msol` e convergem em `m261204cnxf`. A revisão
+de união só reconcilia o versionamento. Os scripts originais aplicam as
+mudanças de cada ramo. Preserve essas revisões ao integrar trabalhos futuros.
+Em reversão operacional, desligue o Connect e volte ao código de `bbfc243`
+com o schema preservado. O downgrade pode recusar perda de evidência fiscal
+ou do Connect. Em restore do Connect, reaplique o livro de eliminações
+antes de liberar acesso.
+
+WhatsApp Cloud, Instagram, chat real, Pix real, callbacks externos e LLM
+real continuam bloqueados. Mantenha `M15_CONNECT_ENABLED=false`,
+`M15_CONNECT_RC_EXTERNAL_CALLBACKS=false` e `M15_NFSE_DANFSE_ENABLED=false`.
+As branches posteriores de conhecimento, copiloto, ferramentas, histórico e
+privacidade ficam fora desta candidata. A PRIVACY-03 permanece na worktree
+do Claude. Relatório em `~/Documentos/Relatorios-IA/SOPROLIFE_CONNECT_CODEX.md`.
+
+## Pesquisa fiscal em produção — 04/12/2026
+
+A VPS e `origin/painel-soprolife-v01` estão em
+`bbfc243deea75963a1111fda81a9a20e8cddc3b7` após fast-forward sobre
+`6103878`. A pesquisa por número, chave, paciente e período retornou os
+38 documentos em páginas de 25 e 13 na API e nos proxies loopback e Tailnet.
+Cache privado, RBAC, prévia HTML, QR e XML com SHA-256 foram confirmados.
+O DANFSe local segue desligado e respondeu HTTP 503 nos dois modos.
+Schema `3de261203nf1`, HOTFIX-413, acervo, worker e timer preservados.
+Os contadores fiscais conferiram com o backup pré-janela. Relatório em
+`~/Documentos/Relatorios-IA/FISCAL-NFSE-SEARCH-DEPLOY.md`.
 
 ## DANFSe e pesquisa de notas arquivadas
 
-A candidata sobre `6103878` adiciona pesquisa local por número, chave,
+A versão em produção inclui pesquisa local por número, chave,
 paciente vinculado e data de emissão do XML. Os resultados são paginados.
 A trilha registra a contagem e mantém fora dela os filtros informados.
 O gerador `nt008-1.02-r1` usa SHA-256, chave e ambiente do original,
@@ -29,7 +64,7 @@ Preflight, licenciamento e contrato futuro de envio autorizado em
 
 ## Visualização informativa da NFS-e em produção — 04/12/2026
 
-A VPS e `origin/painel-soprolife-v01` estão em
+A visualização informativa foi implantada inicialmente em
 `6103878ce5ca6927c2dd37ff2425cf4681b136ab`. O botão **Visualizar nota**
 abre a prévia HTML para gestor/admin a partir do XML arquivado. Prestador,
 tomador, serviço, valores, tributos, situação, chave e QR são montados sob
@@ -113,6 +148,10 @@ O checkout produtivo foi deixado com essa alteração local sobre `77c8a5f`.
 Painel e health retornaram HTTP 200 pelo Tailscale. Multipart sintético acima
 de 1 MiB sem credenciais chegou à autenticação e recebeu HTTP 401.
 
+**Incorporado à candidata CONNECT-RC-02** (`claude/connect-rc-02`) por cherry-pick
+`-x` de `3fdb225` e `77c50fb`, sobre `c7e1a9b`; preservação permanente no
+invariante 17 (§13) e na regressão de rota exata do proxy.
+
 **Integração do Connect e próximo deploy.** Trazer o commit do hotfix para
 a candidata com merge ou cherry-pick, rodar
 `python3 painel-soprolife/scripts/test_command_center_m15_proxy.py` e
@@ -134,6 +173,172 @@ Confirmar painel e health HTTP 200 pelo Tailscale. Se já houver mudanças
 posteriores no proxy, preparar a reversão apenas do hotfix sobre a versão
 em uso antes de qualquer restauração. Procedimento de liberação na
 [skill de deploy da VPS](../.claude/skills/soprolife-vps-deploy-safe/SKILL.md).
+
+## Regra permanente de testes e economia (CONNECT-CONSOLIDATION-FINAL)
+- Rodar SOMENTE os testes diretamente afetados pela mudança.
+- Conferir a coleta antes de executar (`pytest --collect-only -q <arquivos>`): nenhum diretório solto.
+- PROIBIDO executar a suíte completa sem autorização explícita do usuário.
+- Não repetir testes já aprovados na mesma entrega.
+- Toda execução com limite de duração (`timeout`) e progresso gravado em arquivo, para detectar travamento.
+- Evitar consultas repetitivas, documentação redundante e desperdício de tokens.
+
+## SoproLife Connect — estado vigente (30/11/2026, CONNECT-CONSOLIDATION-FINAL)
+
+A candidata local `codex/connect-rc-final` parte de `d9aa12d` e integra
+EXTERNAL-READINESS (`b4b87fc`, incorporado como `436966e`). O índice de
+evidências, os impedimentos e os portões para a próxima janela autorizada
+estão em [CONNECT_RC_FINAL_READINESS.md](CONNECT_RC_FINAL_READINESS.md).
+No rollback do primeiro release, o bundle equivalente à produção inclui
+o proxy de `3fdb225`. Fechar primeiro por flag, manter o schema aditivo e
+reaplicar o livro de eliminações antes de reabrir após restore.
+
+Branch de trabalho `claude/connect-integration-02` (Claude 01→05-E integrado
+com o Codex 03-H/H2, 07-A, 08-A/08-B). **Tudo simulado e desligado:**
+`M15_CONNECT_ENABLED=false` (rotas `/connect/*` 404 e recusa com
+`M15_ENV=prod`), transporte Graph inalcançável
+(`activation.AUTHORIZED_UP_TO="simulated"`), LLM `off`
+(`LLM_AUTHORIZED={"mock"}`), laboratórios omnicanal/comercial desligados,
+histórico de coexistência offline. A revisão `c291129auto` é a ponta do ramo
+Connect antes da união `m261204cnxf`. Esquemas
+de laboratório (`omni_*`, `connect_commercial_*`) fora do Alembic. Contrato
+completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
+(§3A–§3L). Skill: `soprolife-connect`.
+
+- **Núcleo** (`nucleo-m15/app/connect/`): contrato canônico, adaptadores
+  (simulado, Cloud API com transporte simulado, Direct/chat de laboratório),
+  motor com estados, handoff, identidade só por ato humano (telefone
+  compartilhado ⇒ candidato explícito), saída por humano atribuído por padrão.
+  A [autonomia restrita](CONNECT_SOPRANA_AUTONOMY.md) é opcional no laboratório
+  PostgreSQL, com política por marca/canal/intenção, revisão da fonte no
+  transporte e pausa própria. Portões reais seguem fechados.
+  Receptor `/integrations/whatsapp/*` (`w141126wa`) intocado.
+- **Homologação da Soprana:** [laboratório interativo independente](CONNECT_SOPRANA_HOMOLOGATION.md)
+  em loopback com banco efêmero e relógio sintético. Catálogos por marca
+  entram em rascunho. Revisão e publicação canônicas valem apenas para o
+  laboratório, que demonstra sequência de turnos, urgência e atendimento
+  humano sem carregar o painel.
+- **Persistência:** tabelas `connect_*`, conteúdo só cifrado (AES-256-GCM,
+  AAD marca/classe/id), supressões e lápides permanentes, expurgo, rotação e
+  reaplicação de eliminações após restauração (`app.cli connect`).
+- **Outbox:** resposta e entrega na mesma transação, `Idempotency-Key`,
+  envio sob lease fora da transação, incerto ⇒ consulta ou humano (nunca
+  reenvio cego). WAMID/`biz_opaque_callback_data`, status fora de ordem,
+  janela de 24 h e modelos aprovados.
+- **Caixa** (`#connect`): fila unificada WhatsApp/Instagram/chat, marcas
+  isoladas, consentimento e bloqueios visíveis, atualização por carimbo.
+- **Soprana Intelligence** (`#soprana`): base versionada por marca com quatro
+  olhos; gestor aprova SÓ conteúdo operacional estruturado (corpo, título e
+  palavras-chave de listas fechadas); todo o resto exige papel `medico`.
+  Fatos verificados (preço, horário, unidade autorizada por marca,
+  pagamento) renderizados pelo sistema. Atendimento envia só SINAL sem texto;
+  proposta editorial (gestor, com atestado) só sobre a versão publicada viva;
+  trava editorial do artigo em toda decisão. Revisão médica no shell clínico
+  (`/clinical-queue`).
+- **Rascunhos da base:** triagem fixa e ELEGIBILIDADE (supressão, lápide,
+  validade, janela, estado, política de contato) antes de qualquer consulta.
+  Com LLM, o provedor só recebe conhecimento autorizado e termos da pergunta
+  presentes na base (sem mensagem, sem histórico) e só devolve uma SELEÇÃO de
+  trechos/fatos; o texto é renderizado deterministicamente. Revalidação por
+  re-renderização do conteúdo vivo antes de enfileirar e no transporte (base
+  travada FOR SHARE durante o envio). Orçamento por marca com reserva
+  atômica; consumo registrado também em falha e fora da transação do
+  atendimento.
+- **Comercial (07-A, laboratório):** CRM, lead, agenda (espirometria/EEG) e
+  follow-up canônicos; textos institucionais fixos revisados; sem disparo.
+- **Agenda integrada (07-B):** guarda ÚNICA `services/agenda_guard.py` em todo
+  caminho que cria/move reserva pendente (funil AGENDADO/REMARCADO, cadastro e
+  edição de espirometria, atendimento composto, exame EEG e remarcação EEG — e o
+  Connect por delegação). Trava a agenda da PESSOA antes do lead/exame (ordem
+  única); recusa 2ª reserva pendente da mesma pessoa no mesmo dia
+  (espirometria) ou horário (EEG); outra pessoa, outro dia/horário,
+  espirometria+EEG no mesmo dia, cancelada e realização seguem livres.
+- **Heurísticas não são garantia:** guardas de PII e de conteúdo são
+  defesa em profundidade; a garantia vem da construção (sinal sem texto,
+  seleção sem texto livre, revisão humana, provedores reais bloqueados).
+- **Portão de transporte (SECURITY-01):** todo envio reconfere, numa
+  transação própria, conversa (FOR UPDATE) → pessoa/vínculo (FOR SHARE) e, no
+  rascunho da base, artigos/fatos/unidades/persona (FOR SHARE + trava
+  consultiva da persona), e SEGURA as travas até o adaptador voltar.
+  Revogação, opt-out, eliminação, não-contatar e troca de persona feitas antes
+  cancelam; feitas durante ESPERAM e valem para o próximo envio (o que já está
+  no transporte sai). Espera de trava ≤ 3 s (senão retry sem enviar); sessão
+  derrubada pelo servidor após 15 s ocioso em transação. Novo consentimento
+  trava a pessoa FOR UPDATE.
+- **Ordem única de travas da agenda:** conversa → pessoa → lead → exames →
+  sequência de códigos (sempre por último; `agenda_guard.LOCK_ORDER`).
+- **LLM (SECURITY-01):** o provedor recebe só identificadores (ref, categoria,
+  termos do vocabulário fechado `CONTROLLED_TERMS`, id e tipo de fato) e
+  instruções fixas sem persona; reserva = teto verificável (bytes da entrada
+  + saída máxima); consumo acima do teto fecha o dia da marca.
+- **Pix de laboratório (09-C + INTEGRATION-03):** `app/pix_lab/`, banco
+  PRÓPRIO `pix_lab_*` em loopback, PSP simulado, QR "NÃO PAGÁVEL", receitas
+  `lab_fin_*`. Aprovação por outra pessoa sobre snapshot; txid estável; baixa em
+  `FinancialEntry` só na mesma transação do inbox. Painel no Núcleo
+  (`M15_CONNECT_PIX_LAB`, fora de prod): exceções derivadas do estado e decididas
+  por gestor que não preparou, com motivo fechado (`pix_lab_resolutions`, uma por
+  item); baixa manual só para valor exato. Workers com um executor por vez
+  (advisory lock), interruptor persistido (nasce pausado), orçamento por ciclo e
+  CLI `python -m app.pix_lab.worker` (`M15_PIX_LAB_WORKERS`). Nenhum PSP real.
+  SECURITY-02: a emissão revalida a receita sob trava até o aceite simulado
+  (`_authorize_issue`, lease conferido); obrigação divergente ⇒ `review`
+  (`canonical_obligation_mismatch`) sem QR, copia e cola ou aviso; o worker
+  retoma eventos `waiting_provider` só quando o PSP já confirmou.
+- **MCP local (10-B + SECURITY-02):** `app/mcp_local`, stdio, somente leitura
+  (health, métricas agregadas, fatos publicados); recusa tenant ausente ou
+  divergente; fato só sai se aprovado no catálogo local (`public_facts.py`,
+  marca + versão + texto exato) E publicado na Soprana. Catálogo começa vazio.
+  Não implantado.
+- **Validação conjunta (INTEGRATION-04):** `tests/test_connect_integration_04.py`
+  combina timeout no transporte, perda de trava (sessão derrubada, lease vencido,
+  queda após o aceite), revogação, idempotência e concorrência nos dois lados;
+  o simulador agora descarta a prova de ausência antiga quando o timeout é sem
+  resposta. Status de webhook que chega com o envio no transporte é estacionado
+  sem esperar a trava do portão e reaplicado no `settle` (antes esperava ~15 s). Homologação local 11-A: etapas 0–6 em simulação; 7 (piloto 7192) e
+  8 (produção 1775) continuam bloqueadas.
+- **Monitoramento (RC-01):** `app/connect/monitoring.py` — só agregados por
+  marca: disponibilidade (latência do banco), filas (aguardando humano, urgentes,
+  mais antiga sem resposta), falhas do outbox (vencido parado, falha, incerto,
+  lease vencido, status estacionado vencido), consumo LLM × teto e Pix de
+  laboratório (revisão, incerta, exceções, inbox parado, worker). Alertas com
+  severidade, responsável e ação do runbook; API `GET /connect/monitoring`
+  (gestor; EEGLife com `can_access_eeg`), CLI `python -m app.connect.monitor`
+  (0/1/2) e units `soprolife-connect-monitor.{service,timer}` PREPARADAS, não
+  instaladas. Limiares `M15_CONNECT_ALERT_*`.
+- **RC-SECURITY (Codex, integrado na RC-02):** migration `c281128rcsec`
+  (`connect_channel_controls`, `connect_channel_quota`); modos por conta
+  `active`/`inbound_only`/`paused` (sem linha = pausado) via
+  `POST /connect/rc/channels/{canal}/{conta}` (admin, auditado); cotas
+  distribuídas no PostgreSQL; prova de vida da transação de autorização antes do
+  envio (`send_guard.require_send_lock`); preflight `GET /connect/rc/pilot-7192`.
+  Tudo atrás de `M15_CONNECT_RC_CONTROLS` (homologação).
+- **Saúde operacional (RC-02):** seção do Centro de Comando (gestor/admin,
+  `js/connect-health.js`) sobre `/connect/monitoring`, que agora inclui modo dos
+  canais e entregas adiadas (cota/canal/trava); ensaio de alertas SIMULADOS em
+  `/connect/monitoring/drills` (fora de prod, sem tocar dados).
+- **Ensaios (RC-02):** `tests/test_connect_rc02_drills.py` e
+  `scripts/connect-rc-drill.sh`; rollback para código anterior ao RC-SECURITY
+  ignora a pausa por canal — fechar por flag antes.
+- **Consolidação (CONNECT-CONSOLIDATION-FINAL):** UX-FINAL + autonomia restrita do Codex
+  (`2d6d54f`, head `c291129auto`, só simulação, nasce pausada) + laboratório de homologação
+  (`320b03f`, isolado em loopback). Autoria `soprana_auto` para entrega com autonomia; aba
+  "Autonomia" na Soprana Intelligence (gestor vê, admin configura/pausa).
+- **UX final (CONNECT-UX-FINAL):** menu "Atendimento" (Connect, Soprana); Pix sob Financeiro e
+  Saúde sob o Núcleo; prévia da fila só com `M15_CONNECT_INBOX_PREVIEW` (padrão false; sem texto
+  sensível); autoria por mensagem; busca/vínculo ao CRM; pergunta NEUTRA fixa para telefone
+  compartilhado (`/identity-question`); agenda na conversa pelo funil canônico; ações por
+  estado; celular compacto. Contrato §3S.
+- **Demo móvel (DEMO-MOBILE):** `scripts/connect-demo-mobile.sh start|status|stop`
+  — demo sintética em units de usuário (`soprolife-connect-demo-mobile` + borda
+  `soprolife-connect-demo-edge`), HTTPS só no IP do tailnet (:10443, socat TLS,
+  só pares 100.64.0.0/10, certificado autoassinado por execução), sem root, sem
+  Funnel e sem tocar o Serve :8443; desliga sozinha em 12 h.
+- **Runbook do RC:** `docs/CONNECT_RUNBOOK_RC.md` — preflight, backup e restore
+  (com reaplicação do livro de eliminações), implantação gradual, monitoramento,
+  rollback e desligamento emergencial D1–D6 por flag.
+- **Caixa (RC-01):** indicadores atualizados no lugar (recriar no meio do clique
+  perdia o clique no Firefox — a intermitência do teste de navegador).
+- **Pendências para ativação real:** DPA/LGPD, App Review Meta, SDK oficial
+  `anthropic`, borda HTTPS/limites distribuídos.
 
 ## Home operacional — 21/11/2026
 
@@ -986,6 +1191,7 @@ Skills do repositório (`.claude/skills/`, permanentes — não apagar/renomear)
 | `soprolife-vps-deploy-safe` | Deploy seguro via Tailscale, conferindo estado antes | Deploy na VPS |
 | `soprolife-review-pack` | Pacote de revisão para o GPT em `~/Documents/SoproLife/_REVISOES_GPT` | Ao fechar etapa que vai para revisão externa |
 | `soprolife-ai-orchestrator` | Divisão de papéis entre IAs; nunca duas IAs no mesmo diff | Ao decidir qual IA executa/revisa |
+| `soprolife-connect` | Connect omnichannel: contrato de canais, identidade, Soprana, saída humana, bloqueios Meta | Qualquer mudança em `app/connect/`, `/connect/*`, WhatsApp/Instagram/chat |
 
 Na branch `main` (site) existe também `soprolife-site-html-repair`, para
 reparo estrutural de HTML do site público.
@@ -1015,6 +1221,9 @@ Skills de usuário (`~/.claude/skills/`, fora do repo): `soprolife-router`,
 14. Migrations com downgrade que recusa apagar evidência fiscal; backup antes de upgrade em produção.
 15. Fail-closed: credencial ausente, regra ambígua ou fato mudado ⇒ bloqueio.
 16. Mudança de JS/CSS ⇒ bump de cache-buster.
+17. HOTFIX-413 permanente: no proxy do painel, `POST .../laudos/assinatura-externa/enviar`
+    multipart tem o teto de upload (26 MiB); JSON e demais rotas ficam em 1 MiB. Toda
+    release preserva a regra e roda `test_command_center_m15_proxy.py` (no quality gate).
 
 ## 14. Pendências atuais
 

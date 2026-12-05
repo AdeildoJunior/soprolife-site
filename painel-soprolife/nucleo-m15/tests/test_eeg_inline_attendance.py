@@ -72,13 +72,16 @@ def test_existing_corporate_person_preserves_uuid_pes_consent(client, auth, db):
     enrollment = db.scalar(select(EegEnrollment)); enrollment_id=enrollment.id
     assert enrollment.consentimento_whatsapp == 'desconhecido'
     db.rollback()
-    data.update(idempotency_key='eeg-inline-synthetic-02',consentimento_whatsapp='concedido')
+    # CONNECT-07-B — outra reserva da MESMA pessoa precisa de outro horário (mesmo horário = duplicata).
+    data.update(idempotency_key='eeg-inline-synthetic-02',consentimento_whatsapp='concedido',
+                agendado_para='2026-10-20T11:30:00-03:00')
     assert client.post(API+'/atendimentos',headers=auth(),json=data).status_code == 201
     assert db.get(EegEnrollment,enrollment_id).consentimento_whatsapp == 'concedido'
     assert count(db,EegEnrollment) == 1
     assert count(db,Consent) == 0
     db.rollback()
     data.pop('consentimento_whatsapp'); data['idempotency_key']='eeg-inline-synthetic-03'
+    data['agendado_para']='2026-10-20T12:30:00-03:00'
     assert client.post(API+'/atendimentos',headers=auth(),json=data).status_code == 201
     assert db.get(EegEnrollment,enrollment_id).consentimento_whatsapp == 'concedido'
 

@@ -1,0 +1,51 @@
+{
+  "format": "connect.templates.v1",
+  "_aviso": "Modelos FICTÍCIOS para simulação. Não existem na Meta; aprovação real é feita no WhatsApp Manager e registrada aqui só depois, por humano.",
+  "templates": [
+    {
+      "tenant": "soprolife",
+      "name": "sl_retomar_atendimento",
+      "language": "pt_BR",
+      "category": "utility",
+      "status": "APPROVED",
+      "body": "Olá! Aqui é a equipe SoproLife. Podemos continuar o seu atendimento por aqui? Responda esta mensagem quando puder.",
+      "params": 0
+    },
+    {
+      "tenant": "soprolife",
+      "name": "sl_retorno_contato",
+      "language": "pt_BR",
+      "category": "utility",
+      "status": "APPROVED",
+      "body": "Olá, {{1}}! A equipe SoproLife tentou falar com você. Responda esta mensagem para continuarmos o atendimento.",
+      "params": 1
+    },
+    {
+      "tenant": "soprolife",
+      "name": "sl_promocao_marco",
+      "language": "pt_BR",
+      "category": "marketing",
+      "status": "APPROVED",
+      "body": "Modelo de marketing fictício: nunca usado pelo atendimento.",
+      "params": 0
+    },
+    {
+      "tenant": "soprolife",
+      "name": "sl_lembrete_pendente",
+      "language": "pt_BR",
+      "category": "utility",
+      "status": "PENDING",
+      "body": "Modelo em revisão fictício: não pode ser enviado.",
+      "params": 0
+    },
+    {
+      "tenant": "eeglife",
+      "name": "eeg_retomar_atendimento",
+      "language": "pt_BR",
+      "category": "utility",
+      "status": "APPROVED",
+      "body": "Olá! Aqui é a equipe EEGLife. Podemos continuar o seu atendimento por aqui? Responda esta mensagem quando puder.",
+      "params": 0
+    }
+  ]
+}

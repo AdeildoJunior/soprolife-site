@@ -1576,6 +1576,60 @@ def cmd_reconciliar_laudos(args) -> int:
         db.close()
 
 
+def _connect_store(session):
+    """CONNECT-02-A — repositório SQL do Connect para manutenção (nunca em prod)."""
+    from datetime import timedelta
+    from .config import get_settings
+    from .connect.crypto import keyring_from_settings
+    from .connect.store import SqlStore
+    s = get_settings()
+    if s.env == "prod":
+        raise SystemExit("Connect: manutenção recusada com M15_ENV=prod nesta fase.")
+    return SqlStore(session, keyring_from_settings(s),
+                    receipt_retention=timedelta(days=s.connect_receipt_retention_days),
+                    metadata_retention=timedelta(days=s.connect_metadata_retention_days))
+
+
+def cmd_connect_manutencao(args) -> int:
+    import json as _json
+    from datetime import datetime, timezone
+    from .connect.maintenance import (export_erasure_ledger, purge_expired, reapply_erasures,
+                                      rotate_content_keys)
+    with _session() as session:
+        store = _connect_store(session)
+        if args.connect_cmd == "expurgar":
+            out = purge_expired(store, datetime.now(timezone.utc), batch_size=args.lote)
+        elif args.connect_cmd == "rotacionar-chaves":
+            out = rotate_content_keys(store, batch_size=args.lote)
+        elif args.connect_cmd == "exportar-eliminacoes":
+            ledger = export_erasure_ledger(session)
+            path = pathlib.Path(args.arquivo)
+            path.write_text(_json.dumps(ledger, ensure_ascii=False, indent=1), encoding="utf-8")
+            path.chmod(0o600)
+            out = {"entries": len(ledger["entries"])}
+        else:
+            out = reapply_erasures(store, pathlib.Path(args.arquivo).read_text(encoding="utf-8"))
+    print(_json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+def cmd_connect_despachar(args) -> int:
+    """CONNECT-02-C — uma passada (ou laço) do despachante do outbox. Nunca em prod."""
+    import json as _json
+    import time
+    from .config import get_settings
+    from .connect.worker import make_engine, run_once
+    try:
+        _, bind = make_engine(get_settings())
+    except PermissionError:
+        raise SystemExit("Connect: despachante recusado (desligado ou M15_ENV=prod).") from None
+    while True:
+        print(_json.dumps(run_once(bind, get_sessionmaker(), limit=args.lote), ensure_ascii=False), flush=True)
+        if not args.laco:
+            return 0
+        time.sleep(args.intervalo)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="m15", description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1911,6 +1965,24 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--executar", action="store_true",
                    help="Grava de verdade (sem isso é dry-run)")
     p.set_defaults(func=cmd_corrigir_broncodilatador)
+
+    p = sub.add_parser("connect", help="CONNECT-02-A — manutenção da persistência do Connect (não-prod)")
+    csub = p.add_subparsers(dest="connect_cmd", required=True)
+    for nome, ajuda in (("expurgar", "Retenção: expurga conteúdo, preferências, recibos e conversas vencidas"),
+                        ("rotacionar-chaves", "Recifra o conteúdo com a chave ativa")):
+        cp = csub.add_parser(nome, help=ajuda)
+        cp.add_argument("--lote", type=int, default=500)
+        cp.set_defaults(func=cmd_connect_manutencao)
+    cp = csub.add_parser("despachar", help="CONNECT-02-C — despacha o outbox (simulação; nunca prod)")
+    cp.add_argument("--lote", type=int, default=20)
+    cp.add_argument("--laco", action="store_true", help="Repete até Ctrl-C")
+    cp.add_argument("--intervalo", type=float, default=2.0)
+    cp.set_defaults(func=cmd_connect_despachar)
+    for nome, ajuda in (("exportar-eliminacoes", "Exporta o livro de eliminações (guardar fora do banco)"),
+                        ("reaplicar-eliminacoes", "Após restaurar backup: reaplica eliminações do livro")):
+        cp = csub.add_parser(nome, help=ajuda)
+        cp.add_argument("arquivo")
+        cp.set_defaults(func=cmd_connect_manutencao)
 
     args = parser.parse_args(argv)
     return args.func(args)

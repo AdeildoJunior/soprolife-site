@@ -131,8 +131,18 @@ def test_alembic_graph_fiscal_after_m26_9(tmp_path, monkeypatch):
     # Custos analíticos (0b90ea2) já publicados: cadeia anterior preservada.
     # Funil prospectivo: head aditiva; guardas e cadeia fiscal preservadas.
     # WhatsApp: new additive head, existing fiscal/EEG chain unchanged.
-    assert script.get_heads() == ["3de261203nf1"]
+    assert script.get_heads() == ["m261204cnxf"]
+    assert script.get_revision("m261204cnxf").down_revision == (
+        "3de261203nf1", "c291129auto",
+    )
     assert script.get_revision("3de261203nf1").down_revision == "e231126msol"
+    assert script.get_revision("c271127llm").down_revision == "c271127sec"
+    assert script.get_revision("c271127skb").down_revision == "c271127spi"
+    assert script.get_revision("c271127spi").down_revision == "c271127pst"
+    assert script.get_revision("c271127pst").down_revision == "c271127cld"
+    assert script.get_revision("c271127cld").down_revision == "c271127obx"
+    assert script.get_revision("c271127obx").down_revision == "c271126cnx"
+    assert script.get_revision("c271126cnx").down_revision == "e231126msol"
     assert script.get_revision("e231126msol").down_revision == "c191126cc2"
     assert script.get_revision("c191126cc2").down_revision == "a191126direct"
     assert script.get_revision("a191126direct").down_revision == "u181126ux"

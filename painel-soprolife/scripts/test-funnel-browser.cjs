@@ -20,7 +20,6 @@ function run(bin,args,env){const p=cp.spawnSync(bin,args,{cwd:core,env,encoding:
   await page.goto(base);await page.locator('#loginForm').waitFor();
   await page.locator('#loginForm [name=email]').fill('funil-browser@teste.local');await page.locator('#loginForm [name=password]').fill('senha-funil-sintetica-123');await page.locator('#loginForm button[type=submit]').click();
   try { await page.waitForFunction(()=>window.SoproM15?.can('operacional')); } catch(e) { console.log('SYNTHETIC PAGE DEBUG', await page.locator('body').innerText(),errors); throw e; }
-  await page.waitForFunction(()=>Boolean(document.querySelector('#cardsGrid')?.children.length));
   await page.locator('.nav-item[data-section=leads]').click();await page.locator('#funnelNew').waitFor();
   await page.locator('#funnelNew').click();await page.locator('#cadContato').waitFor();
   await page.locator('[name=cadContactP_nome]').fill('Pessoa Sintética Navegador '+name);
@@ -101,6 +100,7 @@ function run(bin,args,env){const p=cp.spawnSync(bin,args,{cwd:core,env,encoding:
    const exam=await api('/espirometrias',{method:'POST',body:JSON.stringify({person_id:lead.person_id,data_exame:day,status:'Realizado',continuar_sem_rastreamento:true})});
    return {lead,exam};
   },day);
+  await page.setViewportSize({width:1440,height:1000});
   await page.locator('.nav-item[data-section=leads]').click();
   await page.locator(`[data-link="${deferred.lead.id}"]`).click();
   await page.locator('dialog [name=exam_code]').fill(deferred.exam.public_code);

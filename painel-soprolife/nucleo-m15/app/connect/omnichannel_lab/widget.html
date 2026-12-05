@@ -1,0 +1,39 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chat de atendimento simulado</title>
+<style>
+*{box-sizing:border-box}body{font:1rem/1.5 system-ui;background:#eef5f4;color:#183f3c;margin:0;padding:1rem}
+main{max-width:28rem;margin:auto;background:white;border-radius:1rem;padding:clamp(1rem,5vw,2rem)}
+button,textarea{font:inherit;padding:.6rem}button{background:#175551;color:white;border:0;border-radius:.4rem;margin:.35rem 0}
+textarea{width:100%}ol{overflow:auto;max-height:40vh;overflow-wrap:anywhere;padding-left:1.5rem}
+</style><main><h1>Chat de atendimento</h1>
+<form id="start"><label><input type="checkbox" required> Concordo em iniciar esta conversa simulada.</label><br><button>Iniciar chat</button></form>
+<section id="chat" hidden><ol id="historyList" aria-live="polite"></ol>
+<form id="compose"><label>Mensagem<textarea id="draft" required maxlength="2000"></textarea></label>
+<button>Enviar</button></form><button id="human">Solicitar atendente</button> <button id="closeChat">Encerrar</button></section>
+<p role="status" id="notice"></p></main>
+<script>
+const el=id=>document.getElementById(id);
+let csrf="", after=0, timer, pending, busy=false;
+async function api(action,data){
+ const r=await fetch(action,{method:"POST",headers:{"Content-Type":"application/json","X-Chat-CSRF":csrf},body:JSON.stringify(data)});
+ if(!r.ok) throw Error(r.status===429?"Limite de solicitações. Aguarde um minuto.":"Solicitação recusada ou sessão expirada.");
+ return r.json();
+}
+function line(who,text){const li=document.createElement("li");li.textContent=who+" — "+text;el("historyList").append(li);}
+async function poll(){
+ try{const result=await api("poll",{after});if(!csrf)return;for(const msg of result.messages)line("Atendimento",msg);after=result.after;}
+ catch(e){el("notice").textContent=e.message;}
+ if(csrf)timer=setTimeout(poll,5000);
+}
+el("start").onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector("button");button.disabled=true;
+ try{csrf=(await api("open",{consent:true})).csrf;el("start").hidden=true;el("chat").hidden=false;poll();}
+ catch(err){el("notice").textContent=err.message;}finally{button.disabled=false;}};
+async function send(text){if(busy||!text.trim())return;busy=true;
+ if(!pending||pending.text!==text)pending={id:crypto.randomUUID(),text};
+ try{await api("message",pending);line("Você",text);pending=null;el("draft").value="";el("notice").textContent="";}
+ catch(e){el("notice").textContent=e.message;}finally{busy=false;}}
+el("compose").onsubmit=e=>{e.preventDefault();send(el("draft").value);};
+el("human").onclick=()=>send("Quero falar com um atendente humano");
+el("closeChat").onclick=async()=>{try{await api("close",{});csrf="";clearTimeout(timer);location.reload();}
+ catch(e){el("notice").textContent=e.message;}};
+</script></html>

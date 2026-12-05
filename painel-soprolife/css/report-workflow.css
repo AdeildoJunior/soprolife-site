@@ -811,12 +811,14 @@
 
 /* Conta exclusivamente médica: nenhum destino geral permanece navegável.
    O próprio workspace inclui ação de logout autenticada. */
-body.report-physician-only .nav-item:not([data-section="laudos-espirometria"]),
+/* CONNECT-05-C: a revisão médica da Soprana é o único outro destino do shell
+   clínico (a entrada só existe quando o servidor responde a fila clínica). */
+body.report-physician-only .nav-item:not([data-section="laudos-espirometria"]):not([data-section="soprana-revisao-medica"]),
 body.report-physician-only .nav-hub-card:not([data-section="laudos-espirometria"]) {
   display: none !important;
 }
 
-body.report-physician-only .section:not(#laudos-espirometria) {
+body.report-physician-only .section:not(#laudos-espirometria):not(#soprana-revisao-medica) {
   display: none !important;
 }
 

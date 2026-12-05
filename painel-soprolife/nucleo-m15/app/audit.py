@@ -27,6 +27,10 @@ ALLOWED_KEYS = {
     # — que é justamente o que se audita. `is_legal_guardian` entra pelo
     # mesmo motivo: distingue autorização de entrega de representação legal.
     "relationship_type", "is_legal_guardian",
+    # CONNECT-05-E — Soprana: atestado editorial (booleano), provedor de LLM (código
+    # fechado: mock/local/external) e contagem de tokens. Nunca texto de pergunta,
+    # prompt ou resposta.
+    "atestado", "provedor", "tokens",
     # M24C — exclusivamente identificadores técnicos e valores fechados.
     "report_code", "exam_code", "origin_type", "physician_profile_id",
     "assignment_id", "previous_assignment_id", "target_user_id", "fields",
@@ -166,6 +170,12 @@ ALLOWED_KEYS = {
     "base_receita", "entry_code",
     # Structural historical repair: technical IDs only; no financial rewrite.
     "partner_id", "partner_unit_id", "previous_partner_id", "previous_partner_unit_id",
+    # CONNECT-02-A — trilha do SoproLife Connect. `marca` e `estado` são
+    # vocabulários fechados (soprolife|eeglife; estados da conversa); o
+    # Connect valida ação e `contexto` contra catálogo/regex ANTES de chamar
+    # audit() (app/connect/store.py::check_trail). Nunca corpo, telefone,
+    # nome ou identificador bruto do provedor.
+    "marca", "estado",
 }
 
 _MAX_STR = 120

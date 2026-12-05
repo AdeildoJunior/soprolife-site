@@ -1,0 +1,32 @@
+/* CONNECT-UX-FINAL — navegação do Centro de Comando: grupo "Atendimento", subitens (Pix dentro
+ * do Financeiro, Saúde operacional dentro do Núcleo administrativo), trilhas de volta e o modo
+ * compacto do celular na caixa do Connect. Só seletores próprios; nada de cor literal nova. */
+.nav-group-label[hidden], .nav-item[hidden], [data-pix-entry][hidden], [data-health-entry][hidden] { display: none !important; }
+.nav-item.nav-sub { padding-left: 34px; font-size: .92em; min-height: 36px; opacity: .92; }
+.nav-item.nav-sub .nav-icon { width: 15px; height: 15px; }
+.nav-item.is-parent-active { color: var(--teal, #17b5a5); }
+.nav-item.is-parent-active .nav-icon { opacity: 1; }
+
+.cc-crumbs { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 13px; color: var(--muted, #6e80a0); }
+.cc-crumb { border: 0; background: none; padding: 2px 0; font: inherit; color: var(--teal-dark, #0e9d8e); font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.cc-crumbs [aria-current="page"] { color: var(--navy, #0c1f3d); font-weight: 600; }
+.finance-sub-link { font: inherit; font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 9px; cursor: pointer;
+  border: 1px solid var(--line, #dbe5ef); background: #fff; color: var(--navy, #0c1f3d); }
+.finance-sub-link:hover { border-color: var(--teal, #17b5a5); color: var(--teal-dark, #0e9d8e); }
+.m15-tab.m15-tab-go::after { content: " ›"; }
+
+/* Celular, dentro do Connect: cabeçalhos mínimos para a conversa ocupar a tela. */
+@media (max-width: 820px) {
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) .life-masthead .cc-header-actions,
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) .life-masthead .life-context-label,
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) .life-masthead .life-mark,
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) #lifePanelSoproLife .topbar,
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) #lifePanelSoproLife .sidebar .brand,
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) #lifePanelSoproLife .sidebar-footer { display: none !important; }
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) .life-masthead { padding-top: 4px; padding-bottom: 4px; }
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) .life-masthead-inner { gap: 6px; padding-top: 0; padding-bottom: 0; min-height: 0; }
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) .life-identity-text strong { font-size: 14px; }
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) #lifePanelSoproLife .sidebar { padding-top: 4px; padding-bottom: 4px; }
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) #lifePanelSoproLife .main { padding-top: 6px; }
+  body:is([data-cc-section="connect"],[data-cc-section="soprana"]) #soproMobileMenu > summary { padding-top: 6px; padding-bottom: 6px; }
+}

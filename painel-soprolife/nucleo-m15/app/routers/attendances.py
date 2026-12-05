@@ -531,8 +531,10 @@ def _criar_exame(db: Session, person: Person, payload: AtendimentoCreate) -> Spi
         ) from None
 
     def factory(key, fingerprint):
+        # SECURITY-01 — ordem única: pessoa → lead → exames → sequência (código alocado no fim).
+        from ..services import agenda_guard
+        agenda_guard.lock_person(db, person.id)
         exam = SpirometryExam(
-            public_code=allocate_public_code(db, "spirometry_exams"),
             person_id=person.id,
             modalidade=modalidade,
             local_atendimento=local_atendimento,
@@ -552,6 +554,13 @@ def _criar_exame(db: Session, person: Person, payload: AtendimentoCreate) -> Spi
         )
         _apply_date(exam, "data_exame", bloco.data_exame, "Data do exame")
         exam = reuse_scheduled(db, exam, bloco.lead_id, bloco.continuar_sem_rastreamento)
+
+        # CONNECT-07-B — guarda única de agenda (só reserva PENDENTE; realização não é barrada).
+        def fail(message, status=409):
+            raise _erro("reserva_duplicada", message, status=status)
+        agenda_guard.guard_spirometry(db, person.id, exam.data_exame, exam.status, exam.id, fail)
+        if not exam.public_code:
+            exam.public_code = allocate_public_code(db, "spirometry_exams")
         db.add(exam)
         db.flush()
         return exam

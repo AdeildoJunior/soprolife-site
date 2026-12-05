@@ -53,7 +53,9 @@ PRE_M62_OPERATIONAL = 'd6a9f20c3e41'
 # em produção.
 # Custos analíticos (0b90ea2), já aplicados em produção; nenhuma migration nova.
 # Funil prospectivo: uma head aditiva sem backfill de exames/leads.
-OPERATIONAL_HEAD = '3de261203nf1'
+FISCAL_HEAD = '3de261203nf1'
+CONNECT_HEAD = 'c291129auto'
+OPERATIONAL_HEAD = 'm261204cnxf'
 
 FISCAL_MIGRATIONS = ('f6a1d9e28b40', '9c310c422ce2', 'ba3afa480112', 'a58f6c31d9e7',
                      '3a97d7535a49', 'a7d2c95e4f13', 'c4e8b1f37a92', 'e8b3d6a4f190',
@@ -96,10 +98,18 @@ def _seed_pre_m62(url):
 
 
 def test_the_head_is_the_operational_head_and_is_unique():
-    """The candidate adds one revision to the linear operational chain."""
+    """Both branches reach their original heads and converge without rewriting IDs."""
     script = ScriptDirectory.from_config(config('sqlite://'))
     assert script.get_heads() == [OPERATIONAL_HEAD]
-    chain, revision = [], script.get_revision(OPERATIONAL_HEAD)
+    assert script.get_revision(OPERATIONAL_HEAD).down_revision == (FISCAL_HEAD, CONNECT_HEAD)
+    connect_revisions = (
+        'c271126cnx', 'c271127obx', 'c271127cld', 'c271127pst', 'c271127spi',
+        'c271127skb', 'c271127sec', 'c271127llm', 'c281128rcsec', CONNECT_HEAD,
+    )
+    for ancestor, child in zip(('e231126msol', *connect_revisions), connect_revisions):
+        assert script.get_revision(child).down_revision == ancestor
+
+    chain, revision = [], script.get_revision(FISCAL_HEAD)
     while revision is not None and revision.revision != PRE_M62_OPERATIONAL:
         chain.append(revision.revision)
         revision = script.get_revision(revision.down_revision)

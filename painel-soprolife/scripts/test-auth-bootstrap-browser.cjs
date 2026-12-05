@@ -96,7 +96,18 @@ with Session(get_engine()) as db:
           assert.equal(await page.locator('#lifePanelEegLife,.nav-hub-card,#m15-nucleo,#central-cadastros,#financeiro,#fiscal,#crm,#leads,#marketing').count(),0);
           assert.equal(await page.evaluate(()=>{window.LifeCommandCenter.setContext('eeglife');return window.LifeCommandCenter.getContext();}),'soprolife');
         } else if(role==='admin') {
-          assert(await page.locator('.nav-item').count()>15);
+          // CONNECT-RC-01 — só destinos VISÍVEIS; Connect/Soprana/Pix existem no DOM, mas ficam
+          // ocultos enquanto o Connect está desligado (padrão de produção).
+          const sections=await page.locator('#lifePanelSoproLife .nav-item:not([hidden])').evaluateAll(
+            nodes=>nodes.map(node=>node.dataset.section).sort());
+          // CONNECT-UX-FINAL — grupo "Atendimento" + Connect + Soprana; Pix no menu (sob Financeiro) e na
+          // página do Financeiro; Saúde sob o Núcleo: tudo oculto com o Connect desligado.
+          assert.deepEqual(await page.locator('#lifePanelSoproLife [data-connect-entry],#lifePanelSoproLife [data-pix-entry],#lifePanelSoproLife [data-health-entry]')
+            .evaluateAll(nodes=>nodes.map(node=>node.hidden)),[true,true,true,true,true,true],'Connect desligado: entradas ocultas');
+          assert.deepEqual(sections,[
+            'central-cadastros','crm','custos-investimentos','documentos','financeiro','fiscal',
+            'laudos-espirometria','leads','m15-nucleo','marketing','overview','parcerias',
+          ],'Admin bootstrap publishes the intended SoproLife destinations once');
           assert.equal(await page.locator('[data-report-entry]').first().getAttribute('hidden'),null);
           assert.equal(await page.evaluate(()=>window.SoproM15.hasSession()),true);
         } else {

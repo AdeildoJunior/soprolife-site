@@ -12,8 +12,10 @@
   // e essa ausência é o ponto todo desta etapa.
   var PAPEIS_ADMINISTRATIVOS = ["admin", "gestor", "operacional", "leitura"];
 
-  // Única seção que o papel exclusivamente clínico enxerga.
+  // Seções que o papel exclusivamente clínico enxerga: os laudos e (CONNECT-05-C)
+  // a revisão médica da Soprana — esta só fica se o servidor responder a fila clínica.
   var SECAO_CLINICA = "laudos-espirometria";
+  var SECAO_REVISAO_MEDICA = "soprana-revisao-medica";
 
   var gate = {
     estado: "loading",
@@ -195,6 +197,27 @@
     return identidade;
   }).catch(function () { gate.fechar(); return null; });
 
+  // CONNECT-05-C — a revisão médica NÃO existe na árvore até o servidor
+  // responder a fila clínica para quem tem o papel médico. Só então o template
+  // inerte é montado: item de menu junto ao dos laudos (ou ao fim do menu) e
+  // seção junto às demais. Sem resposta, nada é criado.
+  function montarRevisaoMedica() {
+    var tpl = document.getElementById("clinicalReviewTemplate");
+    if (!tpl || document.getElementById(SECAO_REVISAO_MEDICA)) return;
+    var frag = tpl.content.cloneNode(true);
+    var nav = frag.querySelector(".nav-item"), secao = frag.querySelector(".section");
+    var ancora = document.querySelector('.nav-item[data-section="' + SECAO_CLINICA + '"]');
+    var menu = ancora ? ancora.parentElement : document.querySelector(".nav-item") && document.querySelector(".nav-item").parentElement;
+    var secaoAncora = document.getElementById(SECAO_CLINICA) || document.querySelector(".section[id]");
+    if (!menu || !secaoAncora) return;
+    menu.insertBefore(nav, ancora ? ancora.nextSibling : null);
+    secaoAncora.parentElement.insertBefore(secao, secaoAncora.nextSibling);
+  }
+  function removerRevisaoMedica() {
+    var tpl = document.getElementById("clinicalReviewTemplate");
+    if (tpl) tpl.remove();
+  }
+
   function carregarModulo(declaracao, preparando) {
     return new Promise(function (resolve, reject) {
       if (gate.estado !== "ready" && !preparando) { reject(new Error("Sessão encerrada")); return; }
@@ -214,10 +237,12 @@
     "financeiro": ["legacy","financeiro"], "fiscal": ["fiscal"],
     "parcerias": ["partnerships"],
     "parcerias-pastore": ["legacy","pastore"],
+    "connect": ["connect"], "soprana": ["connect"], "connect-pix": ["connect"], "connect-saude": ["connect"], "soprana-revisao-medica": ["clinical-review"],
   };
   gate.carregar = function (group) {
     if (gate.estado !== "ready" || (!gate.administrativo &&
-        ["core","clinical","report-stats","eeg"].indexOf(group) === -1) ||
+        ["core","clinical","report-stats","eeg","clinical-review"].indexOf(group) === -1) ||
+        (group === "clinical-review" && !gate.can("medico")) ||
         (group === "eeg" && !window.LifeCommandCenter.isAllowed("eeglife"))) {
       return Promise.reject(new Error("Módulo não autorizado"));
     }
@@ -250,6 +275,12 @@
     if (section === "laudos-espirometria" && window.SoproReports) await window.SoproReports.ready;
     document.querySelectorAll(".section").forEach(function (el) { el.classList.toggle("active", el === panel); });
     document.querySelectorAll(".nav-item").forEach(function (el) { el.classList.toggle("active", el === button); });
+    // CONNECT-UX-FINAL — subitem (Pix no Financeiro, Saúde no Núcleo): o item-pai fica marcado.
+    var parentSection = button.dataset.parent;
+    document.querySelectorAll(".nav-item").forEach(function (el) {
+      el.classList.toggle("is-parent-active", !!parentSection && el.dataset.section === parentSection);
+    });
+    document.body.dataset.ccSection = section;
     dispatching = true;
     try { if ((!options || options.dispatch !== false) && !alreadyActive && !firstClinical && !firstLegacy && section !== "parcerias-pastore" && section !== "parcerias") button.click(); } finally { dispatching = false; }
     if (section === "parcerias" && (!options || options.dispatch !== false)) await window.SoproPartnerships.show();
@@ -270,6 +301,17 @@
       if (message) message.textContent = "Não foi possível abrir o módulo. Tente novamente.";
     });
   }, true);
+  // CONNECT-UX-FINAL — atalhos dentro das páginas (Financeiro → Pix, trilhas de volta, aba do
+  // Núcleo → Saúde) usam a MESMA navegação autorizada do menu.
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest("[data-go-section]");
+    if (!link) return;
+    event.preventDefault();
+    gate.navegar(link.dataset.goSection).catch(function () {
+      var message = document.getElementById("ccAnnouncement");
+      if (message) message.textContent = "Não foi possível abrir o módulo. Tente novamente.";
+    });
+  });
   document.addEventListener("click", function (event) {
     var shortcut = event.target.closest && event.target.closest("[data-m15-central]");
     if (!shortcut || window.SoproCentral) return;
@@ -286,6 +328,37 @@
     if (gate.config.reports_enabled === true && gate.config.reports_mode === "pilot") {
       document.querySelectorAll("[data-report-entry]").forEach(function (el) { el.hidden = false; });
     }
+    // CONNECT-02-B — o menu do Connect só aparece quando o servidor responde a
+    // fila: com a flag desligada ou em prod a rota devolve 404 antes de
+    // autenticar, e a entrada continua oculta. O backend segue sendo a
+    // autoridade (RBAC, marca e portão).
+    if (gate.can("operacional")) {
+      try {
+        await window.SoproM15.api("/connect/inbox?limit=1");
+        document.querySelectorAll("[data-connect-entry]").forEach(function (el) { el.hidden = false; });
+      } catch (e) { /* Connect indisponível: menu continua oculto */ }
+      // CONNECT-INTEGRATION-03 — Pix de laboratório: só com o painel respondendo.
+      try {
+        await window.SoproM15.api("/connect/pix-lab/overview");
+        document.querySelectorAll("[data-pix-entry]").forEach(function (el) { el.hidden = false; });
+      } catch (e) { /* laboratório Pix desligado */ }
+    }
+    // CONNECT-RC-02 — saúde operacional: gestor E monitoramento respondendo (Connect ligado).
+    if (gate.can("gestor")) {
+      try {
+        await window.SoproM15.api("/connect/monitoring");
+        document.querySelectorAll("[data-health-entry]").forEach(function (el) { el.hidden = false; });
+      } catch (e) { /* Connect desligado: entrada continua oculta */ }
+    }
+    // CONNECT-05-C — revisão médica: só com papel médico E fila clínica respondendo
+    // (Connect desligado ou prod devolvem 404 e a entrada sai da árvore).
+    if (gate.can("medico")) {
+      try {
+        await window.SoproM15.api("/connect/soprana/clinical-queue?tenant=soprolife");
+        montarRevisaoMedica();
+      } catch (e) { /* Connect indisponível: a revisão médica não existe nesta sessão */ }
+    }
+    removerRevisaoMedica();
     if (gate.somenteClinico && window.LifeCommandCenter.getContext() === "soprolife") {
       await gate.carregar("clinical");
       if (window.SoproReports) await window.SoproReports.ready;

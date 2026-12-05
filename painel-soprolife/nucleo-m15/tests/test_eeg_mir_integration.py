@@ -49,11 +49,14 @@ def test_domains_reject_each_others_fields(client,auth):
 
 
 def test_assets_keep_both_cache_versions():
+    # Pino de cache-busting: acompanha cada mudança dos assets. CONNECT-03-B
+    # encontrou eeg-operacao.js alterado em 21/11 (telefone compartilhado) sem
+    # subir o ?v= — navegador com cache seguiria no JS antigo — e o subiu.
     panel=Path(__file__).resolve().parents[2]
     html=(panel/'index.html').read_text()
-    assert 'central-cadastros.js?v=2026111802' in html
-    assert 'eeg-operacao.js?v=2026103001' in html
-    assert 'life-command-center.css?v=2026102911' in html
+    assert 'central-cadastros.js?v=2026112401' in html
+    assert 'eeg-operacao.js?v=2026112704' in html
+    assert 'life-command-center.css?v=2026112203' in html
 
 
 def test_one_legal_issuer_and_eeg_descriptions_only():

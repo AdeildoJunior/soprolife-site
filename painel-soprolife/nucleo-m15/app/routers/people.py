@@ -639,6 +639,10 @@ def add_consent(
     user: User = Depends(require_role(ROLE_OPERACIONAL)),
 ):
     _get_person(db, person_id)
+    # SECURITY-01 — novo consentimento trava a pessoa (FOR UPDATE): um envio do Connect em
+    # transporte segura a pessoa FOR SHARE; a revogação espera o envio terminar e vale para o próximo.
+    from ..services.agenda_guard import lock_person
+    lock_person(db, person_id)
     consent = Consent(
         person_id=person_id,
         canal=payload.canal,
