@@ -119,6 +119,14 @@ TOOLS: tuple[Tool, ...] = (
     Tool("funil", "crm", "Métricas do funil", "consulta", "operacional", "GET", "/funil/metricas", ("funil", "conversao")),
     Tool("atendimento", "connect", "Métricas do atendimento", "consulta", "gestor", "GET", "/connect/metrics",
          ("atendimento", "conversa", "whatsapp", "connect")),
+    # SOPRANA-OPERATIONAL-01 — informação PUBLICADA da marca (SoproLife/EEGLife) e panorama de pendências.
+    Tool("info_marca", "soprana", "Informações publicadas da marca", "consulta", "leitura", "POST",
+         "/connect/soprana/articles/search", ("sobre a marca", "informacao sobre", "o que dizemos sobre",
+                                              "como explicamos", "base publicada", "eeglife", "soprolife"),
+         {"term": TERM}),
+    Tool("pendencias_operacionais", "comando", "Panorama de pendências operacionais", "consulta", "leitura", "GET",
+         "/comando/pendencias", ("pendencias operacionais", "o que esta pendente", "panorama do dia",
+                                 "o que tenho para hoje"), {}),
     Tool("pendencias", "comando", "Pendências do painel", "consulta", "leitura", "GET", "/comando/pendencias",
          ("pendenc", "o que falta", "bloquead")),
     Tool("indicadores", "comando", "Resumo geral", "consulta", "leitura", "GET", "/comando/resumo",
@@ -288,6 +296,20 @@ def verify_action(secret: str, user_id: str, token: str, fill: dict, now: dateti
             raise ActionRefused("copilot_action_already_used")
         _USED[p["n"]] = now + ACTION_TTL
     return {"method": p["m"], "path": p["p"], "body": {**p["b"], **{k: v.strip() for k, v in fill.items()}}}
+
+
+def _count(body) -> int | None:
+    """Quantidade de itens de uma resposta de lista (formatos usados pelas rotas do núcleo)."""
+    if isinstance(body, list):
+        return len(body)
+    if isinstance(body, dict):
+        for k in ("total", "count", "quantidade"):
+            if isinstance(body.get(k), int):
+                return body[k]
+        for k in ("itens", "items", "exames", "fila", "contatos", "pendencias", "results"):
+            if isinstance(body.get(k), list):
+                return len(body[k])
+    return None
 
 
 # ------------------------------------------------------------------ intérpretes
@@ -629,6 +651,42 @@ class Copilot:
                 "action": self._action({"label": "Salvar como artigo em rascunho (vai para revisão)", "method": "POST",
                                         "path": "/connect/soprana/articles?tenant=" + self.tenant, "body": draft,
                                         "requires": ["slug"], "choices": {}})}
+
+    async def _info_marca(self, tool, question, args, ref, recs):
+        """Só conteúdo PUBLICADO e vigente da marca da conversa; nunca texto em rascunho."""
+        term = (args.get("term") or "").strip()
+        status, body = await self._call("POST", tool.path, params={"tenant": self.tenant},
+                                        json={"q": term[:60]} if len(term) >= 3 else {})
+        if status >= 400:
+            return self._result(tool, status, body)
+        itens = [{"id": i.get("id"), "titulo": i.get("title"), "categoria": i.get("category"),
+                  "versao": i.get("published_version")}
+                 for i in (body or {}).get("itens", []) if i.get("published_version") and not i.get("expired")][:MAX_ITEMS]
+        marca = {"soprolife": "SoproLife", "eeglife": "EEGLife"}.get(self.tenant, self.tenant)
+        if not itens:
+            return {"tool": tool.name, "answer": f"Não há conteúdo publicado da {marca} sobre isso. "
+                    "Nada é inventado: cadastre e publique na Soprana Intelligence.", "section": "soprana"}
+        return {"tool": tool.name, "status": status, "section": "soprana", "data": {"itens": itens},
+                "answer": f"{marca}: {len(itens)} conteúdo(s) publicado(s) e vigente(s) (abra para ler o texto aprovado)."}
+
+    async def _pendencias_operacionais(self, tool, question, args, ref, recs):
+        """Panorama: cada fonte é consultada com a credencial DESTE usuário; sem permissão = linha omitida."""
+        probes = (("Exames sem laudo", "GET", "/laudos/exames", {"somente_sem_laudo": "true"}),
+                  ("Retornos atrasados", "GET", "/followups/fila", {"fila": "atrasado"}),
+                  ("Contatos a realizar", "GET", "/crm/contatos-a-realizar", None),
+                  ("Pendências do painel", "GET", "/comando/pendencias", None),
+                  ("Atendimento (Connect)", "GET", "/connect/metrics", {"tenant": self.tenant}))
+        linhas, omitidas = [], []
+        for label, method, path, params in probes:
+            st, body = await self._call(method, path, params=params)
+            if st >= 400:
+                omitidas.append(label)
+                continue
+            linhas.append({"item": label, "quantidade": _count(body)})
+        texto = "; ".join(f"{l['item']}: {l['quantidade'] if l['quantidade'] is not None else 'ver painel'}"
+                          for l in linhas) or "Nenhuma fonte disponível para o seu usuário."
+        return {"tool": tool.name, "status": 200, "section": "overview", "data": {"itens": linhas},
+                "omitted": omitidas, "answer": "Panorama de pendências — " + texto + "."}
 
     # ---------- confirmação humana da ação exata
     async def confirm(self, token: str, fill: dict) -> dict:

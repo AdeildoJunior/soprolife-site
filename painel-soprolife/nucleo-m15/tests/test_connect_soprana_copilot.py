@@ -146,3 +146,19 @@ def test_tools_listing_reflects_role(enabled, client, auth):  # noqa: F811
 
 def test_copilot_closed_when_connect_disabled(client, auth):
     assert ask(client, auth(), "resumo").status_code == 404
+
+
+def test_operational_brand_info_and_pending_panorama(enabled, client, auth):  # noqa: F811
+    """SOPRANA-OPERATIONAL-01 — marca só com conteúdo publicado; panorama herda as permissões."""
+    assert cp.route("pendências operacionais").name == "pendencias_operacionais"
+    assert cp.route("o que dizemos sobre a eeglife").name == "info_marca"
+    assert cp.route("pendências de hoje").name == "pendencias"
+    info = ask(client, auth("operacional"), "o que dizemos sobre preparo").json()
+    assert info["tool"] == "info_marca" and "inventado" in info["answer"]                # base vazia: não inventa
+    op = ask(client, auth("operacional"), "pendências operacionais").json()
+    assert op["tool"] == "pendencias_operacionais" and "Atendimento (Connect)" in op["omitted"]   # gestor-only
+    names = {i["item"] for i in op["data"]["itens"]}
+    assert "Pendências do painel" in names
+    ge = ask(client, auth("gestor"), "pendências operacionais").json()
+    assert "Atendimento (Connect)" not in ge["omitted"]
+    assert cp._count({"itens": [1, 2]}) == 2 and cp._count({"total": 7}) == 7 and cp._count("x") is None

@@ -892,6 +892,8 @@
         return el("button", { type: "button", class: "si-ghost", "data-clarify-record": rec.id, text: rec.label,
           onclick: function () { c.focus = { id: rec.id, label: rec.label }; ask(e.q); } }); })));
       if (e.r.sources) a.appendChild(el("p", { class: "si-hint", text: "Fontes: " + e.r.sources.join(", ") }));
+      if (e.r.omitted && e.r.omitted.length) a.appendChild(el("p", { class: "si-hint", "data-omitted": "1",
+        text: "Sem permissão no seu usuário (omitido): " + e.r.omitted.join(", ") }));
       var d = drawData(e.r.data); if (d) a.appendChild(d);
       var rr = drawRecords(e); if (rr) a.appendChild(rr);
       if (e.r.action) { e.action = e.r.action; a.appendChild(drawAction(e)); }
@@ -901,7 +903,7 @@
     });
     if (c.focus) log.appendChild(el("p", { class: "si-hint", "data-focus": c.focus.id, text: "Próxima pergunta sobre: " + c.focus.label }));
     var input = el("input", { type: "text", class: "si-cop-input", maxlength: "300", "aria-label": "Pergunte ao copiloto",
-      placeholder: "Ex.: exames sem laudo · retornos atrasados · buscar Paciente 001 · relatório de laudos do mês",
+      placeholder: "Ex.: pendências operacionais · exames sem laudo · retornos atrasados · buscar Paciente 001 · relatório de laudos do mês",
       oninput: function () { c.draft = input.value; } });
     input.value = c.draft || "";               // o recarregamento da central não apaga o que foi digitado
     var form = el("form", { class: "si-cop-form", onsubmit: function (ev) {
