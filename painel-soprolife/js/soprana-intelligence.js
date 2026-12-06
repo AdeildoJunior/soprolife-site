@@ -674,7 +674,22 @@
         "falhar ou não se fundamentar na base, a Soprana usa o texto literal publicado." }),
       el("div", { class: "si-table-wrap" }, el("table", { class: "si-cands si-metrics" },
         el("thead", null, el("tr", null, ["Provedor", "Req.", "Tokens", "Quedas", "Reprov."].map(function (h) {
-          return el("th", { text: h, scope: "col" }); }))), rows)));
+          return el("th", { text: h, scope: "col" }); }))), rows)),
+      llmBudget(u));
+  }
+  // SOPRANA-OPERATIONAL-01 — mês, alerta, custo estimado (só com preço configurado) e consumo por finalidade.
+  var LEVEL = { ok: "dentro do orçamento", alerta: "alerta de orçamento", esgotado: "orçamento esgotado (texto literal)", sem_teto: "sem teto" };
+  function llmBudget(u) {
+    if (!u.alert) return null;
+    var month = u.monthly_budget === null || u.monthly_budget === undefined ? "sem teto mensal"
+      : u.month_tokens + " de " + u.monthly_budget + " tokens no mês";
+    var cost = u.cost_known ? "custo estimado no mês: US$ " + Number(u.month_cost_usd || 0).toFixed(2)
+      : "custo: preço não configurado (só tokens)";
+    return el("div", { class: "si-llm-budget", "data-llm-alert": u.alert.level },
+      el("p", { class: "si-hint" }, el("span", { class: "si-pill", text: LEVEL[u.alert.level] || u.alert.level }), " " + month + " · " + cost),
+      (u.by_purpose || []).length ? el("ul", { class: "si-hint" }, u.by_purpose.map(function (p) {
+        return el("li", { "data-llm-purpose": p.purpose, text: p.provider + " · " + p.purpose + ": " + p.requests + " req., " +
+          (p.input_tokens + p.output_tokens) + " tokens" + (p.cost_usd !== null && p.cost_usd !== undefined ? " · US$ " + p.cost_usd.toFixed(4) : "") }); })) : null);
   }
 
   function reviewProposal(id, decision, renew, signal) {

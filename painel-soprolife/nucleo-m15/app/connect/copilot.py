@@ -679,11 +679,15 @@ class Copilot:
         linhas, omitidas = [], []
         for label, method, path, params in probes:
             st, body = await self._call(method, path, params=params)
-            if st >= 400:
+            if st in (401, 403):
                 omitidas.append(label)
                 continue
+            if st >= 400:
+                linhas.append({"item": label, "quantidade": None, "indisponivel": True})
+                continue
             linhas.append({"item": label, "quantidade": _count(body)})
-        texto = "; ".join(f"{l['item']}: {l['quantidade'] if l['quantidade'] is not None else 'ver painel'}"
+        texto = "; ".join(f"{l['item']}: " + ("indisponível" if l.get("indisponivel") else
+                                              str(l["quantidade"]) if l["quantidade"] is not None else "ver painel")
                           for l in linhas) or "Nenhuma fonte disponível para o seu usuário."
         return {"tool": tool.name, "status": 200, "section": "overview", "data": {"itens": linhas},
                 "omitted": omitidas, "answer": "Panorama de pendências — " + texto + "."}
