@@ -1,0 +1,41 @@
+# Soprana + Connect — checklist do piloto real (SOPRANA-OPERATIONAL-01)
+
+Cada etapa só começa com a anterior concluída e registrada. Nenhum número é migrado ou desconectado pelo sistema.
+
+## Controles que valem em todas as etapas
+- **Pausa imediata do canal:** Connect › Saúde operacional (admin) ou `POST /api/v1/connect/rc/channels/whatsapp/{id}` `{"mode":"paused"}`. `inbound_only` = recebe e não envia.
+- **Pausa da autonomia:** Soprana › Autonomia › Pausar (por canal). Tudo vai para a fila humana.
+- **IA desligada na hora:** `M15_CONNECT_SOPRANA_LLM_PROVIDER=off` e `M15_CONNECT_SOPRANA_COPILOT_INTERPRETER=local` + reiniciar a API. O atendimento continua com texto literal publicado.
+- **Corte de orçamento:** automático (diário/mensal por marca; teto em USD vira teto de tokens). Esgotado ⇒ texto literal.
+- **Fallback humano:** mensagem não compreendida, clínica, urgência, pedido de humano, menor, telefone compartilhado ⇒ fila humana.
+- **Rollback:** `M15_CONNECT_CLOUD_TRANSPORT=simulated` + reiniciar; remover assinatura do webhook no app Meta (humano); `M15_CONNECT_ENABLED=false` desliga tudo. Migração `s261206prvg` é aditiva (downgrade só remove as 2 tabelas novas).
+
+## 1. Políticas e fornecedores
+- [ ] Preencher `fixtures/connect/privacy-governance.json`: controlador, encarregado, prazo de resposta, base legal e prazo de retenção de cada categoria retida, ação para CRM (hoje `pendente_decisao`).
+- [ ] Fornecedores (Meta, Anthropic, VPS, Pix): papel, país, contrato/DPA ⇒ `status: aprovado`. A Central mostra o que falta.
+- [ ] Política por marca: criar versão, revisão, **aprovação por admin com nome e referência**; publicar só com `M15_CONNECT_PRIVACY_POLICY_PUBLISH=true`.
+
+## 2. API Anthropic
+- [ ] Conta e chave próprias, em cofre/`m15.env` (0600), nunca no Git, em argv ou em log. Limite de gasto também no Console.
+- [ ] Conferir modelos e preços vigentes na documentação oficial; preencher `M15_CONNECT_SOPRANA_LLM_EXTERNAL_MODEL`, `..._MODEL_COPILOTO`, `M15_CONNECT_SOPRANA_LLM_PRICES`, tetos diário/mensal/USD.
+- [ ] Rodar `scripts/soprana_llm_homologacao.py` (simulado) e revisar a saída: nenhum dado do paciente sai, só identificadores.
+- [ ] Etapa de código revisada: incluir `"external"` em `LLM_AUTHORIZED`. Rodar `--real` só com perguntas sintéticas; conferir tokens/custo no painel.
+
+## 3. Número de teste Meta
+- [ ] App Meta com WhatsApp, destinatários de teste verificados, token de usuário do sistema fora do Git.
+- [ ] `AUTHORIZED_UP_TO = "meta_test_number"` (etapa de código), `M15_CONNECT_CLOUD_TRANSPORT=graph_http`.
+
+## 4. Webhook e templates (Codex)
+- [ ] Infra conforme `docs/CONNECT_CONTRATO_WEBHOOKS.md` (HTTPS, corpo intacto, assinatura, 1 MiB, `no-store`).
+- [ ] Templates utility aprovados no WhatsApp Manager e registrados (lembrete de exame, preparo, retorno).
+- [ ] Teste: verificação do webhook, mensagem recebida, resposta dentro da janela de 24 h, template fora dela, pausa (503) e cota (429).
+
+## 5. Piloto interno — número final 7192
+- [ ] Onboarding de coexistência por parceiro confirmado (o app continua no celular).
+- [ ] Receptor legado sem dupla entrada no mesmo número. Assinaturas só `messages` e `smb_message_echoes`.
+- [ ] Equipe interna como contatos; autonomia só em `assistido`; feriados do ano aplicados (sugestão em `/connect/autonomy/holidays/{ano}`).
+- [ ] 1–2 semanas acompanhando Saúde operacional, não compreendidas, consumo de IA e solicitações de privacidade.
+
+## 6. Produção — número final 1775
+- [ ] Piloto aprovado por escrito; política publicada; fornecedores aprovados; cobrança configurada.
+- [ ] `AUTHORIZED_UP_TO = "production_1775"` (etapa de código revisada). Ativação gradual: `inbound_only` → `active`; autonomia por intenção, começando por saudação/horários.

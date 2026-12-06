@@ -9,7 +9,33 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-04 (CONNECT-PRODUCTION-SYNC, candidata local).
+Última atualização em 2026-12-06 (LIFE-SOPRANA-OPERATIONAL-01, branch local `claude/soprana-operational-01`).
+
+## Soprana operacional — 06/12/2026 (LIFE-SOPRANA-OPERATIONAL-01)
+
+Branch local `claude/soprana-operational-01` a partir da candidata congelada `1e02bee`
+(que segue intacta e foi homologada: 34 testes de segurança com PG e ux-final no navegador).
+
+- **Provedor externo pelo SDK oficial** `anthropic==2.14.0` (cliente `httpx2`), modelo por
+  finalidade (`atendimento`/`copiloto`), timeout e tentativas limitados, fallback de servidor
+  opcional, códigos fechados de falha. Continua BLOQUEADO em `LLM_AUTHORIZED` (só `mock`).
+- **Orçamento:** diário + mensal por marca, atômicos (linhas técnicas `_reserva` e
+  `_reserva_mes`); teto em USD vira teto de tokens conservador e FECHA sem preço configurado.
+  Consumo gravado como `provedor[:finalidade]`; custo só com `M15_CONNECT_SOPRANA_LLM_PRICES`.
+  Nenhum preço ou modelo é verdade do código: conferir a documentação vigente.
+- **Copiloto:** intérprete externo com o mesmo orçamento da marca; ferramentas novas
+  `info_marca` (só publicado) e `pendencias_operacionais` (panorama com as permissões do usuário).
+- **Autonomia:** mensagem não compreendida ⇒ aviso literal de encaminhamento (se `transferencia`
+  ativa) + fila humana + métrica `not_understood`; sugestão de feriados em
+  `/connect/autonomy/holidays/{ano}` (nada é gravado sozinho).
+- **Central de Privacidade:** migração aditiva `s261206prvg` (nova head, sobre `m261205prvx`):
+  `privacy_requests` e `privacy_policy_versions`. Fiscal e clínico nunca são eliminados;
+  categoria retida sem base legal configurada ⇒ `pendente_decisao_juridica`. Decisões jurídicas
+  em `fixtures/connect/privacy-governance.json` (todas pendentes). Publicação de política exige
+  aprovação humana (admin, nome e referência) e `M15_CONNECT_PRIVACY_POLICY_PUBLISH=true`.
+- **Contrato de webhooks** para a infraestrutura do Codex: `docs/CONNECT_CONTRATO_WEBHOOKS.md`.
+- **Piloto:** `docs/SOPRANA_PILOTO_CHECKLIST.md` (políticas → API → teste Meta → webhook/templates
+  → 7192 → 1775), com pausa, fallback humano e rollback.
 
 ## Connect sobre a pesquisa fiscal — 04/12/2026
 

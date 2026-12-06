@@ -372,6 +372,19 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - Suítes health/pix/widget exigem `M15_TEST_POSTGRES_URL` (PG efêmero via podman);
   ux-final exige `CONNECT_DEMO_SENHA` da demo.
 
+## Soprana operacional (SOPRANA-OPERATIONAL-01)
+
+- Provedor externo SÓ pelo SDK `anthropic` 2.x (transporte `httpx2.MockTransport` nos testes; `httpx.MockTransport` não serve).
+  Real continua bloqueado em `LLM_AUTHORIZED`; homologação sintética: `scripts/soprana_llm_homologacao.py` (`--real` sai 3).
+- `Budget(db, daily, monthly)`: `monthly=None` = sem teto; `0` = FECHADO. `monthly_ceiling(settings)` aplica o teto em USD.
+- Consumo por finalidade grava `provedor:finalidade` (String(20)); `usage_summary` mantém `providers` agregado (compatível).
+- Ação de trilha nova exige entrada em `store.py` (allowlist) — senão `connect_trail_action_not_allowed`.
+- `audit_logs` não é truncado entre testes PG: contar por diferença.
+- Head do Alembic: `s261206prvg`. Os testes de head foram atualizados; ao integrar outra migração, criar revisão de união.
+- Privacidade: fiscal/clínico protegidos no código (o JSON não muda isso); nunca preencher base legal, prazo,
+  responsável ou fornecedor "aprovado" sem decisão humana.
+- Teste de navegador da missão: `scripts/test-soprana-operational-browser.cjs` (demo unificada ao vivo).
+
 ## Relatório de entrega (regra permanente)
 - Salve o relatório vigente em `~/Documentos/Relatorios-IA/` no arquivo
   canônico do agente (`SOPROLIFE_CONNECT_CODEX.md` ou
