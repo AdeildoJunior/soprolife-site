@@ -262,7 +262,7 @@ TRAIL_ACTIONS = frozenset({
     "outbox.status_replayed",
     # CONNECT-05-B — base publicada no atendimento: lacuna e correção humana.
     "knowledge.gap", "draft.corrected",
-    "autonomy.queued", "autonomy.assisted", "autonomy.handoff", "autonomy.resolved", "autonomy.suppressed",
+    "autonomy.queued", "autonomy.assisted", "autonomy.handoff", "autonomy.resolved", "autonomy.suppressed", "autonomy.not_understood",
     # CONNECT-PRIVACY-02 — primeiro atendimento (só códigos; nunca conteúdo).
     "privacy.queued", "privacy.recorded", "privacy.held", "privacy.linked", "privacy.optout_recorded",
     *(f"state.{s.value}" for s in S),

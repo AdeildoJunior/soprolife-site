@@ -558,3 +558,40 @@ def test_http_roles_policy_revision_metrics_and_omnichannel(enabled, pg, monkeyp
     assert all(metrics["channels"][name] == {"queued": 1, "outbox": {"sent": 1}} for name in ("webchat", "instagram"))
     assert client.post(ig + "/pause", headers=token(admin)).status_code == 200
     assert client.get(ig, headers=token(admin)).json()["policy"]["paused"] is True
+
+
+def test_not_understood_gets_only_the_approved_handoff_notice_and_is_counted(pg):
+    """SOPRANA-OPERATIONAL-01 — sem intenção reconhecida: nada é adivinhado."""
+    _, sessions = pg
+    s = sessions()
+    clock = Clock(T0)
+    publish(s, clock, ["saudacao", "transferencia"])
+    ce = engine(s, clock)
+    before = autonomy.metrics(s, "soprolife", T0)["channels"].get("whatsapp", {}).get("not_understood", 0)
+    configure(s, policy())                                                     # transferência desligada
+    quiet, = receive(ce, "Tenho uma dúvida sobre outra coisa", phone="+552100009741")["conversations"]
+    c = ce.get("soprolife", quiet)
+    assert c.state is ConversationState.AWAITING_HUMAN and not c.deliveries
+    configure(s, policy({**RULES, "transferencia": {"mode": AUTO, "article": "aviso-transferencia"}}))
+    cid, = receive(ce, "Tenho uma dúvida sobre outra coisa", phone="+552100009742")["conversations"]
+    assert ce.dispatch_due(cloud.EMPTY) == {"sent": 1}
+    c = ce.get("soprolife", cid)
+    assert [m.text for m in c.messages if m.direction == "out"] == [autonomy.FIXED["transferencia"]]
+    assert c.state is ConversationState.AWAITING_HUMAN
+    receive(ce, "Mais uma coisa", phone="+552100009742")                        # já na fila: não repete
+    assert ce.dispatch_due(cloud.EMPTY) == {}
+    m = autonomy.metrics(s, "soprolife", T0 + timedelta(minutes=5))["channels"]["whatsapp"]
+    assert m["not_understood"] - before == 3
+    details = str(s.scalars(select(AuditLog.detalhes)).all())
+    assert "outra coisa" not in details
+
+
+def test_holiday_suggestions_are_computed_and_never_applied():
+    h = autonomy.holiday_suggestions(2027)
+    dates = {x["date"]: x["label"] for x in h["national"]}
+    assert dates["2027-03-26"] == "Sexta-feira Santa"                          # Páscoa 2027: 28/03
+    assert "2027-11-20" in dates and len(dates) == 10
+    assert {x["date"] for x in h["optional"]} == {"2027-02-08", "2027-02-09", "2027-05-27"}
+    assert autonomy._easter(2026).isoformat() == "2026-04-05"
+    with pytest.raises(ValueError):
+        autonomy.holiday_suggestions(1900)

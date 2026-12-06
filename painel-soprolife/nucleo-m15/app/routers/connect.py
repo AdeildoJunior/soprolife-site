@@ -465,6 +465,15 @@ def autonomy_metrics(tenant: Tenant = "soprolife", db: Session = Depends(get_db)
     return autonomy.metrics(db, _tenant(tenant, user), datetime.now(timezone.utc))
 
 
+@router.get("/autonomy/holidays/{year}")
+def autonomy_holidays(year: int, user: User = Depends(require_role(ROLE_GESTOR))):
+    """SOPRANA-OPERATIONAL-01 — sugestão de feriados para o expediente (não grava nada)."""
+    try:
+        return autonomy.holiday_suggestions(year)
+    except ValueError:
+        raise HTTPException(422, "invalid_year") from None
+
+
 @router.get("/autonomy/policy/{channel}")
 def autonomy_policy(channel: Literal["whatsapp", "instagram", "webchat"], tenant: Tenant = "soprolife",
                     db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):

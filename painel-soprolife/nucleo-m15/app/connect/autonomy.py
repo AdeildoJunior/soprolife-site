@@ -295,6 +295,13 @@ def on_inbound(engine, tx, c, event, triage: Triage, eligible, stale, expires_at
 
     revision, policy = get_policy(tx.s, c.tenant, c.channel)
     intent = _classify(event.text.value if event.text else None, c.tenant, triage)
+    # SOPRANA-OPERATIONAL-01 — mensagem NÃO COMPREENDIDA: nunca se adivinha. Se a intenção
+    # "transferencia" estiver ativa, o contato recebe o aviso literal aprovado de encaminhamento;
+    # sempre vai para a fila humana e fica contada à parte nas métricas.
+    if intent is None and not policy.paused and revision is not None:
+        engine._trail(tx, c, "autonomy.not_understood", detail="sem_intencao")
+        if policy.rule("transferencia").mode != "desligado":
+            intent = "transferencia"
     if policy.paused or revision is None or intent is None or now - event.occurred_at >= timedelta(minutes=2):
         _cancel_prior(engine, tx, c, None)
         engine._apply_triage(tx, c, triage, False, stale, expires_at, now)
@@ -398,7 +405,8 @@ def metrics(db, tenant, now):
     rows = db.execute(select(channel, action, func.count()).where(
         AuditLog.ts_utc >= since, AuditLog.detalhes["marca"].as_string() == tenant,
         action.in_(("connect.autonomy.queued", "connect.autonomy.assisted", "connect.autonomy.handoff",
-                    "connect.autonomy.resolved", "connect.autonomy.suppressed"))).group_by(channel, action))
+                    "connect.autonomy.resolved", "connect.autonomy.suppressed",
+                    "connect.autonomy.not_understood"))).group_by(channel, action))
     out = {}
     for name, label, count in rows:
         out.setdefault(name, {})[label.rsplit(".", 1)[1]] = count
@@ -411,3 +419,41 @@ def metrics(db, tenant, now):
     ):
         out.setdefault(name, {}).setdefault("outbox", {})[state] = count
     return {"tenant": tenant, "days": 30, "channels": out}
+
+
+# ------------------------------------------------------------------ feriados (SUGESTÃO; humano aplica)
+
+def _easter(year: int) -> date:
+    """Domingo de Páscoa (algoritmo de Meeus/Jones/Butcher, calendário gregoriano)."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    return date(year, month, (h + l - 7 * m + 114) % 31 + 1)
+
+
+def holiday_suggestions(year: int) -> dict:
+    """Feriados NACIONAIS (Lei 662/1949 e alterações, Lei 14.759/2023) + datas FACULTATIVAS
+    e regionais do RJ apenas como sugestão marcada. Nada é aplicado sozinho: o gestor escolhe e
+    grava em `closed_dates` pela política (com revisão), e confere o calendário municipal vigente."""
+    if not 2020 <= year <= 2100:
+        raise ValueError("ano fora do intervalo")
+    easter = _easter(year)
+    national = [(date(year, 1, 1), "Confraternização Universal"), (easter - timedelta(days=2), "Sexta-feira Santa"),
+                (date(year, 4, 21), "Tiradentes"), (date(year, 5, 1), "Dia do Trabalho"),
+                (date(year, 9, 7), "Independência"), (date(year, 10, 12), "Nossa Senhora Aparecida"),
+                (date(year, 11, 2), "Finados"), (date(year, 11, 15), "Proclamação da República"),
+                (date(year, 11, 20), "Dia Nacional de Zumbi e da Consciência Negra"), (date(year, 12, 25), "Natal")]
+    optional = [(easter - timedelta(days=48), "Carnaval (segunda) — ponto facultativo"),
+                (easter - timedelta(days=47), "Carnaval (terça) — ponto facultativo"),
+                (easter + timedelta(days=60), "Corpus Christi — ponto facultativo")]
+    regional_rj = [(date(year, 1, 20), "São Sebastião — município do Rio de Janeiro (conferir)"),
+                   (date(year, 4, 23), "São Jorge — estado do RJ (conferir)")]
+    fmt = lambda xs: [{"date": d.isoformat(), "label": n} for d, n in sorted(xs)]
+    return {"year": year, "national": fmt(national), "optional": fmt(optional), "regional_rj": fmt(regional_rj),
+            "note": "Sugestão. Nada é aplicado automaticamente: escolha as datas e salve a política."}
