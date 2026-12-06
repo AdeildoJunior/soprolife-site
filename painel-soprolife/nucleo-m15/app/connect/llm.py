@@ -136,6 +136,8 @@ class LLMRequest:
     max_output_tokens: int
     refs: tuple[str, ...]
     fact_ids: tuple[str, ...] = ()
+    purpose: str = "atendimento"        # atendimento | copiloto (modelo e consumo por finalidade)
+    schema: dict | None = None          # None = SELECTION_SCHEMA
 
 
 @dataclass(frozen=True)
@@ -144,6 +146,7 @@ class LLMResult:
     input_tokens: int
     output_tokens: int
     provider: str
+    model: str = ""
 
 
 def query_terms(question: str, passages: list[Passage] = (), topics=()) -> list[str]:
@@ -282,9 +285,19 @@ class MockLLMProvider(LLMProvider):
         return LLMResult(text, estimate_tokens(request.system + request.user), estimate_tokens(text), self.id)
 
 
-def _require_authorized(provider_id: str, transport) -> None:
+def _is_simulated(transport) -> bool:
     import httpx
-    if not isinstance(transport, httpx.MockTransport) and provider_id not in LLM_AUTHORIZED:
+    if isinstance(transport, httpx.MockTransport):
+        return True
+    try:
+        import httpx2
+    except ImportError:
+        return False
+    return isinstance(transport, httpx2.MockTransport)
+
+
+def _require_authorized(provider_id: str, transport) -> None:
+    if not _is_simulated(transport) and provider_id not in LLM_AUTHORIZED:
         raise LLMRefused("llm_provider_not_authorized")
 
 
@@ -333,59 +346,86 @@ class LocalHTTPProvider(LLMProvider):
                          int(data.get("eval_count") or estimate_tokens(text)), self.id)
 
 
-class AnthropicProvider(LLMProvider):
-    """Provedor EXTERNO preparado (Messages API, formato REST documentado).
+PURPOSES = ("atendimento", "copiloto")
 
-    Bloqueado nesta etapa. Antes de ativar: DPA/base legal, avaliação LGPD,
-    preferir o SDK oficial `anthropic` (não instalado no ambiente atual) e
-    revisar orçamento. Sistema separado das mensagens, nenhuma ferramenta,
-    fallback de servidor ligado, `refusal` tratado como falha (cai para o local).
+
+class AnthropicProvider(LLMProvider):
+    """Provedor EXTERNO pelo SDK OFICIAL `anthropic` (SOPRANA-OPERATIONAL-01).
+
+    Continua BLOQUEADO em `LLM_AUTHORIZED` até: DPA/termos aceitos, avaliação LGPD,
+    credencial própria em cofre e orçamento revisado. Só aceita transporte simulado
+    (`httpx.MockTransport`) enquanto bloqueado. Sistema separado da consulta,
+    nenhuma ferramenta, saída ESTRUTURADA (esquema fechado), fallback de servidor
+    opcional, `refusal`/`max_tokens` tratados como falha (cai para o literal).
+    Modelo por finalidade (`atendimento`/`copiloto`); timeout e tentativas limitados.
     """
     id = "external"
-    ENDPOINT = "https://api.anthropic.com/v1/messages"
-    VERSION = "2026-10-21"
+    SERVER_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
     def __init__(self, api_key, model: str = "claude-opus-5-5", *, effort: str = "low", transport=None,
-                 timeout: float = 20.0):
+                 timeout: float = 20.0, max_retries: int = 1, models: dict | None = None,
+                 server_fallback: bool = True):
         key = api_key.get_secret_value() if hasattr(api_key, "get_secret_value") else api_key
         if not key or not isinstance(key, str) or not key.isascii() or not key.isprintable() or " " in key:
             raise LLMRefused("llm_api_key_required")
         if not model:
             raise LLMRefused("llm_model_required")
         _require_authorized(self.id, transport)
-        self._key, self.model, self.effort = key, model, effort
-        self._http = _client(transport, timeout)
+        try:
+            import anthropic
+        except ImportError:                                # SDK ausente ⇒ recusa explícita, nunca HTTP "na mão"
+            raise LLMRefused("llm_sdk_missing") from None
+        self.model, self.effort, self.server_fallback = model, effort, bool(server_fallback)
+        self.models = {p: m for p, m in (models or {}).items() if p in PURPOSES and m}
+        self._sdk = anthropic
+        import httpx2                                       # cliente HTTP do próprio SDK (2.x)
+        if transport is not None and not isinstance(transport, httpx2.BaseTransport):
+            raise LLMRefused("llm_transport_incompatible")
+        http = httpx2.Client(transport=transport, timeout=httpx2.Timeout(timeout, connect=3.0),
+                             follow_redirects=False, trust_env=False)
+        self._client = anthropic.Anthropic(api_key=key, http_client=http, timeout=timeout,
+                                           max_retries=int(max_retries))
 
     def __repr__(self) -> str:                         # nunca expõe a chave
         return f"AnthropicProvider(model={self.model})"
 
-    def payload(self, request: LLMRequest) -> dict:
-        return {"model": self.model, "max_tokens": request.max_output_tokens, "system": request.system,
-                "messages": [{"role": "user", "content": request.user}],
-                # 05-E — saída ESTRUTURADA: só a seleção (esquema fechado), nunca texto livre.
-                "output_config": {"effort": self.effort,
-                                  "format": {"type": "json_schema", "schema": SELECTION_SCHEMA}},
-                "fallbacks": "default"}
+    def model_for(self, purpose: str) -> str:
+        return self.models.get(purpose) or self.model
+
+    def kwargs(self, request: LLMRequest) -> dict:
+        out = {"model": self.model_for(request.purpose), "max_tokens": request.max_output_tokens,
+               "system": request.system, "messages": [{"role": "user", "content": request.user}],
+               # 05-E — saída ESTRUTURADA: só a seleção (esquema fechado), nunca texto livre.
+               "output_config": {"effort": self.effort,
+                                 "format": {"type": "json_schema", "schema": request.schema or SELECTION_SCHEMA}}}
+        if self.server_fallback:
+            out.update(fallbacks="default", betas=[self.SERVER_FALLBACK_BETA])
+        return out
 
     def complete(self, request: LLMRequest) -> LLMResult:
-        import httpx
-        headers = {"x-api-key": self._key, "anthropic-version": self.VERSION, "content-type": "application/json",
-                   "anthropic-beta": "server-side-fallback-2026-07-01"}
+        a = self._sdk
         try:
-            r = self._http.post(self.ENDPOINT, content=json.dumps(self.payload(request)), headers=headers)
-        except httpx.HTTPError:
+            msg = self._client.beta.messages.create(**self.kwargs(request))
+        except a.APITimeoutError:
+            raise LLMError("llm_timeout") from None
+        except a.APIConnectionError:
             raise LLMError("llm_unavailable") from None
-        if r.status_code != 200:
-            raise LLMError(f"llm_http_{r.status_code}")
-        try:
-            data = r.json()
-            if data.get("stop_reason") == "refusal":
-                raise LLMError("llm_refusal")
-            text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
-            usage = data.get("usage") or {}
-        except (ValueError, AttributeError, TypeError):
+        except a.RateLimitError:
+            raise LLMError("llm_http_429") from None
+        except a.APIStatusError as exc:
+            raise LLMError(f"llm_http_{exc.status_code}") from None
+        except (a.APIError, ValueError, TypeError):
             raise LLMError("llm_bad_response") from None
-        return LLMResult(text, int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0), self.id)
+        if not hasattr(msg, "stop_reason"):                 # corpo fora do contrato (HTML, texto)
+            raise LLMError("llm_bad_response")
+        usage = getattr(msg, "usage", None)
+        tin, tout = int(getattr(usage, "input_tokens", 0) or 0), int(getattr(usage, "output_tokens", 0) or 0)
+        if msg.stop_reason == "refusal":
+            raise LLMError("llm_refusal")
+        if msg.stop_reason == "max_tokens":
+            raise LLMError("llm_truncated")
+        text = "".join(getattr(b, "text", "") for b in (msg.content or []) if getattr(b, "type", "") == "text")
+        return LLMResult(text, tin, tout, self.id, getattr(msg, "model", "") or self.model_for(request.purpose))
 
 
 def build_provider(settings, *, transport=None) -> LLMProvider | None:
@@ -400,31 +440,86 @@ def build_provider(settings, *, transport=None) -> LLMProvider | None:
     if kind == "local":
         return LocalHTTPProvider(settings.connect_soprana_llm_local_url, settings.connect_soprana_llm_local_model,
                                  transport=transport, timeout=settings.connect_soprana_llm_timeout_seconds)
+    return build_external(settings, transport=transport)
+
+
+def build_external(settings, *, transport=None) -> "AnthropicProvider":
     return AnthropicProvider(settings.connect_soprana_llm_external_api_key,
                              settings.connect_soprana_llm_external_model,
                              effort=settings.connect_soprana_llm_external_effort, transport=transport,
-                             timeout=settings.connect_soprana_llm_timeout_seconds)
+                             timeout=settings.connect_soprana_llm_timeout_seconds,
+                             max_retries=getattr(settings, "connect_soprana_llm_external_max_retries", 1),
+                             models={"copiloto": getattr(settings, "connect_soprana_llm_external_model_copiloto", "")},
+                             server_fallback=getattr(settings, "connect_soprana_llm_external_server_fallback", True))
+
+
+# ------------------------------------------------------------------ preços e limites
+
+def parse_prices(spec: str) -> dict[str, tuple[float, float]]:
+    """`"modelo=entrada:saida;..."` (USD por milhão de tokens) → {modelo: (entrada, saída)}.
+    Entrada malformada é IGNORADA (custo fica desconhecido), nunca inventada."""
+    out = {}
+    for part in (spec or "").split(";"):
+        model, _, prices = part.strip().partition("=")
+        pin, _, pout = prices.partition(":")
+        try:
+            a, b = float(pin), float(pout)
+        except ValueError:
+            continue
+        if model.strip() and a >= 0 and b >= 0:
+            out[model.strip()] = (a, b)
+    return out
+
+
+def cost_usd(prices: dict, model: str, input_tokens: int, output_tokens: int) -> float | None:
+    p = prices.get(model)
+    if p is None:
+        return None
+    return round((input_tokens * p[0] + output_tokens * p[1]) / 1_000_000, 6)
+
+
+def monthly_ceiling(settings) -> int | None:
+    """Teto mensal EFETIVO em tokens: o menor entre o de tokens e o derivado do teto em USD
+    (preço de SAÍDA — o mais caro — aplicado a todo token: conservador). None = sem teto;
+    0 = FECHADO (ex.: teto em USD sem preço conhecido)."""
+    tokens = int(getattr(settings, "connect_soprana_llm_monthly_tokens", 0) or 0) or None
+    usd = float(getattr(settings, "connect_soprana_llm_monthly_usd", 0) or 0)
+    if usd > 0 and settings.connect_soprana_llm_provider == "external":
+        prices = parse_prices(getattr(settings, "connect_soprana_llm_prices", ""))
+        models = {settings.connect_soprana_llm_external_model,
+                  getattr(settings, "connect_soprana_llm_external_model_copiloto", "") or
+                  settings.connect_soprana_llm_external_model}
+        worst = max((prices[m][1] for m in models if m in prices), default=None)
+        # Sem preço conhecido não há como respeitar o teto em dinheiro ⇒ teto ZERO (fecha).
+        by_usd = int(usd * 1_000_000 / worst) if worst else 0
+        tokens = min(tokens, by_usd) if tokens is not None else by_usd
+    return tokens
 
 
 # ------------------------------------------------------------------ consumo
 
 
 BUDGET_ROW = "_reserva"     # linha técnica por marca/dia: tokens RESERVADOS (não é provedor)
+MONTH_ROW = "_reserva_mes"  # linha técnica por marca/MÊS (dia = 1º do mês)
+
+
+def month_key(day: date) -> date:
+    return day.replace(day=1)
 
 
 class Budget:
     """INTEGRATION-02 — orçamento diário por marca com RESERVA ATÔMICA.
+    SOPRANA-OPERATIONAL-01 — e teto MENSAL (linha `_reserva_mes` no 1º dia do mês).
 
-    Antes: ler o consumo e depois registrar (duas composições simultâneas podiam
-    passar juntas do limite). Agora: um único `UPDATE … WHERE reservado + n <=
-    limite` decide; no PostgreSQL roda numa transação CURTA e independente (não
-    segura trava durante a chamada ao provedor nem depende do commit do
-    atendimento). Depois da chamada, a reserva é ajustada ao consumo real; falha
-    antes do consumo devolve a reserva. Em SQLite (testes/demo) usa a própria
-    sessão — o banco já serializa escritas."""
+    Um único `UPDATE … WHERE reservado + n <= limite` decide cada teto; se o mensal
+    recusa, a reserva diária é desfeita na MESMA transação. No PostgreSQL roda numa
+    transação CURTA e independente (não segura trava durante a chamada ao provedor
+    nem depende do commit do atendimento). Depois da chamada, a reserva é ajustada
+    ao consumo real (só para baixo). Em SQLite (testes/demo) usa a própria sessão."""
 
-    def __init__(self, db, daily: int):
+    def __init__(self, db, daily: int, monthly: int | None = None):
         self.db, self.daily = db, daily
+        self.monthly = None if monthly is None else max(0, int(monthly))     # None = sem teto; 0 = fechado
 
     def _run(self, fn):
         bind = self.db.get_bind()
@@ -438,27 +533,38 @@ class Budget:
             s.commit()
             return out
 
-    def _ensure(self, s, tenant: str, day: date) -> None:
+    def _ensure(self, s, tenant: str, day: date, row: str = BUDGET_ROW) -> None:
         from ..models import SopranaLLMUsage as U
         dialect = s.get_bind().dialect.name
         if dialect == "postgresql":
             from sqlalchemy.dialects.postgresql import insert
         else:
             from sqlalchemy.dialects.sqlite import insert
-        s.execute(insert(U).values(tenant=tenant, day=day, provider=BUDGET_ROW, requests=0, input_tokens=0,
+        s.execute(insert(U).values(tenant=tenant, day=day, provider=row, requests=0, input_tokens=0,
                                    output_tokens=0, fallbacks=0, rejected=0).on_conflict_do_nothing())
 
     def reserve(self, tenant: str, day: date, tokens: int) -> bool:
         from sqlalchemy import update
         from ..models import SopranaLLMUsage as U
 
+        def take(s, d, row, limit):
+            return s.execute(update(U).where(U.tenant == tenant, U.day == d, U.provider == row,
+                                             U.rejected == 0, U.input_tokens + tokens <= limit)
+                             .values(input_tokens=U.input_tokens + tokens, requests=U.requests + 1)
+                             .execution_options(synchronize_session=False)).rowcount == 1
+
         def op(s):
             self._ensure(s, tenant, day)
-            r = s.execute(update(U).where(U.tenant == tenant, U.day == day, U.provider == BUDGET_ROW,
-                                          U.rejected == 0, U.input_tokens + tokens <= self.daily)
-                          .values(input_tokens=U.input_tokens + tokens, requests=U.requests + 1)
-                          .execution_options(synchronize_session=False))
-            return r.rowcount == 1
+            if not take(s, day, BUDGET_ROW, self.daily):
+                return False
+            if self.monthly is not None:
+                self._ensure(s, tenant, month_key(day), MONTH_ROW)
+                if not take(s, month_key(day), MONTH_ROW, self.monthly):
+                    s.execute(update(U).where(U.tenant == tenant, U.day == day, U.provider == BUDGET_ROW)
+                              .values(input_tokens=U.input_tokens - tokens, requests=U.requests - 1)
+                              .execution_options(synchronize_session=False))
+                    return False
+            return True
         return self._run(op)
 
     def refund(self, tenant: str, day: date, unused: int) -> None:
@@ -479,15 +585,20 @@ class Budget:
                       .execution_options(synchronize_session=False))
         self._run(op)
 
-    def status(self, tenant: str, day: date) -> dict:
-        """Verificação: reservado ≤ teto SEMPRE (UPDATE condicionado); `overruns` > 0 = dia fechado."""
+    def _row(self, tenant, day, row):
         from sqlalchemy import select
         from ..models import SopranaLLMUsage as U
-        row = self.db.execute(select(U.input_tokens, U.rejected).where(
-            U.tenant == tenant, U.day == day, U.provider == BUDGET_ROW)).first()
-        reserved, overruns = (int(row[0]), int(row[1])) if row else (0, 0)
+        r = self.db.execute(select(U.input_tokens, U.rejected).where(
+            U.tenant == tenant, U.day == day, U.provider == row)).first()
+        return (int(r[0]), int(r[1])) if r else (0, 0)
+
+    def status(self, tenant: str, day: date) -> dict:
+        """Verificação: reservado ≤ teto SEMPRE (UPDATE condicionado); `overruns` > 0 = dia fechado."""
+        reserved, overruns = self._row(tenant, day, BUDGET_ROW)
+        month = self._row(tenant, month_key(day), MONTH_ROW)[0]
         return {"reserved": reserved, "daily": self.daily, "overruns": overruns,
-                "within_ceiling": reserved <= self.daily}
+                "within_ceiling": reserved <= self.daily and (self.monthly is None or month <= self.monthly),
+                "month_reserved": month, "monthly": self.monthly}
 
     def adjust(self, tenant: str, day: date, delta: int) -> None:
         from sqlalchemy import case, update
@@ -501,6 +612,10 @@ class Budget:
                                       U.rejected == 0)
                       .values(input_tokens=case((new < 0, 0), else_=new))
                       .execution_options(synchronize_session=False))
+            if self.monthly is not None:
+                s.execute(update(U).where(U.tenant == tenant, U.day == month_key(day), U.provider == MONTH_ROW)
+                          .values(input_tokens=case((new < 0, 0), else_=new))
+                          .execution_options(synchronize_session=False))
         self._run(op)
 
     def used(self, tenant: str, day: date) -> int:
@@ -510,24 +625,76 @@ class Budget:
                                                                U.provider == BUDGET_ROW)) or 0)
 
 
-def usage_summary(db, tenant: str, *, days: int, today: date, daily_budget: int) -> dict:
+def _level(used: int, limit: int | None, alert_percent: int) -> str:
+    if limit is None:
+        return "sem_teto"
+    if used >= limit:
+        return "esgotado"
+    return "alerta" if used * 100 >= limit * alert_percent else "ok"
+
+
+def usage_summary(db, tenant: str, *, days: int, today: date, daily_budget: int, monthly_budget: int | None = None,
+                  alert_percent: int = 80, prices: dict | None = None, models: dict | None = None) -> dict:
+    """Consumo agregado (só contagens). `providers` por provedor (compatível); `by_purpose` por
+    provedor+finalidade com custo ESTIMADO quando há preço configurado para o modelo."""
     from datetime import timedelta
     from sqlalchemy import select
     from ..models import SopranaLLMUsage as U
-    rows = db.execute(select(U).where(U.tenant == tenant, U.day > today - timedelta(days=days))).scalars().all()
-    per = {}
+    since = min(today - timedelta(days=days), month_key(today) - timedelta(days=1))
+    rows = db.execute(select(U).where(U.tenant == tenant, U.day > since)).scalars().all()
+    keys = ("requests", "input_tokens", "output_tokens", "fallbacks", "rejected")
+    per, purposes, month = {}, {}, {k: 0 for k in keys}
     for r in rows:
         if r.provider.startswith("_"):
-            continue                      # linha técnica de reserva
-        acc = per.setdefault(r.provider, {"provider": r.provider, "requests": 0, "input_tokens": 0, "output_tokens": 0,
-                                          "fallbacks": 0, "rejected": 0})
-        for k in ("requests", "input_tokens", "output_tokens", "fallbacks", "rejected"):
-            acc[k] += getattr(r, k)
-    status = Budget(db, daily_budget).status(tenant, today)
+            continue                      # linhas técnicas de reserva
+        prov, _, purpose = r.provider.partition(":")
+        purpose = purpose or "atendimento"
+        if r.day >= month_key(today):
+            for k in keys:
+                month[k] += getattr(r, k)
+            acc = purposes.setdefault((prov, purpose), {"provider": prov, "purpose": purpose, **{k: 0 for k in keys}})
+            for k in keys:
+                acc[k] += getattr(r, k)
+        if r.day > today - timedelta(days=days):
+            acc = per.setdefault(prov, {"provider": prov, **{k: 0 for k in keys}})
+            for k in keys:
+                acc[k] += getattr(r, k)
+    prices, models = prices or {}, models or {}
+    total_cost, unknown = 0.0, False
+    for (prov, purpose), acc in purposes.items():
+        model = models.get(purpose) if prov == "external" else None
+        acc["model"] = model
+        c = cost_usd(prices, model, acc["input_tokens"], acc["output_tokens"]) if model else None
+        acc["cost_usd"] = c
+        if prov == "external" and c is None and acc["requests"]:
+            unknown = True
+        total_cost += c or 0.0
+    status = Budget(db, daily_budget, monthly_budget).status(tenant, today)
     used = status["reserved"]
     remaining = 0 if status["overruns"] else max(0, daily_budget - used)
+    day_level = "esgotado" if status["overruns"] else _level(used, daily_budget, alert_percent)
+    month_level = _level(status["month_reserved"], monthly_budget, alert_percent)
+    order = ("esgotado", "alerta", "ok", "sem_teto")
     return {"providers": sorted(per.values(), key=lambda x: x["provider"]), "today_tokens": used,
-            "daily_budget": daily_budget, "remaining_today": remaining}
+            "daily_budget": daily_budget, "remaining_today": remaining,
+            "month_tokens": status["month_reserved"], "monthly_budget": monthly_budget,
+            "remaining_month": (max(0, monthly_budget - status["month_reserved"])
+                                if monthly_budget is not None else None),
+            "by_purpose": sorted(purposes.values(), key=lambda x: (x["provider"], x["purpose"])),
+            "month_totals": month, "month_cost_usd": round(total_cost, 4),
+            "cost_known": not unknown, "alert_percent": alert_percent,
+            "alert": {"day": day_level, "month": month_level,
+                      "level": min((day_level, month_level), key=order.index)}}
+
+
+def usage_from_settings(db, tenant: str, settings, *, days: int, today: date) -> dict:
+    model = settings.connect_soprana_llm_external_model
+    return usage_summary(db, tenant, days=days, today=today, daily_budget=settings.connect_soprana_llm_daily_tokens,
+                         monthly_budget=monthly_ceiling(settings),
+                         alert_percent=settings.connect_soprana_llm_alert_percent,
+                         prices=parse_prices(settings.connect_soprana_llm_prices),
+                         models={"atendimento": model,
+                                 "copiloto": settings.connect_soprana_llm_external_model_copiloto or model})
 
 
 # ------------------------------------------------------------------ composição fundamentada (RAG)
@@ -535,16 +702,18 @@ def usage_summary(db, tenant: str, *, days: int, today: date, daily_budget: int)
 
 
 class UsageLedger:
-    """Consumo por marca/dia/provedor. 05-E: gravado em transação INDEPENDENTE no PostgreSQL
-    (o mesmo mecanismo da reserva): rollback do atendimento não apaga o que foi gasto."""
+    """Consumo por marca/dia/provedor[:finalidade]. 05-E: gravado em transação INDEPENDENTE no
+    PostgreSQL (o mesmo mecanismo da reserva): rollback do atendimento não apaga o que foi gasto.
+    SOPRANA-OPERATIONAL-01 — finalidade diferente de `atendimento` vira `provedor:finalidade`."""
 
     def __init__(self, db):
         self.db = db
 
-    def record(self, tenant: str, day: date, provider: str, **inc) -> None:
+    def record(self, tenant: str, day: date, provider: str, purpose: str = "atendimento", **inc) -> None:
         from sqlalchemy import update
         from ..models import SopranaLLMUsage as U
         budget = Budget(self.db, 0)
+        key = provider if purpose == "atendimento" else f"{provider}:{purpose}"[:20]
 
         def op(s):
             dialect = s.get_bind().dialect.name
@@ -552,9 +721,9 @@ class UsageLedger:
                 from sqlalchemy.dialects.postgresql import insert
             else:
                 from sqlalchemy.dialects.sqlite import insert
-            s.execute(insert(U).values(tenant=tenant, day=day, provider=provider, requests=0, input_tokens=0,
+            s.execute(insert(U).values(tenant=tenant, day=day, provider=key, requests=0, input_tokens=0,
                                        output_tokens=0, fallbacks=0, rejected=0).on_conflict_do_nothing())
-            s.execute(update(U).where(U.tenant == tenant, U.day == day, U.provider == provider)
+            s.execute(update(U).where(U.tenant == tenant, U.day == day, U.provider == key)
                       .values(**{k: getattr(U, k) + int(v) for k, v in inc.items()})
                       .execution_options(synchronize_session=False))
         budget._run(op)
@@ -594,14 +763,15 @@ def selection_marker(provider_id: str) -> str:
 
 class GroundedComposer:
     def __init__(self, db, provider: LLMProvider, *, clock=None, max_output_tokens: int = 400,
-                 max_input_tokens: int = 4000, daily_tokens: int = 200000, context_turns: int = 6):
+                 max_input_tokens: int = 4000, daily_tokens: int = 200000, context_turns: int = 6,
+                 monthly_tokens: int | None = None):
         self.db = db
         self.brain = Brain(db, clock=clock) if clock else Brain(db)
         self.provider = provider
         self.max_output, self.max_input = max_output_tokens, max_input_tokens
         self.daily = daily_tokens
         self.ledger = UsageLedger(db)
-        self.budget = Budget(db, daily_tokens)
+        self.budget = Budget(db, daily_tokens, monthly_tokens)
 
     @classmethod
     def from_settings(cls, db, settings, *, clock=None, transport=None):
@@ -610,7 +780,8 @@ class GroundedComposer:
             return None
         return cls(db, provider, clock=clock, max_output_tokens=settings.connect_soprana_llm_max_output_tokens,
                    max_input_tokens=settings.connect_soprana_llm_max_input_tokens,
-                   daily_tokens=settings.connect_soprana_llm_daily_tokens)
+                   daily_tokens=settings.connect_soprana_llm_daily_tokens,
+                   monthly_tokens=monthly_ceiling(settings))
 
     def passage(self, tenant: str, d: Doc) -> Passage | None:
         return passage_for(self.brain, tenant, d)

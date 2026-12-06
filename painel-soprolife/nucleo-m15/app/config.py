@@ -176,6 +176,23 @@ class Settings(BaseSettings):
     connect_soprana_llm_external_model: str = "claude-opus-5-5"
     connect_soprana_llm_external_effort: Literal["low", "medium", "high"] = "low"
     connect_soprana_llm_external_api_key: SecretStr | None = None
+    # SOPRANA-OPERATIONAL-01 — provedor real via SDK oficial `anthropic` (ainda BLOQUEADO em
+    # LLM_AUTHORIZED). Modelo por FINALIDADE: vazio = usa `..._external_model`. Nenhum modelo
+    # ou preço é "verdade" do código: conferir a documentação vigente antes de ativar.
+    connect_soprana_llm_external_model_copiloto: str = ""
+    connect_soprana_llm_external_max_retries: int = Field(default=1, ge=0, le=3)
+    # Fallback de servidor da Anthropic em recusa de classificador (beta documentado).
+    connect_soprana_llm_external_server_fallback: bool = True
+    # Teto MENSAL de tokens por marca (0 = sem teto mensal; o diário continua valendo).
+    connect_soprana_llm_monthly_tokens: int = Field(default=3_000_000, ge=0, le=300_000_000)
+    # Alerta quando o consumo do dia ou do mês passa deste percentual do teto.
+    connect_soprana_llm_alert_percent: int = Field(default=80, ge=10, le=100)
+    # Preços em USD por MILHÃO de tokens: "modelo=entrada:saida;modelo2=...". Vazio = custo
+    # "desconhecido" (só tokens). Preencher a partir da página oficial de preços vigente.
+    connect_soprana_llm_prices: str = ""
+    # Teto MONETÁRIO mensal por marca em USD (0 = sem teto). Exige preço do modelo; vira teto de
+    # tokens conservador (preço da SAÍDA aplicado a todo token reservado). Sem preço ⇒ fecha.
+    connect_soprana_llm_monthly_usd: float = Field(default=0.0, ge=0.0, le=100_000.0)
 
     # Fiscal foundation: only the in-process mock has an implementation.
     nfse_enabled: bool = False

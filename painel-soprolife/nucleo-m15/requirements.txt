@@ -38,3 +38,8 @@ signxml==5.1.0
 # `pip install -r requirements.txt` limpo não o instalava. Mesma versão já
 # fixada no lock e validada com o TestClient (ver o cabeçalho deste ficheiro).
 httpx==0.28.1
+
+# SOPRANA-OPERATIONAL-01 — SDK OFICIAL do provedor externo da Soprana (app/connect/llm.py).
+# Importado só quando o provedor `external` é construído; continua BLOQUEADO em LLM_AUTHORIZED.
+# A série 2.x usa `httpx2` (cliente próprio), sem tocar no httpx 0.28 do núcleo.
+anthropic==2.14.0

@@ -540,9 +540,8 @@ def metrics(db, tenant: str, *, days: int = 30, now: datetime | None = None) -> 
                       "avg_score": round(r["score_sum"] / r["scored"], 2) if r["scored"] else None,
                       "base": "published" if ref.startswith("kb:") else "fixture"})
     from ..config import get_settings
-    from .llm import usage_summary
-    llm = usage_summary(db, tenant, days=days, today=(now or datetime.now(timezone.utc)).date(),
-                        daily_budget=get_settings().connect_soprana_llm_daily_tokens)
+    from .llm import usage_from_settings
+    llm = usage_from_settings(db, tenant, get_settings(), days=days, today=(now or datetime.now(timezone.utc)).date())
     llm["provider_configured"] = get_settings().connect_soprana_llm_provider
     return {"days": days, "articles": items, "gaps": dict(sorted(gaps.items(), key=lambda x: -x[1])),
             "lab": dict(lab), "total_gaps": sum(gaps.values()),

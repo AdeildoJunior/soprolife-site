@@ -491,11 +491,25 @@ def _req():
 
 
 def test_external_provider_is_prepared_but_blocked_without_simulated_transport():
+    import httpx2
     assert LLM_AUTHORIZED == frozenset({"mock"})
     with pytest.raises(LLMRefused, match="llm_provider_not_authorized"):
         AnthropicProvider(SecretStr("sk-sintetica-de-teste"))
     with pytest.raises(LLMRefused, match="llm_api_key_required"):
-        AnthropicProvider(None, transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+        AnthropicProvider(None, transport=httpx2.MockTransport(lambda r: httpx2.Response(200)))
+
+
+def _anthropic(handler, **kw):
+    import httpx2
+    return AnthropicProvider(SecretStr("sk-sintetica-de-teste"), transport=httpx2.MockTransport(handler),
+                             max_retries=0, **kw)
+
+
+def _msg(text='{"trechos": [], "fatos": []}', stop="end_turn", model="modelo-x"):
+    import httpx2
+    return httpx2.Response(200, json={"id": "msg_sint", "type": "message", "role": "assistant", "model": model,
+                                      "content": [{"type": "text", "text": text}] if text is not None else [],
+                                      "stop_reason": stop, "usage": {"input_tokens": 50, "output_tokens": 7}})
 
 
 def test_external_provider_requests_a_structured_selection_only():
@@ -503,20 +517,50 @@ def test_external_provider_requests_a_structured_selection_only():
 
     def handler(request):
         seen.append(request)
-        return httpx.Response(200, json={"content": [{"type": "thinking", "thinking": ""},
-                                                     {"type": "text", "text": '{"trechos": [], "fatos": []}'}],
-                                         "stop_reason": "end_turn", "usage": {"input_tokens": 50, "output_tokens": 7}})
-    p = AnthropicProvider(SecretStr("sk-sintetica-de-teste"), transport=httpx.MockTransport(handler))
+        return _msg()
+    p = _anthropic(handler)
     res = p.complete(_req())
     body = json.loads(seen[0].content)
+    assert seen[0].url.path == "/v1/messages" and "sk-sintetica-de-teste" in seen[0].headers["authorization"]
     assert body["system"] == "instruções" and body["messages"] == [{"role": "user", "content": _req().user}]
     assert body["output_config"]["format"]["type"] == "json_schema" and "tools" not in body
     assert body["output_config"]["format"]["schema"]["additionalProperties"] is False
-    assert (res.input_tokens, res.output_tokens) == (50, 7) and "sk-" not in repr(p)
-    refusing = AnthropicProvider(SecretStr("sk-sintetica-de-teste"), transport=httpx.MockTransport(
-        lambda r: httpx.Response(200, json={"content": [], "stop_reason": "refusal"})))
+    assert body["fallbacks"] == "default" and "server-side-fallback" in seen[0].headers["anthropic-beta"]
+    assert (res.input_tokens, res.output_tokens, res.model) == (50, 7, "modelo-x") and "sk-" not in repr(p)
     with pytest.raises(LLMError, match="llm_refusal"):
-        refusing.complete(_req())
+        _anthropic(lambda r: _msg(None, "refusal")).complete(_req())
+    with pytest.raises(LLMError, match="llm_truncated"):
+        _anthropic(lambda r: _msg('{"trechos": [', "max_tokens")).complete(_req())
+
+
+def test_external_provider_model_per_purpose_and_no_server_fallback_when_disabled():
+    seen = []
+    p = _anthropic(lambda r: seen.append(json.loads(r.content)) or _msg(), model="modelo-atendimento",
+                   models={"copiloto": "modelo-copiloto", "invalida": "x"}, server_fallback=False)
+    p.complete(_req())
+    from dataclasses import replace
+    p.complete(replace(_req(), purpose="copiloto", schema={"type": "object"}))
+    assert [b["model"] for b in seen] == ["modelo-atendimento", "modelo-copiloto"]
+    assert "fallbacks" not in seen[0] and seen[1]["output_config"]["format"]["schema"] == {"type": "object"}
+
+
+@pytest.mark.parametrize("respond,code", [
+    ("timeout", "llm_timeout"), ("connect", "llm_unavailable"), (429, "llm_http_429"), (529, "llm_http_529"),
+    (500, "llm_http_500"), ("garbage", "llm_bad_response")])
+def test_external_provider_failures_map_to_closed_codes(respond, code):
+    import httpx2
+
+    def handler(request):
+        if respond == "timeout":
+            raise httpx2.ReadTimeout("t", request=request)
+        if respond == "connect":
+            raise httpx2.ConnectError("c", request=request)
+        if respond == "garbage":
+            return httpx2.Response(200, content=b"<html>")
+        return httpx2.Response(respond, json={"type": "error", "error": {"type": "x", "message": "sintético"}})
+    with pytest.raises(LLMError) as e:
+        _anthropic(handler).complete(_req())
+    assert e.value.code == code and "sintético" not in str(e.value)
 
 
 def test_local_provider_only_loopback_structured_and_blocked_without_simulated_transport():

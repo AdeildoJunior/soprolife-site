@@ -430,8 +430,9 @@ def copilot_tools(user: User = Depends(READ)):
 
 def _copilot(request: Request, tenant: str, user: User):
     from ..connect.copilot import Copilot, interpreter_for
+    from ..db import get_sessionmaker
     s = get_settings()
-    interp, note = interpreter_for(s)
+    interp, note = interpreter_for(s, tenant=tenant, sessionmaker=get_sessionmaker())
     return Copilot(request.app, request.headers, tenant=tenant, user_id=user.id, secret=s.resolved_auth_secret(),
                    interpreter=interp, note=note)
 
