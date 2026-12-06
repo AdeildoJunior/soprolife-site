@@ -116,3 +116,14 @@ def test_copilot_external_stays_blocked_without_simulated_transport():
     assert interp.name == "local" and note == "copilot_interpreter_blocked"
     with pytest.raises(Exception):
         AnthropicProvider(SecretStr("sk-sintetica"))                         # sem transporte simulado: recusa
+
+
+def test_synthetic_homologation_script_runs_offline_and_refuses_real():
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "scripts" / "soprana_llm_homologacao.py"
+    spec = importlib.util.spec_from_file_location("homolog", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.main(["--json"]) == 0                       # simulado, nenhum vazamento para o provedor
+    assert mod.main(["--real"]) == 3                       # bloqueado: nada é chamado
