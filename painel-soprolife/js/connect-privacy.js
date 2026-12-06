@@ -57,6 +57,11 @@
       state.data = await api("/connect/privacy/overview?tenant=" + state.tenant);
       state.data.policyText = await api("/connect/privacy/policies?tenant=" + state.tenant);
     } catch (e) { state.data = { error: e.message || "Central indisponível" }; }
+    // SOPRANA-OPERATIONAL-01 — governança e solicitações (exigem persistência em banco; ausentes = ocultas).
+    state.gov = null; state.reqs = null; state.versions = null;
+    try { state.gov = await api("/connect/privacy/governance"); } catch (e) { state.gov = null; }
+    try { state.reqs = await api("/connect/privacy/requests?tenant=" + state.tenant); } catch (e) { state.reqs = null; }
+    try { state.versions = await api("/connect/privacy/policy-versions?tenant=" + state.tenant); } catch (e) { state.versions = null; }
     if (state.lab === null) {
       // Simulador só para admin (o servidor também recusa os demais e some em produção).
       var g = window.SoproBootGate;
@@ -212,6 +217,58 @@
       gates, form, el("h4", { text: "Histórico (append-only)" }), hist);
   }
 
+  var KIND = { acesso: "Acesso", eliminacao: "Eliminação", revogacao: "Revogação", correcao: "Correção" };
+  var RST = { recebida: "Recebida", em_analise: "Em análise", atendida: "Atendida", atendida_parcial: "Atendida em parte",
+    negada_motivada: "Negada (motivada)", pendente_decisao_juridica: "Aguardando decisão jurídica" };
+
+  async function openRequest(form) {
+    var f = new FormData(form);
+    var body = { tenant: state.tenant, kind: f.get("kind"), origin: f.get("origin") };
+    if (state.selected) body.subject_ref = state.selected;
+    try { await api("/connect/privacy/requests", { method: "POST", body: JSON.stringify(body) }); await load(); }
+    catch (e) { alertMsg(e.message); }
+  }
+  async function decideRequest(id) {
+    try { await api("/connect/privacy-requests/" + id + "/decide?tenant=" + state.tenant, { method: "POST" }); await load(); }
+    catch (e) { alertMsg(e.message); }
+  }
+  function alertMsg(m) { state.msg = m || "Falha"; render(); }
+
+  function governancePanel() {
+    var g = state.gov; if (!g) return null;
+    var pend = g.pending_decisions || [];
+    return el("section", { class: "pv-gov", "data-pv": "governance" }, el("h3", { text: "Decisões institucionais e jurídicas" }),
+      el("p", { class: "pv-muted", text: "Fiscal e clínico são protegidos (nunca eliminados pelo sistema). Nada abaixo é preenchido automaticamente." }),
+      pend.length ? el("ul", { class: "pv-pend" }, pend.map(function (x) { return el("li", { text: x }); }))
+        : el("p", { text: "Nenhuma decisão pendente." }),
+      el("h4", { text: "Fornecedores e operadores" }),
+      el("ul", { class: "pv-proc" }, (g.processors || []).map(function (p) { return el("li", {}, el("b", { text: p.name }), " — " + p.purpose + " · ", pill(p.status, { pendente: "pendente", aprovado: "aprovado" })); })));
+  }
+
+  function requestsPanel() {
+    if (!state.reqs) return null;
+    var form = el("form", { class: "pv-form", onsubmit: function (e) { e.preventDefault(); openRequest(e.target); } },
+      el("label", {}, "Pedido ", el("select", { name: "kind" }, Object.keys(KIND).map(function (k) { return el("option", { value: k, text: KIND[k] }); }))),
+      el("label", {}, "Como pediu ", el("select", { name: "origin" }, [["pedido_no_canal", "Na conversa"], ["pedido_por_telefone", "Por telefone"], ["pedido_presencial", "Presencial"], ["pedido_por_email", "Por e-mail"], ["outro", "Outro"]].map(function (r) { return el("option", { value: r[0], text: r[1] }); }))),
+      el("button", { type: "submit", class: "pv-btn", disabled: !state.selected, text: state.selected ? "Registrar para o titular selecionado" : "Selecione um titular" }));
+    var list = el("ul", { class: "pv-reqs" }, state.reqs.items.length ? state.reqs.items.map(function (r) {
+      var open = ["em_analise", "pendente_decisao_juridica"].indexOf(r.status) >= 0;
+      return el("li", { "data-request": r.id }, el("b", { text: KIND[r.kind] || r.kind }), " · ", pill(r.status, RST), " · recebida " + when(r.received_at),
+        r.missing_decisions.length ? el("p", { class: "pv-muted", text: "Falta decidir: " + r.missing_decisions.join(", ") }) : null,
+        r.retained.length ? el("p", { class: "pv-muted", text: "Retido com fundamento: " + r.retained.map(function (x) { return x.category; }).join(", ") }) : null,
+        open && r.status === "em_analise" ? el("button", { type: "button", class: "pv-link", text: "Executar e responder", onclick: function () { decideRequest(r.id); } }) : null);
+    }) : [el("li", { class: "pv-muted", text: "Nenhuma solicitação." })]);
+    return el("section", { class: "pv-req", "data-pv": "requests" }, el("h3", { text: "Solicitações do titular" }), form, list);
+  }
+
+  function versionsPanel() {
+    var v = state.versions; if (!v) return null;
+    return el("section", { class: "pv-ver", "data-pv": "versions" }, el("h3", { text: "Versões da política" }),
+      el("p", { class: "pv-muted", text: v.publish_enabled ? "Publicação habilitada para versões aprovadas." : "Publicação desligada: nenhuma versão é publicada sem aprovação e liberação." }),
+      el("ul", {}, v.items.length ? v.items.map(function (x) { return el("li", {}, el("b", { text: x.version }), " · " + x.status + (x.approved_by_name ? " · aprovada por " + x.approved_by_name : "")); })
+        : [el("li", { class: "pv-muted", text: "Nenhuma versão administrada ainda (vale o catálogo do repositório)." })]));
+  }
+
   function render() {
     var r = root();
     if (!r) return;
@@ -221,8 +278,9 @@
       el("p", { class: "pv-muted", text: "Ciência da política, consentimentos por finalidade, recusas e revogações dos canais WhatsApp, Direct e chat. Sem telefone, nome ou conteúdo." })));
     if (!d) { r.appendChild(el("p", { class: "pv-muted", text: "Carregando…" })); return; }
     if (d.error) { r.appendChild(el("p", { class: "pv-err", text: d.error })); return; }
+    if (state.msg) { r.appendChild(el("p", { class: "pv-err", text: state.msg })); state.msg = null; }
     r.appendChild(el("div", { class: "pv-grid" },
-      el("div", { class: "pv-col" }, overview(d), detail(state.detail)),
+      el("div", { class: "pv-col" }, overview(d), detail(state.detail), requestsPanel(), governancePanel(), versionsPanel()),
       state.lab ? el("div", { class: "pv-col pv-col-lab" }, phone()) : null));
   }
 
