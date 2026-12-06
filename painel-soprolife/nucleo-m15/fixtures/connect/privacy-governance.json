@@ -1,0 +1,26 @@
+{
+  "_leia": "Decisões JURÍDICAS e institucionais ficam aqui, explícitas. Nenhum campo nulo é preenchido pelo sistema. Enquanto `legal_basis` de uma categoria retida estiver nulo, a resposta motivada não pode ser emitida (status pendente_decisao_juridica). Fiscal e clínico NUNCA são eliminados pelo sistema, qualquer que seja a configuração.",
+  "controller": {"name": null, "dpo_name": null, "dpo_contact": null, "approved_by": null},
+  "request_deadline_days": null,
+  "categories": {
+    "fiscal":        {"label": "Documentos fiscais (NFS-e)",          "action": "reter",     "legal_basis": null, "retention": null, "protected": true},
+    "clinico":       {"label": "Exames, laudos e registros clínicos", "action": "reter",     "legal_basis": null, "retention": null, "protected": true},
+    "financeiro":    {"label": "Lançamentos financeiros",             "action": "reter",     "legal_basis": null, "retention": null, "protected": false},
+    "consentimentos":{"label": "Histórico de consentimentos",         "action": "reter",     "legal_basis": null, "retention": null, "protected": false},
+    "atendimento":   {"label": "Conversas do Connect",                "action": "eliminar",  "legal_basis": null, "retention": null, "protected": false},
+    "crm":           {"label": "Contatos, retornos e leads",          "action": "pendente_decisao", "legal_basis": null, "retention": null, "protected": false}
+  },
+  "bases": {
+    "_leia": "Separação obrigatória. Cada item é decisão do controlador; `approved` só muda por pessoa responsável.",
+    "consentimento": {"purposes": ["lembretes", "marketing", "aprendizado_ia"], "approved": false},
+    "ciencia": {"purposes": ["ciencia_politica"], "approved": false, "note": "ciência da política não é consentimento"},
+    "obrigacao_legal": {"categories": ["fiscal", "clinico"], "approved": false},
+    "atendimento": {"purposes": ["atendimento"], "basis": null, "approved": false}
+  },
+  "processors": [
+    {"name": "Meta Platforms (WhatsApp Cloud API / Instagram)", "role": null, "purpose": "mensageria dos canais", "data": ["telefone ou id do canal", "conteúdo das mensagens"], "country": null, "contract": null, "dpa": null, "status": "pendente"},
+    {"name": "Anthropic (Claude API)", "role": null, "purpose": "seleção assistida da Soprana (só identificadores)", "data": ["identificadores da base publicada"], "country": null, "contract": null, "dpa": null, "status": "pendente"},
+    {"name": "Provedor da VPS", "role": null, "purpose": "hospedagem", "data": ["todas as categorias, cifradas onde aplicável"], "country": null, "contract": null, "dpa": null, "status": "pendente"},
+    {"name": "Provedor de pagamentos Pix", "role": null, "purpose": "cobrança", "data": ["nome", "valor"], "country": null, "contract": null, "dpa": null, "status": "pendente"}
+  ]
+}

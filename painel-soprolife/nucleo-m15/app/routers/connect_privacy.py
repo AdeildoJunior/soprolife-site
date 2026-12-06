@@ -149,6 +149,206 @@ def person_consents(person_id: str, request: Request, tenant: Tenant = "soprolif
                                            for p, v in canon.items()}}
 
 
+# ------------------------------------------------------------- governança (SOPRANA-OPERATIONAL-01)
+
+from ..connect import privacy_governance as gv  # noqa: E402
+
+
+def _gov(request: Request) -> dict:
+    g = getattr(request.app.state, "privacy_governance", None)
+    if g is None:
+        g = request.app.state.privacy_governance = gv.load_governance()
+    return g
+
+
+def _gov_fail(exc: gv.GovernanceError):
+    raise HTTPException(exc.status, exc.code) from None
+
+
+def _db_only(db: Session) -> None:
+    _gate()
+    if get_settings().connect_persistence != "database":
+        raise HTTPException(404, "privacy_governance_requires_database")
+
+
+@router.get("/governance")
+def governance(request: Request, user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    """Decisões jurídicas configuradas (ou pendentes), fornecedores/operadores e bases separadas."""
+    _gate()
+    g = _gov(request)
+    pending = [f"legal_basis:{k}" for k, c in g["categories"].items() if c["action"] in ("reter", "anonimizar")
+               and not c.get("legal_basis")]
+    pending += [f"action:{k}" for k, c in g["categories"].items() if c["action"] == "pendente_decisao"]
+    pending += [f"processor:{p['name']}" for p in g["processors"] if p.get("status") != "aprovado"]
+    pending += [f"controller:{k}" for k, v in g["controller"].items() if not v]
+    if not g.get("request_deadline_days"):
+        pending.append("request_deadline_days")
+    return {"categories": g["categories"], "bases": g["bases"], "processors": g["processors"],
+            "controller": g["controller"], "request_deadline_days": g.get("request_deadline_days"),
+            "protected": sorted(gv.PROTECTED), "pending_decisions": pending}
+
+
+class RequestIn(BaseModel):
+    tenant: Tenant = "soprolife"
+    kind: Literal["acesso", "eliminacao", "revogacao", "correcao"]
+    person_id: str | None = Field(None, min_length=8, max_length=36)
+    subject_ref: str | None = Field(None, pattern=_REF)
+    origin: Literal["pedido_no_canal", "pedido_por_telefone", "pedido_presencial", "pedido_por_email", "outro"]
+    requester: Literal["titular", "responsavel"] = "titular"
+
+
+def _req(db, tenant, request_id):
+    from ..models import PrivacyRequest
+    row = db.get(PrivacyRequest, request_id[:36])
+    if row is None or row.tenant != tenant:
+        raise HTTPException(404, "request_not_found")
+    return row
+
+
+@router.post("/requests")
+def open_privacy_request(body: RequestIn, request: Request, db: Session = Depends(get_db),
+                         user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    _db_only(db)
+    tenant = _tenant(body.tenant, user)
+    if body.person_id and not CoreDirectory(db).exists(tenant, body.person_id):
+        raise HTTPException(404, "person_not_found")
+    try:
+        row = gv.open_request(db, _gov(request), tenant=tenant, kind=body.kind, person_id=body.person_id,
+                              subject_ref=body.subject_ref, origin=body.origin, requester=body.requester,
+                              user_id=user.id)
+    except gv.GovernanceError as exc:
+        _gov_fail(exc)
+    audit(db, user_id=user.id, acao="connect.privacy.request_opened", entidade="privacy_request",
+          entidade_id=row.id, detalhes={"tenant": tenant, "kind": body.kind, "status": row.status})
+    db.commit()
+    return gv.response_for(row)
+
+
+@router.get("/requests")
+def list_privacy_requests(request: Request, tenant: Tenant = "soprolife", db: Session = Depends(get_db),
+                          user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    from sqlalchemy import select
+    from ..models import PrivacyRequest
+    _db_only(db)
+    tenant = _tenant(tenant, user)
+    rows = db.scalars(select(PrivacyRequest).where(PrivacyRequest.tenant == tenant)
+                      .order_by(PrivacyRequest.received_at.desc()).limit(200)).all()
+    return {"tenant": tenant, "items": [gv.response_for(r) for r in rows]}
+
+
+@router.get("/requests/{request_id}")
+def get_privacy_request(request_id: str, tenant: Tenant = "soprolife", db: Session = Depends(get_db),
+                        user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    _db_only(db)
+    return gv.response_for(_req(db, _tenant(tenant, user), request_id))
+
+
+@router.post("/requests/{request_id}/refresh")
+def refresh_privacy_request(request_id: str, request: Request, tenant: Tenant = "soprolife",
+                            db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_GESTOR))):
+    _db_only(db)
+    row = _req(db, _tenant(tenant, user), request_id)
+    try:
+        gv.refresh(db, _gov(request), row)
+    except gv.GovernanceError as exc:
+        _gov_fail(exc)
+    db.commit()
+    return gv.response_for(row)
+
+
+def revoke_all(request: Request, db: Session, row, user: User) -> list[str]:
+    """Revoga SÓ finalidades de consentimento (nunca ciência nem base legal), em todas as refs do titular."""
+    from sqlalchemy import select
+    from ..models import ConnectPrivacyEvent
+    refs = {row.subject_ref} if row.subject_ref else set()
+    if row.person_id:
+        refs |= set(db.scalars(select(ConnectPrivacyEvent.subject_ref).where(
+            ConnectPrivacyEvent.tenant == row.tenant, ConnectPrivacyEvent.person_id == row.person_id)).all())
+    center = pv.PrivacyCenter(_catalog(request), _ledger(request, db))
+    reason = row.origin if row.origin in pv.REASONS else "outro"
+    done = []
+    for ref in sorted(r for r in refs if r):
+        try:
+            snap = center.subject(row.tenant, ref)["snapshot"]
+        except pv.PrivacyError:
+            continue
+        for purpose in gv.CONSENT_PURPOSES:
+            if (snap.get("purposes") or {}).get(purpose, {}).get("status") == "concedido":
+                center.staff_record(row.tenant, ref, purpose, "revogado", user_id=user.id, reason=reason)
+                done.append(purpose)
+    return sorted(set(done))
+
+
+class VersionIn(BaseModel):
+    tenant: Tenant = "soprolife"
+    version: str = Field(pattern=r"^[0-9A-Za-z.\-]{1,40}$")
+    content: dict
+
+
+class TransitionIn(BaseModel):
+    tenant: Tenant = "soprolife"
+    target: Literal["rascunho", "em_revisao", "aprovada", "publicada", "arquivada"]
+    approver_name: str | None = Field(None, max_length=120)
+    approval_reference: str | None = Field(None, max_length=200)
+    policy_url: str | None = Field(None, pattern=r"^https://[^\s]{4,300}$")
+
+
+@router.get("/policy-versions")
+def policy_versions(tenant: Tenant = "soprolife", db: Session = Depends(get_db),
+                    user: User = Depends(require_role(ROLE_OPERACIONAL))):
+    from sqlalchemy import select
+    from ..models import PrivacyPolicyVersion as V
+    _db_only(db)
+    tenant = _tenant(tenant, user)
+    rows = db.scalars(select(V).where(V.tenant == tenant).order_by(V.created_at)).all()
+    return {"tenant": tenant, "publish_enabled": get_settings().connect_privacy_policy_publish,
+            "items": [gv.version_dict(r) for r in rows]}
+
+
+@router.post("/policy-versions")
+def create_policy_version(body: VersionIn, db: Session = Depends(get_db),
+                          user: User = Depends(require_role(ROLE_GESTOR))):
+    from sqlalchemy.exc import IntegrityError
+    _db_only(db)
+    tenant = _tenant(body.tenant, user)
+    try:
+        row = gv.create_version(db, tenant=tenant, version=body.version, content=body.content, user_id=user.id)
+        db.flush()
+    except gv.GovernanceError as exc:
+        _gov_fail(exc)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "policy_version_exists") from None
+    audit(db, user_id=user.id, acao="connect.privacy.policy_draft", entidade="privacy_policy_version",
+          entidade_id=row.id, detalhes={"tenant": tenant, "version": body.version})
+    db.commit()
+    return gv.version_dict(row)
+
+
+@router.post("/policy-versions/{version_id}/transition")
+def transition_policy_version(version_id: str, body: TransitionIn, db: Session = Depends(get_db),
+                              user: User = Depends(require_role(ROLE_GESTOR))):
+    from ..models import PrivacyPolicyVersion as V
+    from ..security import user_effective_roles
+    _db_only(db)
+    tenant = _tenant(body.tenant, user)
+    row = db.get(V, version_id[:36])
+    if row is None or row.tenant != tenant:
+        raise HTTPException(404, "policy_version_not_found")
+    if body.target in ("aprovada", "publicada") and ROLE_ADMIN not in set(user_effective_roles(user)):
+        raise HTTPException(403, "Aprovar ou publicar exige administrador.")
+    try:
+        gv.transition(row, body.target, user_id=user.id, approver_name=body.approver_name,
+                      approval_reference=body.approval_reference, policy_url=body.policy_url,
+                      publish_enabled=get_settings().connect_privacy_policy_publish)
+    except gv.GovernanceError as exc:
+        _gov_fail(exc)
+    audit(db, user_id=user.id, acao="connect.privacy.policy_" + body.target, entidade="privacy_policy_version",
+          entidade_id=row.id, detalhes={"tenant": tenant, "version": row.version})
+    db.commit()
+    return gv.version_dict(row)
+
+
 # ------------------------------------------------------------- laboratório (simulador)
 
 class LabIn(BaseModel):

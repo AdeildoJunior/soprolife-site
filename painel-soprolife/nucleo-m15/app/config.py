@@ -157,6 +157,8 @@ class Settings(BaseSettings):
     # CONNECT-PRIVACY-02 — primeiro atendimento com política e consentimento por finalidade ligado ao
     # motor/outbox. Só simulação: recusado fora de dev e com transporte real.
     connect_privacy_onboarding: bool = False
+    # SOPRANA-OPERATIONAL-01 — publicar versão APROVADA da política (desligado: nada é publicado).
+    connect_privacy_policy_publish: bool = False
     # CONNECT-05-D — redação assistida por LLM, SEMPRE como rascunho para aprovação
     # humana, fundamentada só na base publicada. `off` (padrão) = texto literal da
     # base. `mock` = provedor determinístico de teste (recusado em prod). `local`

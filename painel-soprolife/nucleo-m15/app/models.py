@@ -4633,3 +4633,60 @@ class ConsentPurpose(Base):
     channel: Mapped[str] = mapped_column(String(20), nullable=False)
     source_event_id: Mapped[str] = mapped_column(String(36), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+PRIVACY_REQUEST_KINDS = ("acesso", "eliminacao", "revogacao", "correcao")
+PRIVACY_REQUEST_STATUS = ("recebida", "em_analise", "atendida", "atendida_parcial", "negada_motivada",
+                          "pendente_decisao_juridica")
+
+
+class PrivacyRequest(Base):
+    """SOPRANA-OPERATIONAL-01 — solicitação do titular (LGPD art. 18). Sem texto livre: só códigos,
+    referências e o plano/decisão estruturados. Trilha em `audit_logs`."""
+
+    __tablename__ = "privacy_requests"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("kind IN " + str(PRIVACY_REQUEST_KINDS), name="kind"),
+        CheckConstraint("status IN " + str(PRIVACY_REQUEST_STATUS), name="status"),
+        CheckConstraint("person_id IS NOT NULL OR subject_ref IS NOT NULL", name="subject"),
+        Index("ix_privacy_requests_tenant_status", "tenant", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True, default=new_uuid)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="recebida")
+    person_id: Mapped[str | None] = mapped_column(String(UUID_LEN), ForeignKey("people.id"))
+    subject_ref: Mapped[str | None] = mapped_column(String(128))
+    origin: Mapped[str] = mapped_column(String(30), nullable=False)
+    requester: Mapped[str] = mapped_column(String(20), nullable=False, default="titular")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plan: Mapped[dict | None] = mapped_column(JSON)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[str | None] = mapped_column(String(UUID_LEN))
+    created_by: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+
+
+class PrivacyPolicyVersion(Base):
+    """SOPRANA-OPERATIONAL-01 — versões administráveis da política. Aprovação é HUMANA (nome e
+    referência informados por quem aprova); publicação exige aprovação e flag própria."""
+
+    __tablename__ = "privacy_policy_versions"
+    __table_args__ = (
+        CheckConstraint(CONNECT_TENANTS, name="tenant"),
+        CheckConstraint("status IN ('rascunho','em_revisao','aprovada','publicada','arquivada')", name="status"),
+        UniqueConstraint("tenant", "version", name="uq_privacy_policy_version"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True, default=new_uuid)
+    tenant: Mapped[str] = mapped_column(String(20), nullable=False)
+    version: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="rascunho")
+    content: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    approved_by_name: Mapped[str | None] = mapped_column(String(120))
+    approval_reference: Mapped[str | None] = mapped_column(String(200))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by_user: Mapped[str | None] = mapped_column(String(UUID_LEN))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

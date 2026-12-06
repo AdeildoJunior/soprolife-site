@@ -829,6 +829,29 @@ def erase(conversation_id: str, request: Request, tenant: Tenant = "soprolife",
     return {"erased": True}
 
 
+@router.post("/privacy-requests/{request_id}/decide")
+def decide_privacy_request(request_id: str, request: Request, tenant: Tenant = "soprolife",
+                           db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_GESTOR))):
+    """SOPRANA-OPERATIONAL-01 — executa a parte do Connect (eliminação com lápide, revogação no livro)
+    e fecha a solicitação com resposta MOTIVADA. Fiscal/clínico nunca são apagados aqui."""
+    from ..connect import privacy_governance as gv
+    from .connect_privacy import _db_only, _gov, _req, revoke_all
+    _db_only(db)
+    t = _tenant(tenant, user)
+    row = _req(db, t, request_id)
+    try:
+        with _locked(request, db) as engine:
+            out = gv.decide(db, _gov(request), row, user_id=user.id,
+                            erase=lambda cid: engine.erase_contact(t, cid, user.id),
+                            revoke=lambda: revoke_all(request, db, row, user))
+    except gv.GovernanceError as exc:
+        raise HTTPException(exc.status, exc.code) from None
+    audit(db, "connect.privacy.request_decided", "privacy_request", row.id, user.id,
+          getattr(request.state, "request_id", None))
+    db.commit()
+    return out
+
+
 @router.get("/metrics")
 def metrics(request: Request, tenant: Tenant = "soprolife",
             db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_GESTOR))):

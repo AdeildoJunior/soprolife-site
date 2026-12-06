@@ -35,7 +35,7 @@ def test_migration_aditiva_reversivel_sem_backfill_e_sem_apagar_evidencia(tmp_pa
     # reversível, sem backfill — a cadeia EEG abaixo dela segue intacta.
     # Custos analíticos (0b90ea2): a nova head preserva a cadeia EEG/MIR.
     # WhatsApp: new additive head, existing fiscal/EEG chain unchanged.
-    assert script.get_heads() == ["m261205prvx"]
+    assert script.get_heads() == ["s261206prvg"]  # SOPRANA-OPERATIONAL-01: governança de privacidade sobre m261205prvx
     assert script.get_revision("m261205prvx").down_revision == ("m261204cnxf", "c041204prv")
     assert script.get_revision("m261204cnxf").down_revision == (
         "3de261203nf1", "c291129auto",
