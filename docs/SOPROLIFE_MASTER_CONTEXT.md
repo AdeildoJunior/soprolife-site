@@ -184,6 +184,13 @@ em uso antes de qualquer restauração. Procedimento de liberação na
 
 ## SoproLife Connect — estado vigente (30/11/2026, CONNECT-CONSOLIDATION-FINAL)
 
+**Candidata final (06/12/2026, LIFE-CONNECT-RELEASE-FINAL-01):** branch
+`claude/connect-integration-final` = `4be222e` (Soprana + privacidade 01-03 sobre
+produção fiscal) + patch do Codex `75c2e4a` (proxy devolve `private, no-store` +
+`nosniff` em todo `/api/m15/connect` e `/connect/*`, inclusive em erro, sem vazar
+para `/connectivity`). Head Alembic única `m261205prvx`; fiscal e HOTFIX-413
+intactos; flags Connect seguem desligadas. Sem push/deploy.
+
 A candidata local `codex/connect-rc-final` parte de `d9aa12d` e integra
 EXTERNAL-READINESS (`b4b87fc`, incorporado como `436966e`). O índice de
 evidências, os impedimentos e os portões para a próxima janela autorizada

@@ -567,8 +567,9 @@ async function sendText(page, text) {
       await page.locator("#connect .cx-compose-note", { hasText: "Janela de 24 h encerrada" }).waitFor();
       assert(await page.locator('#connect .cx-compose textarea').isDisabled());
       const options = await page.locator("#connect .cx-tpl select option").allTextContents();
-      assert.deepEqual(options, ["sl retomar atendimento", "sl retorno contato"], "só modelos utility aprovados da marca");
-      await page.selectOption("#connect .cx-tpl select", "1");
+      // sl_lembrete_exame entrou aprovado na fixture em CONNECT-PRIVACY-02.
+      assert.deepEqual(options, ["sl lembrete exame", "sl retomar atendimento", "sl retorno contato"], "só modelos utility aprovados da marca");
+      await page.selectOption("#connect .cx-tpl select", { label: "sl retorno contato" });
       assert(await page.locator('#connect [data-act=send-template]').isDisabled(), "campo obrigatório");
       await page.fill("#connect .cx-tpl [data-param='0']", "Paciente 001");
       await page.click('#connect [data-act=send-template]');

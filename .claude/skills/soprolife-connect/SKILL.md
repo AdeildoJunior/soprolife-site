@@ -361,6 +361,17 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
   estava aplicada nos bancos da demo e do laboratório Soprana: nunca reescrever
   `down_revision` de revisão já aplicada em banco a preservar.
 
+## Cache do proxy (75c2e4a, 06/12/2026)
+- Toda resposta de `/api/m15/connect` e `/connect/*` sai com `Cache-Control:
+  private, no-store` + `nosniff`, sobrescrevendo o upstream e também em 401/403/404.
+  O limite é o segmento: `/connectivity` não é Connect. Regressão:
+  `CONNECT_CACHE_ONLY=1 node scripts/test-connect-inbox-browser.cjs`.
+- Fixture de modelos: `sl_lembrete_exame` (aprovado, utility, PRIVACY-02) aparece no
+  seletor fora da janela de 24 h; o teste de navegador escolhe modelo por rótulo, nunca
+  por índice.
+- Suítes health/pix/widget exigem `M15_TEST_POSTGRES_URL` (PG efêmero via podman);
+  ux-final exige `CONNECT_DEMO_SENHA` da demo.
+
 ## Relatório de entrega (regra permanente)
 - Salve o relatório vigente em `~/Documentos/Relatorios-IA/` no arquivo
   canônico do agente (`SOPROLIFE_CONNECT_CODEX.md` ou
