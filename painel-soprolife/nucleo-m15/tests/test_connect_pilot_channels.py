@@ -102,13 +102,20 @@ def test_instagram_echo_attachments_and_ignored_fields(ce):
 def test_instagram_subscription_and_stage_lock(ce):
     with pytest.raises(AdapterError):
         ig(ce).verify_subscription("subscribe", "errado-errado-errado", "123")
-    assert CHANNEL_AUTHORIZED_UP_TO == {"instagram": "simulated", "webchat": "simulated"}
+    assert CHANNEL_AUTHORIZED_UP_TO == {"instagram": "homologation", "webchat": "homologation"}
     with pytest.raises(ChannelStageRefused):
-        assert_channel_stage("instagram", "homologation", env="dev")
-    with pytest.raises(AdapterError) as e:
-        InstagramAdapter(app_secret=b"x" * 32, verify_token="v" * 16, identity_key=KEY,
-                         accounts=[IgAccount("soprolife", SL_IG, "homologation")],
-                         transport=SimulatedInstagramGraph("t"), access_token="t", testers=frozenset({IGSID}))
+        assert_channel_stage("instagram", "production", env="dev")
+    with pytest.raises(ChannelStageRefused):
+        assert_channel_stage("instagram", "homologation", env="prod")
+    import app.connect.meta_channels as mc
+    mc.CHANNEL_AUTHORIZED_UP_TO["instagram"] = "simulated"          # build congelado recusa
+    try:
+        with pytest.raises(AdapterError) as e:
+            InstagramAdapter(app_secret=b"x" * 32, verify_token="v" * 16, identity_key=KEY,
+                             accounts=[IgAccount("soprolife", SL_IG, "homologation")],
+                             transport=SimulatedInstagramGraph("t"), access_token="t", testers=frozenset({IGSID}))
+    finally:
+        mc.CHANNEL_AUTHORIZED_UP_TO["instagram"] = "homologation"
     assert e.value.code == "channel_stage_not_authorized"
 
 

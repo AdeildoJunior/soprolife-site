@@ -25,8 +25,10 @@ def _mock():
     return HttpGraphTransport(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
 
 
-def test_code_lock_keeps_homologation_inert_even_with_full_config():
-    assert meta_channels.CHANNEL_AUTHORIZED_UP_TO == {"instagram": "simulated", "webchat": "simulated"}
+def test_code_lock_keeps_homologation_inert_even_with_full_config(monkeypatch):
+    # Build congelado (6fbd5c8): a configuração completa não liga nada.
+    monkeypatch.setitem(meta_channels.CHANNEL_AUTHORIZED_UP_TO, "instagram", "simulated")
+    monkeypatch.setitem(meta_channels.CHANNEL_AUTHORIZED_UP_TO, "webchat", "simulated")
     s = Settings(**IG, **WEB)
     with pytest.raises(AdapterError) as e:
         build_instagram_homologation(s, KEY, transport=_mock())

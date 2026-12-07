@@ -12,8 +12,18 @@ from app.connect.integrations import integrations
 from tests.test_connect import BASE, enabled  # noqa: F401
 
 
-def test_external_stays_blocked_in_this_build():
-    assert llm.LLM_EXTERNAL_AUTHORIZED_UP_TO == "blocked" and "external" not in llm.LLM_AUTHORIZED
+def test_external_stays_blocked_in_this_build(monkeypatch):
+    # Homologação: só o script sintético; atendimento ("external" em LLM_AUTHORIZED) segue fechado.
+    assert llm.LLM_EXTERNAL_AUTHORIZED_UP_TO == "homologation_synthetic" and "external" not in llm.LLM_AUTHORIZED
+    assert not llm.external_stage_allows("pilot")
+    with pytest.raises(llm.LLMRefused, match="llm_provider_not_authorized"):
+        llm.AnthropicProvider("sk-sintetica", "modelo-x")                       # atendimento
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "env", "prod")
+    with pytest.raises(llm.LLMRefused, match="llm_homologation_refused_in_prod"):
+        llm.AnthropicProvider("sk-sintetica", "modelo-x", homologation=True)
+    monkeypatch.setattr(llm, "LLM_EXTERNAL_AUTHORIZED_UP_TO", "blocked")      # build congelado
+    monkeypatch.setattr(get_settings(), "env", "dev")
     with pytest.raises(llm.LLMRefused, match="llm_provider_not_authorized"):
         llm.AnthropicProvider("sk-sintetica", "modelo-x", homologation=True)
 
@@ -68,7 +78,7 @@ def test_integrations_status_has_no_secrets(monkeypatch):
     assert "sk-segredo" not in json.dumps(items)
     assert items["whatsapp"]["sequence"] == ["meta_test_number", "pilot_business_7192", "production_1775"]
     assert "falta_credencial" not in items["anthropic"]["pending"]
-    assert items["instagram"]["authorized_up_to"] == "simulated"
+    assert items["instagram"]["authorized_up_to"] == "homologation"
 
 
 def test_api_monitoring_includes_integrations_and_pause(enabled, client, auth, monkeypatch, tmp_path):

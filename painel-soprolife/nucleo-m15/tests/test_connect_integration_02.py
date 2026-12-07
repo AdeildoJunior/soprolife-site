@@ -206,7 +206,7 @@ def test_real_providers_history_dispatch_and_production_stay_blocked(monkeypatch
     from app.config import Settings, get_settings
     from app.connect.activation import AUTHORIZED_UP_TO
     from app.connect.llm import LLM_AUTHORIZED
-    assert LLM_AUTHORIZED == frozenset({"mock"}) and AUTHORIZED_UP_TO == "simulated"
+    assert LLM_AUTHORIZED == frozenset({"mock"}) and AUTHORIZED_UP_TO == "meta_test_number"
     s = get_settings()
     assert (s.connect_enabled, s.connect_omnichannel_lab, s.connect_soprana_llm_provider) == (False, False, "off")
     with pytest.raises(ValueError):                                   # laboratório omnicanal recusa prod

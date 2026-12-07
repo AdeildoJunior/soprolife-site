@@ -978,7 +978,8 @@ def _webchat_gate(request: Request):
     s = get_settings()
     if not s.connect_enabled or not s.connect_webchat_widget:
         raise HTTPException(404, "connect_callback_disabled")
-    if CHANNEL_AUTHORIZED_UP_TO["webchat"] == "simulated":
+    # A etapa CONFIGURADA decide o caminho; a constante do código só limita até onde se pode ir.
+    if CHANNEL_AUTHORIZED_UP_TO["webchat"] == "simulated" or s.connect_webchat_stage == "simulated":
         if s.env == "prod":
             raise HTTPException(404, "connect_callback_disabled")
     elif request.url.scheme != "https" or not s.connect_rc_controls:

@@ -43,7 +43,7 @@ LLM_AUTHORIZED = frozenset({"mock"})
 # script de homologação (perguntas sintéticas, credencial separada, teto mínimo); o atendimento
 # continua exigindo "external" em LLM_AUTHORIZED. Avançar exige mudar a constante numa etapa revisada.
 LLM_EXTERNAL_STAGES = ("blocked", "homologation_synthetic", "pilot", "production")
-LLM_EXTERNAL_AUTHORIZED_UP_TO = "blocked"
+LLM_EXTERNAL_AUTHORIZED_UP_TO = "homologation_synthetic"
 HOMOLOGATION_MAX_TOKENS = 100_000          # teto absoluto de uma rodada de homologação
 # Guarda final antes de QUALQUER envio externo: o pedido só leva identificadores e termos do
 # vocabulário controlado; se aparecer algo com cara de dado pessoal, nada sai (queda para o literal).
@@ -329,6 +329,9 @@ def _require_authorized(provider_id: str, transport, *, homologation: bool = Fal
     if _is_simulated(transport) or provider_id in LLM_AUTHORIZED:
         return
     if homologation and provider_id == "external" and external_stage_allows("homologation_synthetic"):
+        from ..config import get_settings
+        if get_settings().env == "prod":          # homologação nunca roda no ambiente produtivo
+            raise LLMRefused("llm_homologation_refused_in_prod")
         return
     raise LLMRefused("llm_provider_not_authorized")
 

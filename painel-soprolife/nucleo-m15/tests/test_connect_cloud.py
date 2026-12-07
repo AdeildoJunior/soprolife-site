@@ -489,7 +489,10 @@ def test_missing_address_cancels_delivery_instead_of_guessing(mem):
 def test_activation_sequence_is_fixed_and_only_simulation_is_authorized():
     assert ORDER == ("simulated", "meta_test_number", "pilot_business_7192", "production_1775")
     assert assert_stage("simulated", env="dev").name == "simulated"
-    for stage in ORDER[1:]:
+    assert assert_stage("meta_test_number", env="dev").name == "meta_test_number"   # HOMOLOGATION-ACTIVATION-01
+    with pytest.raises(ActivationRefused, match="cloud_refused_in_prod"):
+        assert_stage("meta_test_number", env="prod")
+    for stage in ORDER[2:]:
         with pytest.raises(ActivationRefused, match="cloud_stage_not_authorized"):
             assert_stage(stage, env="dev")
         with pytest.raises(ActivationRefused):
@@ -498,7 +501,7 @@ def test_activation_sequence_is_fixed_and_only_simulation_is_authorized():
         assert_stage("simulated", env="prod")
     with pytest.raises(ActivationRefused, match="cloud_stage_unknown"):
         assert_stage("producao", env="dev")
-    assert [p["authorized"] for p in plan()] == [True, False, False, False]
+    assert [p["authorized"] for p in plan()] == [True, True, False, False]
 
 
 def test_adapter_refuses_real_transport_and_real_numbers():

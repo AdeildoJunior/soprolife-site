@@ -50,7 +50,7 @@ from .contracts import (Channel, ChannelAccount, DeliveryUncertain, EventKind, I
 
 CHANNEL_STAGES = ("simulated", "homologation", "production")
 # Até onde ESTE build vai, por canal. Avançar exige mudar a constante numa etapa revisada.
-CHANNEL_AUTHORIZED_UP_TO = {"instagram": "simulated", "webchat": "simulated"}
+CHANNEL_AUTHORIZED_UP_TO = {"instagram": "homologation", "webchat": "homologation"}
 MAX_TESTERS = 5
 MAX_EVENTS = 100
 IG_ID = re.compile(r"^[0-9]{5,40}$")

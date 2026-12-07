@@ -130,14 +130,14 @@ def real_adapter(handler, *, clock=None, allowed=ALLOWED):
 
 @pytest.fixture
 def test_stage(monkeypatch):
-    """Libera `meta_test_number` SÓ dentro do teste (o build continua em `simulated`)."""
-    assert activation.AUTHORIZED_UP_TO == "simulated"
+    """Etapa `meta_test_number` (a homologação libera exatamente esta)."""
+    assert activation.AUTHORIZED_UP_TO == "meta_test_number"
     monkeypatch.setattr(activation, "AUTHORIZED_UP_TO", "meta_test_number")
     yield
 
 
-def test_real_transport_is_refused_while_the_stage_is_not_authorized():
-    assert activation.AUTHORIZED_UP_TO == "simulated"
+def test_real_transport_is_refused_while_the_stage_is_not_authorized(monkeypatch):
+    monkeypatch.setattr(activation, "AUTHORIZED_UP_TO", "simulated")      # build congelado (6fbd5c8)
     with pytest.raises(ActivationRefused, match="cloud_stage_not_authorized"):
         real_adapter(ok_handler([]))
     # Transporte e etapa precisam combinar: real com etapa simulada e vice-versa recusam.
@@ -278,6 +278,7 @@ def test_config_validation_fails_closed_without_leaking(monkeypatch):
 
 
 def test_real_build_is_refused_in_this_build_and_by_stage_mismatch(monkeypatch):
+    monkeypatch.setattr(activation, "AUTHORIZED_UP_TO", "simulated")
     s = settings_with(monkeypatch)
     with pytest.raises(ActivationRefused, match="cloud_stage_not_authorized"):
         build_cloud_real(s, KEY)
@@ -411,6 +412,9 @@ def test_bsuid_crm_reference_is_opaque_and_needs_a_human():
     assert propose_link(key, "300000000000001", "SIM.000000009700", "p-1", "u-1").bsuid_ref == ref
 
 
-def test_direct_network_transport_requires_authorized_stage():
+def test_direct_network_transport_requires_authorized_stage(monkeypatch):
+    monkeypatch.setattr(activation, "AUTHORIZED_UP_TO", "simulated")
     with pytest.raises(ActivationRefused):
         HttpGraphTransport()
+    with pytest.raises(ActivationRefused):                   # homologação: 7192 continua fechado
+        HttpGraphTransport(stage="pilot_business_7192")

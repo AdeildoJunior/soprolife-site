@@ -75,7 +75,7 @@ STAGES: tuple[Stage, ...] = (
 )
 ORDER = tuple(s.name for s in STAGES)
 # Até onde ESTE build vai. Avançar exige mudar esta constante numa etapa revisada.
-AUTHORIZED_UP_TO = "simulated"
+AUTHORIZED_UP_TO = "meta_test_number"
 
 
 class ActivationRefused(Exception):
