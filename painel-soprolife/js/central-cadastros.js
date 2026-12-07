@@ -2572,6 +2572,15 @@
         }).then(() => { btnSoPessoa.disabled = false; });
       });
 
+      let ultimoEnvio = null;
+      function corpoAtendimento(payload) {
+        const assinatura = JSON.stringify(payload);
+        if (ultimoEnvio?.assinatura !== assinatura) {
+          ultimoEnvio = { assinatura, chave: m15().idemKey() };
+        }
+        return JSON.stringify({ ...payload, idempotency_key: ultimoEnvio.chave });
+      }
+
       wireSubmit(form, async () => {
         const tipo = tipoAtual();
         if (!tipo) throw new Error("Escolha o tipo do atendimento.");
@@ -2579,7 +2588,7 @@
           throw new Error("Pastore indisponível: " +
             (pastore.erro || "nenhuma unidade operacional ativa."));
         }
-        const blocos = { tipo, idempotency_key: m15().idemKey() };
+        const blocos = { tipo };
         if (TIPOS_COM_ESPIROMETRIA.indexOf(tipo) !== -1) {
           blocos.espirometria = montarEspirometria(form, tipo, pastore, cfg);
         }
@@ -2595,7 +2604,7 @@
         if (existente) {
           return api("/atendimentos", {
             method: "POST",
-            body: JSON.stringify(Object.assign({ person_id: existente.id }, blocos)),
+            body: corpoAtendimento({ person_id: existente.id, ...blocos }),
           }).then((criado) => ({ criado, pessoa: existente }));
         }
 
@@ -2607,7 +2616,7 @@
         const corpo = Object.assign({ pessoa }, blocos);
         if (picker.confirmouDuplicado()) corpo.confirmar_duplicado = true;
         return api("/atendimentos/novo-paciente", {
-          method: "POST", body: JSON.stringify(corpo),
+          method: "POST", body: corpoAtendimento(corpo),
         }).then((criado) => ({
           criado, pessoa: { public_code: criado.person_public_code, nome_completo: pessoa.nome_completo },
         })).catch((err) => {
@@ -2621,6 +2630,7 @@
           throw err;
         });
       }, (res) => {
+        ultimoEnvio = null;
         const c = res.criado;
         const partes = [];
         if (c.espirometria) partes.push("Espirometria " + c.espirometria.public_code);
@@ -2675,7 +2685,7 @@
     // Smart II faz o laudo imprimir a observação técnica de FET.
     setIf(bloco, "equipamento_fonte", val(form, "esp_equipamento"));
     setIf(bloco, "posicao_realizacao", val(form, "esp_posicao"));
-    setIf(bloco, "identificador_externo_original", val(form, "esp_identificador"));
+    setIf(bloco, "identificador_externo_original", form.elements.esp_identificador?.value);
     if (form.elements.esp_confirmar_vinculo?.checked) bloco.confirmar_vinculo_identificador = true;
     if (val(form, "esp_cobranca") === "reteste") bloco.reteste_sem_cobranca = true;
     setIf(bloco, "medico_solicitante_nome", val(form, "esp_solicitante_nome"));

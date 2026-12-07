@@ -532,7 +532,7 @@ def _criar_exame(db: Session, person: Person, payload: AtendimentoCreate) -> Spi
         ) from None
 
     # LIFE-SPIROMETRY-MULTI-EXAM-01 — identificador do equipamento: preservado,
-    # nunca cria pessoa; divergência ou CPF + traço exigem confirmação humana.
+    # nunca cria pessoa; CPF divergente bloqueia e CPF + traço exige confirmação.
     def _fail_vinculo(codigo, mensagem, status=409):
         raise _erro(codigo, mensagem, status=status)
 

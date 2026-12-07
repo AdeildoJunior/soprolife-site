@@ -886,6 +886,7 @@
       "Espirometria",
       fmtDate(item.exam_date, false),
       item.location_name || null,
+      item.position_label,
     ].concat(extras || [])
       .filter(Boolean)
       .map((parte) => esc(parte))
@@ -2592,7 +2593,7 @@
         <p class="report-help">${
           matches.length === 1
             ? "1 exame encontrado."
-            : `${matches.length} exames encontrados — confira a data e a unidade antes de escolher.`
+            : `${matches.length} exames encontrados — confira a data, a unidade e a posição antes de escolher.`
         }</p>
         <div class="report-exam-pick-list">${
           matches.map(renderExamPick).join("")
@@ -4745,8 +4746,8 @@
         state.locateMatches = items;
         setLocateFeedback(
           "aviso", `${items.length} exames encontrados`,
-          "Mais de um exame corresponde à busca. Escolha abaixo conferindo a data e a unidade.",
-          "Pacientes com o mesmo nome se distinguem pela data do exame, pela unidade e pelo código ESP."
+          "Mais de um exame corresponde à busca. Escolha abaixo conferindo a data, a unidade e a posição.",
+          "Confira também o código ESP antes de anexar o PDF técnico."
         );
         announce(`${items.length} exames encontrados. Escolha um.`, "aviso");
         return;

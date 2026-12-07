@@ -1673,6 +1673,10 @@ def search_exams_for_report(
             "exam_date": d(exam.data_exame),
             "exam_status": exam.status,
             "exam_status_display": exam_status_display(exam.status),
+            "position_label": (
+                POSICAO_REALIZACAO_ROTULOS[exam.posicao_realizacao]
+                if posicao_realizacao_informada(exam.posicao_realizacao) else None
+            ),
             "location_name": (
                 _queue_location(db, document, exam)["nome"]
                 if document is not None

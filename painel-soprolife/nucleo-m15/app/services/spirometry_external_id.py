@@ -51,19 +51,19 @@ class IdentificadorExterno:
 def analisar(valor: str | None) -> IdentificadorExterno | None:
     if valor is None:
         return None
-    bruto = " ".join(str(valor).split())
-    if not bruto:
+    comparavel = valor.strip()
+    if not comparavel:
         return None
-    m = _PADRAO.fullmatch(bruto)
+    m = _PADRAO.fullmatch(comparavel)
     if m:
         digitos = re.sub(r"\D", "", m.group(1))
         if cpf_valido(digitos):
             return IdentificadorExterno(
-                bruto, "cpf_com_traco" if m.group(2) else "cpf", digitos
+                valor, "cpf_com_traco" if m.group(2) else "cpf", digitos
             )
     # Qualquer outra coisa (inclusive CPF com dígito verificador errado):
     # preservado, mas sem associação automática.
-    return IdentificadorExterno(bruto, "outro", None)
+    return IdentificadorExterno(valor, "outro", None)
 
 
 def avaliar_vinculo(db, person, ident: IdentificadorExterno) -> dict:
@@ -86,7 +86,7 @@ def avaliar_vinculo(db, person, ident: IdentificadorExterno) -> dict:
                 "situacao": DIVERGENTE,
                 "mensagem": (
                     "O CPF do identificador diverge do CPF do cadastro. "
-                    "Confira a identidade antes de associar."
+                    "Confira o PDF e o paciente selecionado. Se houver erro no CPF cadastrado, use a correção cadastral antes de lançar."
                 ),
             }
         if person.cpf == ident.cpf and ident.tipo == "cpf":
@@ -126,7 +126,7 @@ def exigir_vinculo(db, person, valor: str | None, confirmado: bool, fail) -> str
     situacao = vinculo["situacao"]
     if situacao == DE_OUTRA_PESSOA:
         fail("identificador_de_outra_pessoa", vinculo["mensagem"], 409)
-    if situacao == DIVERGENTE and not confirmado:
+    if situacao == DIVERGENTE:
         fail("identidade_divergente", vinculo["mensagem"], 409)
     if situacao == CONFIRMACAO_NECESSARIA and not confirmado:
         fail("confirmacao_vinculo_necessaria", vinculo["mensagem"], 409)

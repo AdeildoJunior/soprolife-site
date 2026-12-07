@@ -10,7 +10,7 @@ import re
 import unicodedata
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .finance_categories import CATEGORIA_CONSULTA as _CATEGORIA_CONSULTA
 from .finance_categories import CATEGORIA_ESPIROMETRIA as _CATEGORIA_ESPIROMETRIA
@@ -23,6 +23,8 @@ from .normalize import contains_clinical_info, contains_pii_like
 Money = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]
 MoneyOrZero = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
 Percent = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
+
+IdentificadorExternoOriginal = Annotated[str, StringConstraints(strip_whitespace=False, max_length=40)]
 
 Modalidade = Literal["residencial", "cowork", "clinica_parceira", "indefinida"]
 ModalidadeConsulta = Literal["teleconsulta", "residencial", "cowork", "clinica_parceira"]
@@ -310,7 +312,7 @@ class ExamCreate(MedicoSolicitante):
     posicao_realizacao: PosicaoRealizacao | None = None
     # Identificador do paciente como o equipamento o recebeu (ex.: CPF + "-").
     # Preservado; nunca vira CPF cadastral. Ver services/spirometry_external_id.
-    identificador_externo_original: str | None = Field(default=None, max_length=40)
+    identificador_externo_original: IdentificadorExternoOriginal | None = None
     confirmar_vinculo_identificador: bool = False
 
     @field_validator("municipio_atendimento_ibge")
@@ -716,7 +718,7 @@ class AtendimentoEspirometria(MedicoSolicitante):
     posicao_realizacao: PosicaoRealizacao | None = None
     # Identificador do paciente como o equipamento o recebeu (ex.: CPF + "-").
     # Preservado; nunca vira CPF cadastral. Ver services/spirometry_external_id.
-    identificador_externo_original: str | None = Field(default=None, max_length=40)
+    identificador_externo_original: IdentificadorExternoOriginal | None = None
     confirmar_vinculo_identificador: bool = False
     # M26.36 no próprio lançamento: reteste de controle não tem cobrança —
     # recusa financeiro de espirometria no mesmo atendimento.

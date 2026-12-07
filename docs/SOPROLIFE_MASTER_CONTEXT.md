@@ -9,7 +9,7 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-06 (LIFE-SOPRANA-OPERATIONAL-01, branch local `claude/soprana-operational-01`).
+Última atualização em 2026-12-07 (LIFE-SPIROMETRY-MULTI-EXAM-DEPLOY-01).
 
 ## Múltiplas espirometrias do mesmo paciente — 07/12/2026 (LIFE-SPIROMETRY-MULTI-EXAM-01)
 
@@ -18,12 +18,21 @@
   `identificador_externo_original` (identificador como o MIR recebeu, ex.: CPF + traço).
 - CPF cadastral = `people.cpf`, inalterado. `services/spirometry_external_id.py`: CPF válido +
   traço(s) = alternativo do mesmo CPF, exige `confirmar_vinculo_identificador`; CPF divergente
-  exige confirmação; CPF de OUTRA pessoa bloqueia sempre; nunca cria pessoa nem preenche CPF.
+  bloqueia mesmo com confirmação. Corrija eventual erro pelo fluxo cadastral. CPF de outra
+  pessoa também bloqueia. O vínculo ao identificador nunca cria pessoa nem preenche CPF.
 - CPF+data não são chave de exame; idempotência segue por `idempotency_key`. Agenda: duas
   reservas pendentes no mesmo dia só coexistem com posições concretas distintas.
+- Na Central, copie o identificador do PDF MIR para o atendimento. Em Laudos, selecione pelo
+  código ESP e pela posição antes de anexar o original. O upload guarda o PDF byte a byte.
 - Laudo nativo imprime "Posição" quando informada; laudos assinados são bytes gravados e não mudam.
 - Atendimento aceita `reteste_sem_cobranca` (recusa financeiro do exame); pré/pós-BD = um exame.
-- Ao integrar com branches Connect que tenham outra head, criar migration de merge.
+- Uma nova tentativa com o mesmo conteúdo no formulário reutiliza a chave após falha
+  de envio. Um atendimento salvo limpa a chave para o exame seguinte.
+- Na futura integração do Connect, traga a produção com `t261207spx`. Se houver head
+  independente, como `p261206plt`, crie uma nova revisão de união com ambas como pais.
+  Preserve as revisões já aplicadas e teste no PostgreSQL isolado a partir dos dois caminhos.
+- A reversão operacional usa o código anterior com o schema aditivo preservado.
+  Evidências e instruções em `~/Documentos/Relatorios-IA/LIFE_SPIROMETRY_MULTI_EXAM_DEPLOY.md`.
 
 ## Soprana operacional — 06/12/2026 (LIFE-SOPRANA-OPERATIONAL-01)
 

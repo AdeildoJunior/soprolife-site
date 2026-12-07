@@ -96,6 +96,10 @@ def test_nao_relaxa_validacao_do_cpf():
     assert sx.analisar(invalido + "-").cpf is None
     assert sx.analisar(CPF_A + "-x").tipo == "outro"
     assert sx.analisar("  ") is None
+    original = "  " + CPF_A + "-  "
+    assert sx.analisar(original).cpf == CPF_A
+    assert sx.analisar(original).original == original
+    assert sx.analisar("MIR  007").original == "MIR  007"
 
 
 def test_cpf_com_traco_nao_e_aceito_como_cpf_cadastral(client, auth):
@@ -144,10 +148,10 @@ def test_dois_exames_mesmo_dia_posicoes_distintas_faturaveis(client, auth, db):
 
 def test_reimportacao_nao_duplica_exame_nem_cobranca(client, auth, db):
     p = _pessoa(client, auth)
-    assert _atendimento(client, auth, p, posicao="sentada", chave="reimp-1").status_code == 201
-    repetido = _atendimento(client, auth, p, posicao="sentada", chave="reimp-1")
+    assert _atendimento(client, auth, p, posicao="sentada", ident="  MIR  007  ", confirmar=True, chave="reimp-1").status_code == 201
+    repetido = _atendimento(client, auth, p, posicao="sentada", ident="  MIR  007  ", confirmar=True, chave="reimp-1")
     assert repetido.status_code == 409 and _codigo(repetido) == "atendimento_repetido"
-    assert db.scalar(select(func.count()).select_from(SpirometryExam)) == 1
+    assert db.scalars(select(SpirometryExam.identificador_externo_original)).all() == ["  MIR  007  "]
     assert db.scalar(select(func.count()).select_from(FinancialEntry)) == 1
 
 
@@ -162,9 +166,10 @@ def test_cpf_e_data_nao_sao_chave_de_deduplicacao(client, auth, db):
 # ---------------------------------------------------------- identidade
 
 
-def test_identidade_divergente_bloqueia_sem_confirmacao(client, auth, db):
+@pytest.mark.parametrize("confirmado, sufixo", [(False, ""), (True, ""), (True, "-")])
+def test_identidade_divergente_bloqueia_mesmo_com_confirmacao(client, auth, db, confirmado, sufixo):
     p = _pessoa(client, auth)
-    r = _atendimento(client, auth, p, ident=_fmt(CPF_B))
+    r = _atendimento(client, auth, p, ident=_fmt(CPF_B) + sufixo, confirmar=confirmado)
     assert r.status_code == 409 and _codigo(r) == "identidade_divergente"
     assert db.scalar(select(func.count()).select_from(SpirometryExam)) == 0
 
@@ -245,7 +250,7 @@ def test_laudos_independentes_com_posicao_e_assinado_imutavel(client, auth, db):
     casos = []
     for pos, ident, conf in (("sentada", CPF_A, False), ("decubito_dorsal", CPF_A + "-", True)):
         exam = _atendimento(client, auth, p, posicao=pos, ident=ident, confirmar=conf,
-                            bd=True, modalidade="cowork").json()["espirometria"]
+                            bd=False, modalidade="cowork").json()["espirometria"]
         up = _upload(client, auth, exam, profile)
         assert up.status_code == 201, up.text
         casos.append({"exam": exam, "document": up.json(), "doctor_auth": doctor_auth})
@@ -253,7 +258,9 @@ def test_laudos_independentes_com_posicao_e_assinado_imutavel(client, auth, db):
 
     textos = []
     for caso in casos:
-        body = _preview(client, caso).json()
+        previa = _preview(client, caso, bronchodilator_code="BD_NAO_REALIZADO")
+        assert previa.status_code == 200, previa.text
+        body = previa.json()
         caso["preview"] = body
         textos.append(_pdf_text(_stored_bytes(db, db.get(ReportDocumentVersion,
                                                           body["preview_version_id"]))))
