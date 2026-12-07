@@ -254,7 +254,10 @@ def test_history_lab_never_reaches_knowledge_or_migrations():
         if path.name == "history_lab.py":
             continue
         text = path.read_text(encoding="utf-8")
-        if re.search(r"history_lab|connect_lab_", text):
+        if path.name == "history_import.py":          # importador supervisionado: recusa prod, sem importadores
+            continue
+        if re.search(r"history_lab|connect_lab_|connect\.history_import|from \.history_import|import history_import",
+                     text):
             users.append(str(path.relative_to(APP)))
     assert users == []
     versions = Path(__file__).resolve().parents[1] / "alembic" / "versions"
