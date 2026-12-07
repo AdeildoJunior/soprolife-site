@@ -2,7 +2,8 @@
 
 Três peças, todas sem rede, sem segredo e sem autoridade de liberação:
 
-1. `transition(settings)` — as três contas (teste Meta, 7192, 1775) lado a lado:
+1. `transition(settings)` — as duas contas (teste Meta e oficial 1775) lado a lado
+   (o 1775 é a mesma conta na homologação assistida e na operação gradual):
    configurada ou não, código do problema, liberada pelo build ou não, e se
    são INDEPENDENTES (WABA, phone_number_id e número exibido distintos). A
    etapa ativa continua vindo de `M15_CONNECT_WHATSAPP_CLOUD_STAGE`; trocar de
@@ -22,11 +23,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from .activation import AUTHORIZED_UP_TO, ORDER
-from .cloud_config import E164, _DIGITS, PILOT_STAGE, TEST_STAGE, _secret
+from .cloud_config import E164, _DIGITS, OFFICIAL_E164, OFFICIAL_STAGE, TEST_STAGE, _secret
 from .coexistence import HISTORY_IMPORT_ENABLED
 
 PROD_STAGE = "production_1775"
-_SUFFIX = {PILOT_STAGE: "7192", PROD_STAGE: "1775"}
 HISTORY_WINDOW = timedelta(hours=24)
 HISTORY_CLOSING = timedelta(hours=6)
 
@@ -34,9 +34,6 @@ HISTORY_CLOSING = timedelta(hours=6)
 def _ids(s, stage):
     if stage == TEST_STAGE:
         return s.connect_cloud_test_waba_id, s.connect_cloud_test_phone_number_id, s.connect_cloud_test_display_phone
-    if stage == PILOT_STAGE:
-        return (s.connect_cloud_pilot_waba_id, s.connect_cloud_pilot_phone_number_id,
-                _secret(s.connect_cloud_pilot_display_phone))
     return s.connect_cloud_prod_waba_id, s.connect_cloud_prod_phone_number_id, _secret(s.connect_cloud_prod_display_phone)
 
 
@@ -48,14 +45,14 @@ def _problem(stage, ids):
     waba, pnid, display = ids
     if not (_DIGITS.fullmatch(waba) and _DIGITS.fullmatch(pnid) and E164.fullmatch(display.lstrip("+"))):
         return "account_ids_invalid"
-    if stage in _SUFFIX and not display.endswith(_SUFFIX[stage]):
+    if stage != TEST_STAGE and display.lstrip("+") != OFFICIAL_E164:
         return "account_number_mismatch"
     return None
 
 
 def transition(settings) -> dict:
     """Só códigos e booleanos: nenhum identificador sai daqui."""
-    stages = (TEST_STAGE, PILOT_STAGE, PROD_STAGE)
+    stages = (TEST_STAGE, OFFICIAL_STAGE)
     ids = {st: _ids(settings, st) for st in stages}
     limit = ORDER.index(AUTHORIZED_UP_TO)
     accounts, seen = [], {}
@@ -68,7 +65,8 @@ def transition(settings) -> dict:
                 if other != st and not (part == "waba" and TEST_STAGE in (st, other)):
                     problem = "account_not_independent"
         accounts.append({"stage": st, "configured": problem is None, "problem": problem,
-                         "build_authorized": ORDER.index(st) <= limit})
+                         "build_authorized": ORDER.index(st) <= limit,
+                         "shared_with": [PROD_STAGE] if st == OFFICIAL_STAGE else []})
     return {"active_stage": settings.connect_whatsapp_cloud_stage, "authorized_up_to": AUTHORIZED_UP_TO,
             "accounts": accounts,
             "independent": not any(a["problem"] == "account_not_independent" for a in accounts),
@@ -80,8 +78,8 @@ def history_window(onboarded_at: datetime | None, now: datetime | None = None, *
     blocks = []
     if not HISTORY_IMPORT_ENABLED:
         blocks.append("coexistence_history_import_not_authorized")
-    if ORDER.index(AUTHORIZED_UP_TO) < ORDER.index(PILOT_STAGE):
-        blocks.append("pilot_stage_not_authorized")
+    if ORDER.index(AUTHORIZED_UP_TO) < ORDER.index(OFFICIAL_STAGE):
+        blocks.append("official_homologation_not_authorized")
     if onboarded_at is None:
         return {"state": "not_onboarded", "deadline": None, "remaining_minutes": None, "blocks": blocks,
                 "ready_to_request": False}

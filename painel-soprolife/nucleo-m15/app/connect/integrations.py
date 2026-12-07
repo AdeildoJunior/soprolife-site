@@ -45,7 +45,7 @@ def integrations(settings, db=None) -> list[dict]:
                 "authorized_up_to": AUTHORIZED_UP_TO,
                 "state": "simulado" if s.connect_cloud_transport != "graph_http" else s.connect_whatsapp_cloud_stage,
                 "available": s.connect_enabled, "pending": wa_pending, "last_event_at": last.get("whatsapp"),
-                "sequence": ["meta_test_number", "pilot_business_7192", "production_1775"], "pause": pause_channel})
+                "sequence": ["meta_test_number", "official_homologation_1775", "production_1775"], "pause": pause_channel})
 
     ig_up = CHANNEL_AUTHORIZED_UP_TO["instagram"]
     out.append({"id": "instagram", "label": "Instagram Direct", "stage": "simulated", "authorized_up_to": ig_up,

@@ -14,7 +14,7 @@ Este documento só fixa o que a aplicação espera e devolve. Não altera a impl
 | Esquema | `https` obrigatório até a aplicação (o proxy repassa `X-Forwarded-Proto`; o app recusa `http` com `404`) |
 | Respostas | `200 OK` aceito (inclui duplicado); `404 connect_callback_disabled` (etapa/flag fechada — a Meta deve ver isso como falha e a equipe investigar); `429` + `Retry-After: 60` (cota por minuto); `503` + `Retry-After` (canal pausado ou banco indisponível) |
 | Idempotência | por WAMID/ID do evento; reentrega da Meta não duplica mensagem nem status |
-| Assinaturas Meta | só `messages` (e `smb_message_echoes` no piloto 7192, coexistência) |
+| Assinaturas Meta | só `messages` (e `smb_message_echoes` na homologação assistida do 1775, coexistência) |
 | Liga/desliga | `M15_CONNECT_ENABLED`, `M15_CONNECT_RC_EXTERNAL_CALLBACKS`, `M15_CONNECT_RC_CONTROLS`, `M15_CONNECT_CLOUD_TRANSPORT=graph_http`, `M15_CONNECT_WHATSAPP_CLOUD_STAGE` ≤ `AUTHORIZED_UP_TO` (código) |
 | Pausa imediata | `POST /api/v1/connect/rc/channels/whatsapp/{id}` `{"mode":"paused"}` (admin) → callbacks recebem `503`; `inbound_only` recebe mas não envia |
 
@@ -81,5 +81,5 @@ público próprio (Codex), que repasse `Origin` e `X-Connect-Session` e nada de 
 | 9 | Replay | O app deduplica por id do evento e ignora eventos antigos; a sessão do chat expira em 12 h. O nginx não precisa de nada além do corpo intacto |
 | 10 | Pausa | `POST /api/v1/connect/rc/channels/{canal}/{id}` `{"mode":"paused"}` (admin) → `503` imediato |
 | 11 | Migração do banco | Até `p261206plt` (o chat persistente não exige nova migração) |
-| 12 | Proibido | Etapa `production`, número 1775 e alteração de `AUTHORIZED_UP_TO`, `CHANNEL_AUTHORIZED_UP_TO` ou `LLM_EXTERNAL_AUTHORIZED_UP_TO` sem aprovação específica |
+| 12 | Proibido | Etapa `production`, registro/ativação do número oficial 1775 e alteração de `AUTHORIZED_UP_TO`, `CHANNEL_AUTHORIZED_UP_TO` ou `LLM_EXTERNAL_AUTHORIZED_UP_TO` sem aprovação específica |
 

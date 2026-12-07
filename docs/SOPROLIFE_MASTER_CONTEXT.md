@@ -76,7 +76,12 @@ Branch local `claude/soprana-operational-01` a partir da candidata congelada `1e
   aprovação humana (admin, nome e referência) e `M15_CONNECT_PRIVACY_POLICY_PUBLISH=true`.
 - **Contrato de webhooks** para a infraestrutura do Codex: `docs/CONNECT_CONTRATO_WEBHOOKS.md`.
 - **Piloto:** `docs/SOPRANA_PILOTO_CHECKLIST.md` (políticas → API → teste Meta → webhook/templates
-  → 7192 → 1775), com pausa, fallback humano e rollback.
+  → homologação assistida do 1775 → operação gradual), com pausa, fallback humano e rollback.
+- **Número oficial único (LIFE-OFFICIAL-WHATSAPP-FINAL, 07/12/2026):** +55 21 99890-1775 é o
+  único número empresarial do Connect e da Soprana. Piloto 7192 eliminado; etapa
+  `official_homologation_1775` (testadores autorizados, só humano, pausa imediata, fallback no app
+  Business em coexistência) → `production_1775` (operação gradual). Preflight
+  `GET /connect/rc/official-1775`. Nada é registrado/migrado na Meta sem autorização específica.
 
 ## Connect sobre a pesquisa fiscal — 04/12/2026
 
@@ -367,8 +372,8 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   queda após o aceite), revogação, idempotência e concorrência nos dois lados;
   o simulador agora descarta a prova de ausência antiga quando o timeout é sem
   resposta. Status de webhook que chega com o envio no transporte é estacionado
-  sem esperar a trava do portão e reaplicado no `settle` (antes esperava ~15 s). Homologação local 11-A: etapas 0–6 em simulação; 7 (piloto 7192) e
-  8 (produção 1775) continuam bloqueadas.
+  sem esperar a trava do portão e reaplicado no `settle` (antes esperava ~15 s). Homologação local 11-A: etapas 0–6 em simulação; 7 (homologação assistida 1775; antes piloto 7192, eliminado) e
+  8 (operação gradual 1775) continuam bloqueadas.
 - **Monitoramento (RC-01):** `app/connect/monitoring.py` — só agregados por
   marca: disponibilidade (latência do banco), filas (aguardando humano, urgentes,
   mais antiga sem resposta), falhas do outbox (vencido parado, falha, incerto,
@@ -383,7 +388,7 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   `active`/`inbound_only`/`paused` (sem linha = pausado) via
   `POST /connect/rc/channels/{canal}/{conta}` (admin, auditado); cotas
   distribuídas no PostgreSQL; prova de vida da transação de autorização antes do
-  envio (`send_guard.require_send_lock`); preflight `GET /connect/rc/pilot-7192`.
+  envio (`send_guard.require_send_lock`); preflight `GET /connect/rc/official-1775` (era `pilot-7192`).
   Tudo atrás de `M15_CONNECT_RC_CONTROLS` (homologação).
 - **Saúde operacional (RC-02):** seção do Centro de Comando (gestor/admin,
   `js/connect-health.js`) sobre `/connect/monitoring`, que agora inclui modo dos
@@ -422,7 +427,7 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   painel); consultas só leitura; ações apenas preparadas e gravadas por confirmação humana; rascunho
   institucional só de conteúdo publicado. Atendimento externo segue restrito. Contrato §3V.
 - **Conhecimento e capacidades (CONNECT-SOPRANA-KNOWLEDGE):** `GET /connect/knowledge/readiness`
-  (gestor) — contas teste/7192/1775 independentes (variáveis próprias, sem liberar etapa), janela única
+  (gestor) — contas teste Meta e oficial 1775 independentes (variáveis próprias, sem liberar etapa), janela única
   de 24 h do histórico da coexistência (`M15_CONNECT_COEXISTENCE_ONBOARDED_AT`, importação segue
   recusada) e mapa de capacidades da Soprana sobre 16 módulos reaproveitando rotas/MCP/papéis
   (clínico/financeiro/fiscal = nunca). Laboratório conversacional acessível pela demo do tailnet

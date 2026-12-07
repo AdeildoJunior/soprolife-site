@@ -487,7 +487,7 @@ def test_missing_address_cancels_delivery_instead_of_guessing(mem):
 # ------------------------------------------------------------------ ativação e travas
 
 def test_activation_sequence_is_fixed_and_only_simulation_is_authorized():
-    assert ORDER == ("simulated", "meta_test_number", "pilot_business_7192", "production_1775")
+    assert ORDER == ("simulated", "meta_test_number", "official_homologation_1775", "production_1775")
     assert assert_stage("simulated", env="dev").name == "simulated"
     assert assert_stage("meta_test_number", env="dev").name == "meta_test_number"   # HOMOLOGATION-ACTIVATION-01
     with pytest.raises(ActivationRefused, match="cloud_refused_in_prod"):
@@ -663,7 +663,7 @@ def test_api_cloud_routes_are_admin_simulation_only_and_tenant_scoped(cloud_api,
     assert client.post(f"{API}/sim/cloud/faults", json={"faults": ["rate_limit"]},
                        headers=auth("gestor")).status_code == 403
     # Etapa não autorizada recusa o Connect inteiro (fail-closed).
-    monkeypatch.setattr(get_settings(), "connect_whatsapp_cloud_stage", "pilot_business_7192")
+    monkeypatch.setattr(get_settings(), "connect_whatsapp_cloud_stage", "official_homologation_1775")
     client.app.state.connect_engine = None
     assert client.get(f"{API}/status", headers=auth()).status_code == 503
     # Produção: tudo 404, como sempre.

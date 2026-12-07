@@ -51,7 +51,7 @@ class HttpGraphTransport:
             if stage == "instagram_homologation":           # CLOSURE-01: trava própria do canal
                 from .meta_channels import assert_channel_stage
                 assert_channel_stage("instagram", "homologation", env=get_settings().env)
-            elif stage not in ("meta_test_number", "pilot_business_7192"):
+            elif stage not in ("meta_test_number", "official_homologation_1775"):
                 raise ValueError("graph_transport_stage_invalid")
             else:
                 assert_stage(stage, env=get_settings().env)

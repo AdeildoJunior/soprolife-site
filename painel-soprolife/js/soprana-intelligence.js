@@ -926,7 +926,7 @@
     } }, input, el("button", { type: "submit", class: "si-primary", text: "Perguntar" }));
     box.appendChild(log); box.appendChild(form); body.appendChild(box);
   }
-  var STAGES = { meta_test_number: "Teste Meta", pilot_business_7192: "Piloto 7192", production_1775: "Produção 1775" };
+  var STAGES = { meta_test_number: "Teste Meta", official_homologation_1775: "Oficial 1775 (homologação assistida → operação gradual)", production_1775: "Operação gradual 1775" };
   var WINDOW = { not_onboarded: "coexistência ainda não feita", open: "janela aberta", closing: "janela fechando",
     expired: "janela perdida (exige novo onboarding)", requested: "histórico pedido" };
   var SOPRANA = { consulta: "consulta", rascunho: "rascunho para humano", nunca: "nunca (transfere)" };

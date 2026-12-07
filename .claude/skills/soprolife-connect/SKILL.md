@@ -56,7 +56,12 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
   Verificar upgrade a partir da base produtiva e rollback de binário sem
   downgrade de schema, mantendo o HOTFIX-413 nos dois bundles. Use portas e
   contêineres exclusivos, inclusive na demo. A sequência externa é número de
-  teste Meta → 7192 → 1775, com aprovação registrada em cada etapa.
+  teste Meta (quando necessário) → homologação assistida do 1775 → operação gradual 1775, com aprovação registrada em cada etapa.
+- Número oficial ÚNICO do Connect/Soprana: +55 21 99890-1775 (`OFFICIAL_E164`, conferido
+  exatamente). O piloto 7192 foi eliminado (07/12/2026): não recriar etapa, variável nem rota.
+  O 7192 do funil público (`funil/`) é contato comercial, não configuração do Connect.
+  Homologação do 1775 = testadores autorizados (`M15_CONNECT_CLOUD_OFFICIAL_TESTERS`, 1–5),
+  atendimento humano, pausa imediata, fallback no app Business (coexistência).
 - HOTFIX-413 (permanente em toda release): o proxy
   `painel-soprolife/scripts/command-center-local-server.py` aceita multipart de
   até 26 MiB em `POST /laudos/assinatura-externa/enviar` (além de `/laudos` e
@@ -94,7 +99,7 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
   `WRITE_PATHS` com revisão; nunca preparo clínico/financeiro/fiscal/Pix; intérprete LLM só `mock`.
 - `app/connect/copilot.py` — copiloto interno (§3V): só rotas existentes com a credencial do usuário;
   nunca escreve (preparo + confirmação humana); nada de ferramenta para financeiro/fiscal/clínico/Pix de escrita.
-- `app/connect/knowledge_map.py` — contas teste/7192/1775, janela de 24 h do histórico e mapa de
+- `app/connect/knowledge_map.py` — contas teste Meta e oficial 1775, janela de 24 h do histórico e mapa de
   capacidades (§3U). Toda capacidade nova reaproveita rota existente; clínico/financeiro/fiscal = `nunca`.
 
 ## Regra permanente de testes e economia (CONNECT-CONSOLIDATION-FINAL)
@@ -222,8 +227,8 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - Funil/CRM: `funnel_bridge.py` chama `services.whatsapp.process` com a
   MESMA chave de evento do receptor — não reimplementar o funil nem tocar o
   receptor. Só com `M15_CONNECT_FUNNEL_BRIDGE=true` e mesmo número.
-- Ativação: `activation.AUTHORIZED_UP_TO = "simulated"`. Avançar (número de
-  teste Meta → piloto 7192 → produção 1775) exige etapa própria revisada;
+- Ativação: `activation.AUTHORIZED_UP_TO = "simulated"`. Avançar (teste Meta (quando necessário) →
+  homologação assistida do 1775 → operação gradual 1775) exige etapa própria revisada;
   o adaptador recusa transporte não simulado e número fora da faixa fictícia.
 - Simulação: `/sim/cloud/{pnid}/webhook`, `/sim/cloud/statuses`,
   `/sim/cloud/faults` (admin). Segredos da simulação DERIVADOS do

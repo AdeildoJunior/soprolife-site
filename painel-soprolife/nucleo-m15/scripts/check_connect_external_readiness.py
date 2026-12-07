@@ -20,13 +20,13 @@ OFFLINE_RUNTIME = {
     "mcp": "stdio",
     "external_egress": False,
 }
-STAGES = ["simulated", "meta_test_number", "pilot_business_7192", "production_1775"]
+STAGES = ["simulated", "meta_test_number", "official_homologation_1775", "production_1775"]
 ORIGINS = {"soprolife": "https://soprolife.example", "eeglife": "https://eeglife.example"}
 MCP_TOOLS = ["system_status", "connect_metrics", "soprana_public_knowledge"]
 MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")
 PSPS = ("efi", "asaas", "mercado_pago", "inter")
 MANUAL_GATES = (
-    "privacy_and_provider_terms", "meta_test_number", "whatsapp_coexistence_7192",
+    "privacy_and_provider_terms", "meta_test_number", "whatsapp_coexistence_1775",
     "instagram_app_review", "chat_owner_and_edge", "llm_provider_and_cost",
     "pix_psp_contract_and_settlement", "mcp_remote_access_review", "operations_slo_and_restore",
 )
@@ -69,9 +69,9 @@ def amount(value):
 
 
 def check_pilot(plan):
-    fields(plan, ("sequence", "pilot_suffix", "production_suffix", "targets", "sample"), "pilot_fields")
+    fields(plan, ("sequence", "official_number", "targets", "sample"), "pilot_fields")
     expect(plan["sequence"] == STAGES, "pilot_sequence")
-    expect((plan["pilot_suffix"], plan["production_suffix"]) == ("7192", "1775"), "pilot_numbers")
+    expect(plan["official_number"] == "+5521998901775", "pilot_numbers")
     targets, sample = plan["targets"], plan["sample"]
     fields(targets, SLO, "slo_fields")
     for name, (lower, upper) in SLO.items():

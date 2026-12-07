@@ -44,7 +44,7 @@ SIM_ACCOUNTS = (
 )
 # CONNECT-03-A — números Cloud API FICTÍCIOS (IDs técnicos inventados; telefone
 # de exibição na faixa não discável 55 21 0000-xxxx). Os números reais da
-# sequência de ativação (teste Meta → 7192 → 1775) nunca entram por aqui.
+# sequência de ativação (teste Meta → homologação assistida 1775 → operação gradual 1775) nunca entram por aqui.
 CLOUD_NUMBERS = (
     CloudNumber("soprolife", "200000000000001", "100000000000001", "552100000101"),
     CloudNumber("eeglife", "200000000000002", "100000000000002", "552100000201"),

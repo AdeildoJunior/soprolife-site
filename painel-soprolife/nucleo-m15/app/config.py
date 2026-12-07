@@ -138,18 +138,17 @@ class Settings(BaseSettings):
     # CONNECT-03-A — WhatsApp Cloud API. Só `simulated` é autorizada neste build
     # (activation.py recusa as demais); a ponte para o funil/CRM existentes só
     # liga com o MESMO número do receptor legado.
-    connect_whatsapp_cloud_stage: Literal["simulated", "meta_test_number", "pilot_business_7192",
+    connect_whatsapp_cloud_stage: Literal["simulated", "meta_test_number", "official_homologation_1775",
                                           "production_1775"] = "simulated"
     connect_funnel_bridge: bool = False
     connect_rc_controls: bool = False
     connect_rc_external_callbacks: bool = False
-    connect_cloud_pilot_waba_id: str | None = None
-    connect_cloud_pilot_phone_number_id: str | None = None
-    connect_cloud_pilot_display_phone: SecretStr | None = None
-    connect_cloud_pilot_recipients: SecretStr | None = None
+    # Testadores autorizados da homologação assistida do 1775 (1 a 5).
+    connect_cloud_official_testers: SecretStr | None = None
     connect_cloud_template_registry: Path | None = None
-    # CONNECT-SOPRANA-KNOWLEDGE — conta de produção 1775 (independente do teste e
-    # do 7192) e o instante do onboarding de coexistência do 7192, que abre a
+    # CONNECT-SOPRANA-KNOWLEDGE — conta oficial 1775 (independente do teste; a
+    # mesma na homologação assistida e na operação gradual) e o instante do
+    # onboarding de coexistência do 1775, que abre a
     # janela única de 24 h para pedir o histórico oficial. Só leitura/prontidão.
     connect_cloud_prod_waba_id: str | None = None
     connect_cloud_prod_phone_number_id: str | None = None
@@ -748,7 +747,7 @@ class Settings(BaseSettings):
             raise ValueError("Controles do Connect RC exigem banco e ambiente de homologação.")
         if self.connect_rc_external_callbacks and (
             not self.connect_rc_controls or self.connect_cloud_transport != "graph_http"
-            or self.connect_whatsapp_cloud_stage not in ("meta_test_number", "pilot_business_7192")
+            or self.connect_whatsapp_cloud_stage not in ("meta_test_number", "official_homologation_1775")
         ):
             raise ValueError("Callbacks externos exigem controles do RC e etapa de homologação Graph.")
         if self.env == "prod":

@@ -76,7 +76,7 @@ def test_integrations_status_has_no_secrets(monkeypatch):
     items = {i["id"]: i for i in integrations(s)}
     assert set(items) == {"whatsapp", "instagram", "webchat", "anthropic", "pix", "webhooks"}
     assert "sk-segredo" not in json.dumps(items)
-    assert items["whatsapp"]["sequence"] == ["meta_test_number", "pilot_business_7192", "production_1775"]
+    assert items["whatsapp"]["sequence"] == ["meta_test_number", "official_homologation_1775", "production_1775"]
     assert "falta_credencial" not in items["anthropic"]["pending"]
     assert items["instagram"]["authorized_up_to"] == "homologation"
 

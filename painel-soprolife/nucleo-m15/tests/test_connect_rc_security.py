@@ -268,7 +268,7 @@ def _process(target, *args):
 
 
 def test_pilot_gates_signed_callback_and_human_continuity(enabled, pg_engine, monkeypatch, tmp_path):
-    display = "552100007192"
+    display = "5521998901775"              # número oficial institucional (público)
     waba, number = "310000000000001", "410000000000001"
     allowed = "552100009601"
     templates = tmp_path / "synthetic-templates.json"
@@ -277,10 +277,10 @@ def test_pilot_gates_signed_callback_and_human_continuity(enabled, pg_engine, mo
         "status": "APPROVED", "body": "Mensagem sintética.", "params": 0,
     }]}))
     settings = graph_test.settings_with(
-        monkeypatch, M15_CONNECT_WHATSAPP_CLOUD_STAGE="pilot_business_7192", M15_CONNECT_RC_CONTROLS="true",
-        M15_CONNECT_RC_EXTERNAL_CALLBACKS="true", M15_CONNECT_CLOUD_PILOT_WABA_ID=waba,
-        M15_CONNECT_CLOUD_PILOT_PHONE_NUMBER_ID=number, M15_CONNECT_CLOUD_PILOT_DISPLAY_PHONE=display,
-        M15_CONNECT_CLOUD_PILOT_RECIPIENTS=allowed, M15_CONNECT_FUNNEL_BRIDGE="true", M15_WHATSAPP_WABA_ID=waba,
+        monkeypatch, M15_CONNECT_WHATSAPP_CLOUD_STAGE="official_homologation_1775", M15_CONNECT_RC_CONTROLS="true",
+        M15_CONNECT_RC_EXTERNAL_CALLBACKS="true", M15_CONNECT_CLOUD_PROD_WABA_ID=waba,
+        M15_CONNECT_CLOUD_PROD_PHONE_NUMBER_ID=number, M15_CONNECT_CLOUD_PROD_DISPLAY_PHONE=display,
+        M15_CONNECT_CLOUD_OFFICIAL_TESTERS=allowed, M15_CONNECT_FUNNEL_BRIDGE="true", M15_WHATSAPP_WABA_ID=waba,
         M15_WHATSAPP_PHONE_NUMBER_ID=number, M15_WHATSAPP_IDENTITY_KEY="legacy-synthetic-only-key-abc001-xy",
         M15_CONNECT_CLOUD_TEMPLATE_REGISTRY=str(templates),
     )
@@ -308,7 +308,7 @@ def test_pilot_gates_signed_callback_and_human_continuity(enabled, pg_engine, mo
     app.dependency_overrides[get_db] = session
     endpoint = f"/api/v1/connect/callback/whatsapp/{number}"
     control = f"/api/v1/connect/rc/channels/whatsapp/{number}"
-    preflight = "/api/v1/connect/rc/pilot-7192"
+    preflight = "/api/v1/connect/rc/official-1775"
     query = {"hub.mode": "subscribe", "hub.verify_token": graph_test.VERIFY, "hub.challenge": "1234"}
 
     def callback(client, payload, *, authentic=True):
@@ -323,19 +323,19 @@ def test_pilot_gates_signed_callback_and_human_continuity(enabled, pg_engine, mo
         checklist = client.get(preflight, headers=headers).json()
         assert "cloud_stage_not_authorized" in checklist["blocks"]
         assert client.get(preflight, headers=operator).status_code == 403
-        monkeypatch.setattr(activation, "AUTHORIZED_UP_TO", "pilot_business_7192")
+        monkeypatch.setattr(activation, "AUTHORIZED_UP_TO", "official_homologation_1775")
         assert client.get("http://testserver" + endpoint, params=query).status_code == 404
         assert client.get(endpoint, params=query).status_code == 503
         assert client.post(control, headers=operator, json={"mode": "inbound_only"}).status_code == 403
         assert client.post(control, headers=headers, json={"mode": "inbound_only"}).status_code == 200
         assert client.get(endpoint, params={**query, "hub.verify_token": "invalid"}).status_code == 403
         assert client.get(endpoint, params=query).text == "1234"
-        cloud_number = cloud_config.pilot_config(settings)
-        num = cloud_test.CloudNumber(cloud_number.tenant, waba, number, display, "pilot_business_7192")
+        cloud_number = cloud_config.official_config(settings)
+        num = cloud_test.CloudNumber(cloud_number.tenant, waba, number, display, "official_homologation_1775")
         stamp = int(datetime.now(timezone.utc).timestamp())
         inbound = inbound_payload(num, cloud_test.wamid(), stamp, phone=allowed, text="Sintético")
         assert callback(client, inbound, authentic=False).status_code == 403
-        wrong = cloud_test.CloudNumber("soprolife", "310000000000009", number, display, "pilot_business_7192")
+        wrong = cloud_test.CloudNumber("soprolife", "310000000000009", number, display, "official_homologation_1775")
         assert callback(client, inbound_payload(wrong, cloud_test.wamid(), stamp, phone=allowed)).status_code == 403
         assert callback(client, inbound).status_code == callback(client, inbound).status_code == 200
         assert callback(client, echo_payload(num, cloud_test.wamid(), stamp, to=allowed, text="Humano")).status_code == 200

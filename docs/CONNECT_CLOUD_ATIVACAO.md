@@ -55,62 +55,78 @@ Regras que valem para TODAS as etapas:
 3. Revogar o token de usuário do sistema se houver suspeita de exposição.
 4. Entregas `uncertain` ficam para decisão humana; nada é reenviado.
 
-## Etapa 2 — piloto no WhatsApp Business final 7192 (`pilot_business_7192`)
+> **Decisão de 07/12/2026 (LIFE-OFFICIAL-WHATSAPP-FINAL).** O único número empresarial do
+> Connect e da Soprana é **+55 21 99890-1775** (E.164 `+5521998901775`). O piloto no WhatsApp
+> pessoal final 7192 foi **eliminado**: não há etapa, variável nem rota para ele. Sequência:
+> número de teste da Meta (quando necessário) → homologação assistida do 1775 → operação gradual.
+
+## Etapa 2 — homologação assistida do número oficial 1775 (`official_homologation_1775`)
 
 ### Antes
 
-- Etapa 1 concluída e revisada por escrito.
-- Coexistência via Tech Provider / Solution Partner **confirmada na Meta**
-  (elegibilidade não presumida).
+- Etapa 1 concluída e revisada por escrito **quando ela for necessária** (o teste
+  Meta continua sendo o lugar para provar contrato, assinatura e erros sem tocar o 1775).
+- **Elegibilidade da coexistência do 1775 confirmada pela Meta** (Tech Provider /
+  Solution Partner). Não presumida.
+- **Autorização específica e escrita** para registrar/conectar o 1775 na Cloud API.
+  Sem ela, nada é migrado, registrado, desconectado ou ativado.
+- Lista fechada de **testadores autorizados** (1 a 5) em
+  `M15_CONNECT_CLOUD_OFFICIAL_TESTERS`. Mensagem de fora da lista é descartada
+  sem gravar, e envio para fora dela é recusado.
+- **Atendimento só humano**: `M15_CONNECT_SOPRANA_AUTONOMY=false`; a Soprana só
+  prepara rascunhos.
+- **Pausa imediata** ensaiada (`paused` nos controles do RC e "Pausar IA agora") e
+  **fallback** para o app WhatsApp Business no celular.
 - Política escrita de armazenamento de conteúdo, endereço (BSUID/telefone) e
   histórico; decisão sobre contatos só com BSUID no CRM (`bsuid_crm.py`).
 - Webhooks assinados: só `messages` e `smb_message_echoes`.
 - Receptor legado e Connect sem dupla entrada para o mesmo número
   (`M15_CONNECT_FUNNEL_BRIDGE=true` com o mesmo `WHATSAPP_*`).
-- Modelos utility aprovados no WhatsApp Manager e registrados no
-  `whatsapp-templates.json` (hoje fictício) por humano.
+- Modelos utility aprovados no WhatsApp Manager e registrados no catálogo privado.
 
 ### Rollback
 
-1. Transporte simulado e reiniciar a API.
+1. Pausar o canal (efeito imediato) e, se preciso, transporte simulado + reiniciar a API.
 2. O app no celular continua funcionando (a coexistência não depende do Connect).
 3. Offboarding da coexistência só por decisão humana na Meta; o histórico
    nunca foi importado.
 4. O receptor legado continua como caminho de metadados do funil.
 
-## Etapa 3 — produção no WhatsApp do Faustino, final 1775 (`production_1775`)
+## Etapa 3 — operação gradual no número oficial 1775 (`production_1775`)
 
 ### Antes
 
-- Piloto aprovado por escrito; cobrança e limites de mensagens conferidos.
+- Homologação assistida aprovada por escrito; cobrança e limites de mensagens conferidos.
+- Autonomia automática continua **desligada** (decisão própria, fora desta sequência).
 - `M15_CONNECT_ENABLED` em produção autorizado por escrito.
 - Plano de desligamento do caminho legado para o número.
 
 ### Rollback
 
-1. Transporte simulado; reapontar o webhook para o receptor legado (humano, na Meta).
+1. Pausar o canal; transporte simulado; reapontar o webhook para o receptor legado (humano, na Meta).
 2. Manter o outbox: pendências não somem e não são reenviadas sem humano.
 3. `M15_CONNECT_ENABLED=false` em produção se o problema for do Connect.
 
-## Ensaio técnico do RC e prontidão do 7192
+## Ensaio técnico do RC e prontidão do 1775
 
-O RC preserva `AUTHORIZED_UP_TO = "simulated"`. O preflight somente leitura
-`GET /api/v1/connect/rc/pilot-7192` exige administrador e devolve códigos de
-bloqueio sem identificadores ou segredos. A aprovação formal continua no 11-A.
-A sequência é número de teste Meta, piloto 7192, produção 1775. O 1775 não
-tem transporte habilitável neste RC.
+O preflight somente leitura `GET /api/v1/connect/rc/official-1775` exige
+administrador e devolve códigos de bloqueio sem identificadores ou segredos
+(`pilot_released` é sempre `false`). A aprovação formal continua no 11-A.
+O 1775 não tem transporte habilitável nesta branch (`AUTHORIZED_UP_TO =
+"meta_test_number"`).
 
 - **Conta e canais.** Os controles ficam em PostgreSQL e começam fechados.
   O administrador configura uma conta cadastrada em
   `POST /api/v1/connect/rc/channels/{channel}/{account_id}` com
   `active`, `inbound_only` ou `paused`. A operação é auditada por marca.
-  Instagram e chat continuam no laboratório sintético. Para um futuro
-  7192 autorizado, validar o sufixo, uma conta distinta da de teste, a
-  lista restrita de até cinco participantes, a ponte para o mesmo número no
-  funil e o catálogo privado de modelos utility aprovados. Os campos do
-  7192 usam `M15_CONNECT_CLOUD_PILOT_WABA_ID`,
-  `M15_CONNECT_CLOUD_PILOT_PHONE_NUMBER_ID`, `M15_CONNECT_CLOUD_PILOT_DISPLAY_PHONE`
-  e `M15_CONNECT_CLOUD_PILOT_RECIPIENTS` no ambiente privado. A opção
+  Instagram e chat continuam no laboratório sintético. Para o 1775
+  autorizado, o código exige o número exato `5521998901775`, uma conta
+  distinta da de teste, a lista restrita de até cinco testadores, a ponte
+  para o mesmo número no funil e o catálogo privado de modelos utility
+  aprovados. Os campos usam `M15_CONNECT_CLOUD_PROD_WABA_ID`,
+  `M15_CONNECT_CLOUD_PROD_PHONE_NUMBER_ID`, `M15_CONNECT_CLOUD_PROD_DISPLAY_PHONE`
+  e `M15_CONNECT_CLOUD_OFFICIAL_TESTERS` no ambiente privado (a mesma conta
+  serve à homologação assistida e à operação gradual). A opção
   `M15_CONNECT_CLOUD_TEMPLATE_REGISTRY` aponta para um arquivo absoluto
   revisado no formato do catálogo atual, separado da fixture.
 - **Callback.** Em homologação autorizada, exigir
@@ -126,7 +142,7 @@ tem transporte habilitável neste RC.
   assinados e 20 envios por minuto, com teto de 3 envios por destinatário
   pseudonimizado. A cota de entrada de 180 requisições por minuto e origem
   é separada da cota autenticada. São limites internos do RC. Validar a
-  capacidade e os alertas antes do piloto. O cliente Graph aplica prazo
+  capacidade e os alertas antes da homologação assistida. O cliente Graph aplica prazo
   cancelável de 10 s além dos timeouts por fase. Perda de trava antes do
   corpo permite nova tentativa depois de revalidar. Após iniciar o corpo,
   a tentativa fica incerta até prova do provedor. Um aceite remoto
@@ -143,7 +159,8 @@ tem transporte habilitável neste RC.
   caminho de continuidade e precisa ser ensaiada com o responsável na
   Meta. [WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/)
 
-No 7192, registrar a aprovação do número de teste Meta, coexistência,
+No 1775, registrar a aprovação do número de teste Meta (se usado), elegibilidade da coexistência,
+autorização específica de registro, lista de testadores,
 assinaturas, opt-out, eco do app, deduplicação no funil, janela e SLO do
-piloto, alertas e responsáveis, backup com restore e o ensaio de
+homologação, alertas e responsáveis, backup com restore e o ensaio de
 desligamento. A prontidão do código não libera um número ou uma etapa.

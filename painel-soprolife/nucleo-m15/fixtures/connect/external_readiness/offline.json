@@ -13,9 +13,8 @@
     "external_egress": false
   },
   "pilot": {
-    "sequence": ["simulated", "meta_test_number", "pilot_business_7192", "production_1775"],
-    "pilot_suffix": "7192",
-    "production_suffix": "1775",
+    "sequence": ["simulated", "meta_test_number", "official_homologation_1775", "production_1775"],
+    "official_number": "+5521998901775",
     "targets": {
       "hours": 48,
       "callbacks": 20,

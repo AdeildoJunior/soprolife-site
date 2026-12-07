@@ -384,7 +384,7 @@ class CloudApiAdapter:
                 raise AdapterError("cloud_number_not_fictitious", 503)
             if self.stage != "simulated" and not E164.fullmatch(n.display_phone_number):
                 raise AdapterError("cloud_number_invalid", 503)
-        if self.stage in ("meta_test_number", "pilot_business_7192"):
+        if self.stage in ("meta_test_number", "official_homologation_1775"):
             if not 1 <= len(allowed_recipients) <= MAX_TEST_RECIPIENTS or any(
                     not (E164.fullmatch(r) or BSUID.fullmatch(r)) for r in allowed_recipients):
                 raise AdapterError("cloud_test_recipients_invalid", 503)
@@ -446,7 +446,7 @@ class CloudApiAdapter:
         bsuid = bsuid if isinstance(bsuid, str) and bsuid else None
         if self.simulated:
             self._check_fictitious(phone, bsuid)
-        elif self.stage in ("meta_test_number", "pilot_business_7192") and not self._authorized(phone, bsuid):
+        elif self.stage in ("meta_test_number", "official_homologation_1775") and not self._authorized(phone, bsuid):
             return None     # fora da lista de teste: descartado sem guardar nada
         if (phone and not E164.fullmatch(phone)) or (bsuid and not self.simulated and not BSUID.fullmatch(bsuid)):
             return None
@@ -670,7 +670,7 @@ class CloudApiAdapter:
                 self._check_fictitious(phone, bsuid)
             except AdapterError:
                 return SendResult(False, blocked_reason="recipient_not_fictitious")
-        elif self.stage in ("meta_test_number", "pilot_business_7192") and not self._authorized(phone, bsuid):
+        elif self.stage in ("meta_test_number", "official_homologation_1775") and not self._authorized(phone, bsuid):
             return SendResult(False, blocked_reason="recipient_not_authorized")
         now = self._clock()
         if self._halted_until and now < self._halted_until:

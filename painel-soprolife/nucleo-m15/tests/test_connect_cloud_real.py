@@ -416,5 +416,5 @@ def test_direct_network_transport_requires_authorized_stage(monkeypatch):
     monkeypatch.setattr(activation, "AUTHORIZED_UP_TO", "simulated")
     with pytest.raises(ActivationRefused):
         HttpGraphTransport()
-    with pytest.raises(ActivationRefused):                   # homologação: 7192 continua fechado
-        HttpGraphTransport(stage="pilot_business_7192")
+    with pytest.raises(ActivationRefused):                   # homologação assistida do 1775 continua fechada
+        HttpGraphTransport(stage="official_homologation_1775")

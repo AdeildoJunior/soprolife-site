@@ -57,7 +57,7 @@ from ..connect import build_simulation
 from ..connect.activation import ActivationRefused, assert_stage, plan as activation_plan
 from ..connect.adapters import AdapterError
 from ..connect import autonomy
-from ..connect.cloud_config import PILOT_STAGE, CloudConfigError, describe as cloud_config_describe
+from ..connect.cloud_config import OFFICIAL_STAGE, CloudConfigError, describe as cloud_config_describe
 from ..connect.channel_config import ChannelConfigError
 from ..connect.meta_channels import ChannelStageRefused
 from ..connect.channel_controls import ChannelClosed, QuotaExceeded
@@ -425,7 +425,7 @@ def configure_channel(channel: str, account_id: str, payload: ChannelMode, reque
         if getattr(adapter, "simulated", True) is False and payload.mode == "active":
             if not s.connect_rc_external_callbacks:
                 raise HTTPException(409, "connect_callbacks_required")
-            if s.connect_whatsapp_cloud_stage == PILOT_STAGE:
+            if s.connect_whatsapp_cloud_stage == OFFICIAL_STAGE:
                 blocks = set(pilot_readiness(s, db)["blocks"]) - {"pilot_outbound_closed"}
                 if blocks:
                     raise HTTPException(409, "connect_pilot_preflight_blocked")
@@ -444,12 +444,12 @@ def configure_channel(channel: str, account_id: str, payload: ChannelMode, reque
 
 @router.get("/knowledge/readiness")
 def knowledge_readiness(user: User = Depends(require_role(ROLE_GESTOR))):
-    """Contas (teste/7192/1775), janela de 24 h do histórico e mapa de capacidades — só códigos."""
+    """Contas (teste Meta / oficial 1775), janela de 24 h do histórico e mapa de capacidades — só códigos."""
     from ..connect.knowledge_map import readiness
     return readiness(get_settings())
 
 
-@router.get("/rc/pilot-7192")
+@router.get("/rc/official-1775")
 def preflight_pilot(db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):
     return pilot_readiness(get_settings(), db)
 

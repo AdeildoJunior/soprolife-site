@@ -75,9 +75,10 @@ Regras que valem em todo o documento:
    leitura de logs redigidos.
 3. Ligar o monitoramento (M) **antes** de ligar qualquer canal.
 4. Canário na ordem documentada: `simulated` → `meta_test_number` →
-   `pilot_business_7192` → `production_1775`. Cada promoção exige mudança de
-   código revisada (`AUTHORIZED_UP_TO`) e os critérios do 11-A §1; o gate 7192 é
-   obrigatório e anterior ao 1775.
+   `official_homologation_1775` → `production_1775`. Cada promoção exige mudança de
+   código revisada (`AUTHORIZED_UP_TO`) e os critérios do 11-A §1. Não existe
+   etapa 7192 (eliminada em 07/12/2026); a homologação assistida do 1775 é
+   obrigatória e anterior à operação gradual.
 5. Liberação por canal: só com callback/assinatura, conta e número, consentimento,
    suporte humano, monitoramento e desligamento (D) **testados**. WhatsApp,
    Direct e chat têm flags próprias; um canal com falha não habilita outro.
@@ -233,7 +234,7 @@ Depois de qualquer D: registrar hora, motivo, quem decidiu e o estado das filas
 - Saída incerta pela Graph não é reenviável pelo Connect (sem consulta por
   chave): decisão humana conferindo o app Business.
 - Cotas internas (120 callbacks, 20 envios/min por conta, 3 por destinatário)
-  precisam ser validadas contra a capacidade real antes do piloto.
+  precisam ser validadas contra a capacidade real antes da homologação assistida.
 
 ## Demo móvel (tailnet privado)
 - Subir: `bash painel-soprolife/scripts/connect-demo-mobile.sh start` (sem sudo;

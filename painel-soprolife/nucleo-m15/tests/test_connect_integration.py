@@ -274,7 +274,7 @@ def test_history_lab_and_real_transport_stay_off(monkeypatch):
     from app.connect.graph_http import HttpGraphTransport
     assert AUTHORIZED_UP_TO == "meta_test_number"            # homologação: só o número de teste
     with pytest.raises(ActivationRefused):
-        HttpGraphTransport(stage="pilot_business_7192")      # rede real exige etapa autorizada
+        HttpGraphTransport(stage="official_homologation_1775")      # rede real exige etapa autorizada
     s = get_settings()
     assert s.connect_soprana_kb_source == "fixture"          # base publicada só com flag
     monkeypatch.setattr(s, "env", "prod")

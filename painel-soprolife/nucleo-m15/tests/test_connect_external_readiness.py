@@ -48,7 +48,7 @@ def test_no_runtime_setting_can_open_egress_or_a_real_mode(manifest, flag):
 def test_read_only_mcp_tenants_and_order_are_checked(manifest):
     cases = [
         ("pilot_sequence", "pilot", "sequence", list(reversed(manifest["pilot"]["sequence"]))),
-        ("pilot_numbers", "pilot", "pilot_suffix", "1775"),
+        ("pilot_numbers", "pilot", "official_number", "+5521999417192"),
         ("mcp_read_only_offline", "mcp", "remote_enabled", True),
         ("mcp_read_only_offline", "mcp", "tools", ["write_patient"]),
         ("chat_fixture_origins", "chat_origins", "soprolife", "https://eeglife.example"),

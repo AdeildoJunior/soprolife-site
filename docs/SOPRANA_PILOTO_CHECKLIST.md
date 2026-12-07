@@ -40,12 +40,16 @@ Cada etapa só começa com a anterior concluída e registrada. Nenhum número é
 - [ ] Templates utility aprovados no WhatsApp Manager e registrados (lembrete de exame, preparo, retorno).
 - [ ] Teste: verificação do webhook, mensagem recebida, resposta dentro da janela de 24 h, template fora dela, pausa (503) e cota (429).
 
-## 5. Piloto interno — número final 7192
-- [ ] Onboarding de coexistência por parceiro confirmado (o app continua no celular).
+## 5. Homologação assistida — número oficial +55 21 99890-1775
+O piloto no WhatsApp pessoal final 7192 foi eliminado (07/12/2026). O 1775 é o único número empresarial.
+- [ ] Elegibilidade da coexistência do 1775 confirmada pela Meta (o app continua no celular).
+- [ ] Autorização específica e escrita para registrar/conectar o 1775. Sem ela, nada é migrado, registrado, desconectado ou ativado.
+- [ ] `M15_CONNECT_CLOUD_OFFICIAL_TESTERS` com 1–5 testadores autorizados; atendimento só humano (`M15_CONNECT_SOPRANA_AUTONOMY=false`).
+- [ ] Pausa imediata ensaiada (canal `paused` + "Pausar IA agora") e fallback para o app Business.
 - [ ] Receptor legado sem dupla entrada no mesmo número. Assinaturas só `messages` e `smb_message_echoes`.
-- [ ] Equipe interna como contatos; autonomia só em `assistido`; feriados do ano aplicados (sugestão em `/connect/autonomy/holidays/{ano}`).
+- [ ] Equipe interna como testadores; sem autonomia automática; feriados do ano aplicados (sugestão em `/connect/autonomy/holidays/{ano}`).
 - [ ] 1–2 semanas acompanhando Saúde operacional, não compreendidas, consumo de IA e solicitações de privacidade.
 
-## 6. Produção — número final 1775
-- [ ] Piloto aprovado por escrito; política publicada; fornecedores aprovados; cobrança configurada.
-- [ ] `AUTHORIZED_UP_TO = "production_1775"` (etapa de código revisada). Ativação gradual: `inbound_only` → `active`; autonomia por intenção, começando por saudação/horários.
+## 6. Operação gradual — número oficial 1775
+- [ ] Homologação assistida aprovada por escrito; política publicada; fornecedores aprovados; cobrança configurada.
+- [ ] `AUTHORIZED_UP_TO = "production_1775"` (etapa de código revisada). Ativação gradual: `inbound_only` → `active`; autonomia automática só com decisão própria e posterior.

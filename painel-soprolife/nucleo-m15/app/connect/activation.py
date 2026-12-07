@@ -8,14 +8,18 @@ Meta por variável de ambiente não liga nada.
 1. `meta_test_number` — número de teste da Meta (sandbox do app; só envia a
    até 5 destinatários verificados no painel do app). Prova o contrato real
    de webhook, assinatura, status e erros sem tocar número da empresa.
-2. `pilot_business_7192` — piloto no WhatsApp Business final 7192, em
-   coexistência (o app continua no celular; ecos chegam por
-   `smb_message_echoes`). Exige onboarding por parceiro (Tech Provider /
-   Solution Partner) — elegibilidade NÃO presumida.
-3. `production_1775` — produção no WhatsApp do Faustino, final 1775. Só depois
-   do piloto aprovado, com política de armazenamento escrita, modelos
-   aprovados, cobrança configurada e o receptor legado desligado para esse
-   número (um único caminho de webhook por número).
+2. `official_homologation_1775` — homologação ASSISTIDA do número oficial
+   +55 21 99890-1775 (único número empresarial do Connect), em coexistência
+   com o WhatsApp Business convencional (o app continua no celular; ecos
+   chegam por `smb_message_echoes`). Só testadores autorizados (lista
+   fechada), atendimento humano, pausa imediata e fallback para o app.
+   Elegibilidade da coexistência NÃO presumida: confirmada pela Meta.
+3. `production_1775` — operação gradual no mesmo número oficial. Só depois da
+   homologação assistida aprovada por escrito, com política de armazenamento,
+   modelos aprovados, cobrança configurada e um único caminho de webhook.
+
+Decisão de 07/12/2026: o piloto intermediário no WhatsApp pessoal final 7192
+foi ELIMINADO. Não existe etapa nem variável para ele.
 
 Nenhuma etapa conecta, migra ou altera número: isso é feito por humano na
 Meta. O código só RECUSA o que não foi liberado.
@@ -50,20 +54,26 @@ STAGES: tuple[Stage, ...] = (
         "revogar o token de usuário do sistema se houver suspeita de exposição",
         "entregas 'uncertain' ficam para decisão humana; nada é reenviado sozinho",
     )),
-    Stage("pilot_business_7192", "Piloto no WhatsApp Business final 7192 (coexistência)", (
-        "onboarding de coexistência por Tech Provider/Solution Partner confirmado na Meta",
+    Stage("official_homologation_1775", "Homologação assistida do número oficial +55 21 99890-1775", (
+        "elegibilidade da coexistência do 1775 confirmada pela Meta (Tech Provider/Solution Partner)",
+        "autorização específica e escrita para registrar/conectar o 1775 na Cloud API",
+        "lista fechada de testadores autorizados (1 a 5), fora do Git",
+        "atendimento só humano; autonomia da Soprana desligada",
+        "pausa imediata do canal ensaiada e fallback para o app WhatsApp Business",
         "política escrita de armazenamento de conteúdo e de histórico",
         "assinatura de webhooks só de messages e smb_message_echoes",
         "receptor legado e Connect sem dupla entrada para o mesmo número",
         "modelos utility aprovados no WhatsApp Manager e registrados",
     ), (
+        "pausar o canal (controles do RC) — efeito imediato, nada sai",
         "desligar o transporte real (simulated) e reiniciar a API",
         "o app WhatsApp Business continua funcionando no celular (coexistência não depende do Connect)",
         "offboarding da coexistência só por decisão humana na Meta; o histórico nunca foi importado",
         "receptor legado segue disponível como caminho único de metadados",
     )),
-    Stage("production_1775", "Produção no WhatsApp do Faustino, final 1775", (
-        "piloto 7192 aprovado por escrito",
+    Stage("production_1775", "Operação gradual no número oficial +55 21 99890-1775", (
+        "homologação assistida do 1775 aprovada por escrito",
+        "autonomia automática continua desligada (exige decisão própria)",
         "método de pagamento e limites de mensagens conferidos",
         "M15_CONNECT_ENABLED em produção autorizado por escrito",
         "plano de rollback e desligamento do caminho legado do número",

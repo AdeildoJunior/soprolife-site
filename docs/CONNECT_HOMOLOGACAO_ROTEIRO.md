@@ -8,7 +8,7 @@ em `painel-soprolife-v01` nem na produção (`1a0e745`).
 
 | Trava | Congelado (6fbd5c8) | Homologação (esta branch) | Continua fechado |
 |---|---|---|---|
-| `activation.AUTHORIZED_UP_TO` | `simulated` | `meta_test_number` | 7192, 1775 |
+| `activation.AUTHORIZED_UP_TO` | `simulated` | `meta_test_number` | `official_homologation_1775`, `production_1775` |
 | `CHANNEL_AUTHORIZED_UP_TO` | `simulated` | `instagram`/`webchat` = `homologation` | `production` |
 | `LLM_EXTERNAL_AUTHORIZED_UP_TO` | `blocked` | `homologation_synthetic` (só o script) | `"external"` no atendimento |
 
@@ -105,7 +105,7 @@ Repetir para WhatsApp (número de teste), Instagram (conta de teste) e chat (amb
 Teste negativo obrigatório: um número ou IGSID fora da lista, ou um chat sem convite, é descartado ou recusado (403).
 
 **Encerramento:** desligar `M15_CONNECT_RC_EXTERNAL_CALLBACKS`, remover as assinaturas no app Meta (humano),
-apagar a chave de homologação e registrar o resultado. O piloto 7192 é outra etapa, com nova aprovação.
+apagar a chave de homologação e registrar o resultado. A próxima etapa é a **homologação assistida do número oficial 1775** (§5), com nova aprovação. O piloto 7192 foi eliminado.
 
 ## 4. Polling da caixa do chat (avaliado com o Codex)
 
@@ -113,3 +113,42 @@ O widget consulta `/inbox` a cada 4 s. Com no máximo 5 sessões, isso dá ~1,25
 na cota dos callbacks: é só leitura, com sessão HMAC e origem conferidas. **Requisito para o Codex:**
 `limit_req` no nginx só para `…/webchat/*/inbox`, 1 req/s por IP com `burst=5 nodelay`. Assim as outras rotas não
 são afetadas. O app não precisa mudar.
+
+## 5. Homologação assistida do número oficial +55 21 99890-1775 (LIFE-OFFICIAL-WHATSAPP-FINAL)
+
+Decisão de 07/12/2026: **+55 21 99890-1775** (`+5521998901775`) é o único número empresarial do Connect e
+da Soprana. O piloto no WhatsApp pessoal final 7192 foi eliminado. Sequência: número de teste da Meta (quando
+necessário) → homologação assistida do 1775 → operação gradual. **Esta branch não libera o 1775**
+(`AUTHORIZED_UP_TO` segue `meta_test_number`).
+
+### 5.1 Portões humanos (nesta ordem; nenhum é executado por IA)
+1. **Meta confirma a elegibilidade da coexistência** do 1775 (WhatsApp Business convencional continua no celular).
+2. **Autorização específica e escrita** do responsável para registrar/conectar o 1775 na Cloud API. Sem ela, não
+   migrar, registrar, desconectar nem ativar.
+3. Lista de **1 a 5 testadores autorizados** (equipe interna), aprovada por escrito.
+4. Ensaio de **pausa imediata** (canal `paused` + "Pausar IA agora") e do **fallback** (atendimento pelo app Business).
+5. Revisão de código que muda `AUTHORIZED_UP_TO` para `official_homologation_1775` — etapa própria, revisada.
+
+### 5.2 Configuração (só depois do 5.1; `m15.env` 0600, fora do Git)
+```
+M15_CONNECT_WHATSAPP_CLOUD_STAGE=official_homologation_1775
+M15_CONNECT_CLOUD_TRANSPORT=graph_http
+M15_CONNECT_CLOUD_PROD_WABA_ID=<dígitos>
+M15_CONNECT_CLOUD_PROD_PHONE_NUMBER_ID=<dígitos>
+M15_CONNECT_CLOUD_PROD_DISPLAY_PHONE=5521998901775
+M15_CONNECT_CLOUD_OFFICIAL_TESTERS=<1 a 5 telefones E.164 ou BSUIDs, vírgula>
+M15_CONNECT_SOPRANA_AUTONOMY=false
+M15_CONNECT_FUNNEL_BRIDGE=true            # mesmo número do receptor legado: sem dupla entrada
+M15_CONNECT_RC_CONTROLS=true
+M15_CONNECT_RC_EXTERNAL_CALLBACKS=true
+M15_CONNECT_CLOUD_TEMPLATE_REGISTRY=<caminho absoluto do catálogo privado aprovado>
+```
+O código recusa outro número de exibição (`cloud_official_number_mismatch`), `phone_number_id` igual ao do
+teste (`cloud_official_number_not_independent`) e lista de testadores vazia ou com mais de 5.
+
+### 5.3 Abertura
+1. `GET /api/v1/connect/rc/official-1775` (admin) sem bloqueios além de `pilot_outbound_closed`.
+2. Canal em `inbound_only`; conferir mensagem de testador, eco do app (`smb_message_echoes`) e um lead por evento.
+3. Envio humano controlado → `active` só com autorização da etapa. Falhou: `paused`, e o atendimento segue no app.
+4. Observação (proposta): 48 h, ≥ 20 callbacks legítimos, ACK P95 ≤ 2 s, outbox ≤ 300 s, erros ≤ 1%, zero
+   incidente crítico. Operação gradual (`production_1775`) só com a homologação assinada; autonomia segue desligada.
