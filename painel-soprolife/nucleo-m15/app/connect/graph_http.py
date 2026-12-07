@@ -48,9 +48,13 @@ class HttpGraphTransport:
         if not self._mock:
             from app.config import get_settings
             from .activation import assert_stage
-            if stage not in ("meta_test_number", "pilot_business_7192"):
+            if stage == "instagram_homologation":           # CLOSURE-01: trava própria do canal
+                from .meta_channels import assert_channel_stage
+                assert_channel_stage("instagram", "homologation", env=get_settings().env)
+            elif stage not in ("meta_test_number", "pilot_business_7192"):
                 raise ValueError("graph_transport_stage_invalid")
-            assert_stage(stage, env=get_settings().env)
+            else:
+                assert_stage(stage, env=get_settings().env)
         if not 0 < total <= TOTAL_TIMEOUT_S:
             raise ValueError("graph_total_timeout_invalid")
         self._httpx = httpx

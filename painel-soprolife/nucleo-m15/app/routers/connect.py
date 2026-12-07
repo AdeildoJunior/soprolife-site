@@ -38,7 +38,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 import re
 import threading
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -58,6 +58,8 @@ from ..connect.activation import ActivationRefused, assert_stage, plan as activa
 from ..connect.adapters import AdapterError
 from ..connect import autonomy
 from ..connect.cloud_config import PILOT_STAGE, CloudConfigError, describe as cloud_config_describe
+from ..connect.channel_config import ChannelConfigError
+from ..connect.meta_channels import ChannelStageRefused
 from ..connect.channel_controls import ChannelClosed, QuotaExceeded
 from ..connect.pilot_readiness import pilot_readiness
 from ..connect.funnel_bridge import bridge as funnel_bridge, bridge_ready
@@ -133,7 +135,7 @@ def _engine(request: Request, db: Session | None):
                 engine = build_simulation(*request.state.connect_keys,
                                           retention=timedelta(hours=s.connect_content_retention_hours),
                                           cloud_stage=s.connect_whatsapp_cloud_stage, env=s.env, settings=s)
-            except (ActivationRefused, CloudConfigError, AdapterError) as exc:
+            except (ActivationRefused, CloudConfigError, AdapterError, ChannelConfigError, ChannelStageRefused) as exc:
                 raise HTTPException(503, exc.code) from None
             request.app.state.connect_engine = engine
     cipher = request.state.connect_cipher
@@ -1040,6 +1042,7 @@ async def webchat_messages(account_id: str, request: Request, db: Session = Depe
 
 class WebchatInboxIn(BaseModel):
     after: str | None = Field(default=None, max_length=32)
+    ack: list[Annotated[str, Field(pattern=r"^web-[0-9a-f]{24}$")]] = Field(default_factory=list, max_length=50)
 
 
 @callback_router.post("/webchat/{account_id}/inbox")
@@ -1050,8 +1053,9 @@ def webchat_inbox(account_id: str, body: WebchatInboxIn, request: Request, db: S
     _webchat_gate(request)
     origin = request.headers.get("origin")
     with _locked(request, db) as engine:
-        _, adapter = _channel_adapter(engine, "webchat", account_id[:40])
-        msgs = adapter.pull(account_id, request.headers.get("x-connect-session"), origin, after)
+        account, adapter = _channel_adapter(engine, "webchat", account_id[:40])
+        session = adapter.authorize_pull(account.account_id, request.headers.get("x-connect-session"), origin)
+        msgs = engine.webchat_mailbox(account.account_id, session, after=after, ack=tuple(body.ack))
     return JSONResponse({"messages": msgs}, headers=_cors(origin))
 
 

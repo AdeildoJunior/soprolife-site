@@ -98,6 +98,20 @@ class Settings(BaseSettings):
     connect_webchat_widget: bool = False
     # Só na etapa `simulated` e fora de prod: origens extras da DEMO (ex.: a URL do tailnet no celular).
     connect_webchat_demo_origins: str = ""
+    # CLOSURE-01 — configuração da HOMOLOGAÇÃO de Instagram e chat do site (m15.env, fora do Git).
+    # Inerte enquanto CHANNEL_AUTHORIZED_UP_TO do canal for `simulated`: o adaptador recusa (503).
+    connect_instagram_stage: Literal["simulated", "homologation"] = "simulated"
+    connect_instagram_tenant: Literal["soprolife", "eeglife"] = "soprolife"
+    connect_instagram_account_id: str | None = None
+    connect_instagram_app_secret: SecretStr | None = None
+    connect_instagram_verify_token: SecretStr | None = None
+    connect_instagram_access_token: SecretStr | None = None
+    connect_instagram_testers: SecretStr | None = None          # 1 a 5 IGSIDs de teste, vírgula
+    connect_webchat_stage: Literal["simulated", "homologation"] = "simulated"
+    connect_webchat_tenant: Literal["soprolife", "eeglife"] = "soprolife"
+    connect_webchat_origins: str = ""                            # https://… do ambiente isolado, vírgula
+    connect_webchat_session_key: SecretStr | None = None
+    connect_webchat_invites: SecretStr | None = None             # 1 a 5 convites de testador, vírgula
     # CONNECT-UX-FINAL — prévia da última mensagem na FILA (decisão do controlador; desligada por
     # padrão). Mesmo ligada, some em conversa bloqueada, sensível (urgência, clínica, instrução
     # suspeita), mídia, conteúdo expirado/eliminado; sequências longas de dígitos são mascaradas.

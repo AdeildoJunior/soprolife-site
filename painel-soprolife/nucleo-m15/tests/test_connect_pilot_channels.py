@@ -134,11 +134,11 @@ def test_webchat_session_message_reply_and_pull(ce):
     cid, = r["conversations"]
     ce.assign("soprolife", cid, "u-1")
     ce.reply("soprolife", cid, "Das 8h às 18h.", "u-1", EMPTY, reply_key=uuid.uuid4())
-    box = web(ce).pull("web-soprolife", s["token"], ORIGIN)
+    box = ce.webchat_mailbox("web-soprolife", web(ce).authorize_pull("web-soprolife", s["token"], ORIGIN))
     assert [m["text"] for m in box] == ["Das 8h às 18h."]
     # outra sessão não lê a caixa desta
     other = web(ce).issue_session("web-soprolife", ORIGIN)
-    assert web(ce).pull("web-soprolife", other["token"], ORIGIN) == []
+    assert ce.webchat_mailbox("web-soprolife", web(ce).authorize_pull("web-soprolife", other["token"], ORIGIN)) == []
 
 
 def test_webchat_rejects_bad_origin_forged_token_and_cross_brand(ce):
@@ -163,7 +163,7 @@ def test_webchat_session_expires(ce):
     s = web(ce).issue_session("web-soprolife", ORIGIN)
     ce.clock.at += timedelta(hours=13)
     with pytest.raises(AdapterError) as e:
-        web(ce).pull("web-soprolife", s["token"], ORIGIN)
+        ce.webchat_mailbox("web-soprolife", web(ce).authorize_pull("web-soprolife", s["token"], ORIGIN))
     assert e.value.code == "webchat_session_expired"
 
 
@@ -200,6 +200,9 @@ def test_api_webchat_widget_flow(widget, client, auth):
     assert bad.status_code == 403
     inbox = client.post(f"{BASE}/callback/webchat/web-soprolife/inbox", json={}, headers={**h, "X-Connect-Session": tok})
     assert inbox.status_code == 200 and inbox.json() == {"messages": []}
+    bad_ack = client.post(f"{BASE}/callback/webchat/web-soprolife/inbox", json={"ack": ["web-out-000001"]},
+                          headers={**h, "X-Connect-Session": tok})
+    assert bad_ack.status_code == 422                     # só refs da outbox (web-<24 hex>)
 
 
 def test_api_webchat_closed_without_flag_and_in_prod(enabled, client, monkeypatch):

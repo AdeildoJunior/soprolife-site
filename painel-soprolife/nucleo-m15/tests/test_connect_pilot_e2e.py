@@ -95,5 +95,5 @@ def test_webchat_journey_reply_reaches_widget(ce):
     cid, = r["conversations"]
     ce.assign("soprolife", cid, "u-atendente")
     ce.reply("soprolife", cid, "Atendemos de segunda a sexta.", "u-atendente", EMPTY, reply_key=uuid.uuid4())
-    assert [m["text"] for m in web.pull("web-soprolife", s["token"], "https://soprolife.com.br")] == [
+    assert [m["text"] for m in ce.webchat_mailbox("web-soprolife", web.authorize_pull("web-soprolife", s["token"], "https://soprolife.com.br"))] == [
         "Atendemos de segunda a sexta."]

@@ -113,6 +113,19 @@ def build_simulation(sim_secret: bytes, identity_key: bytes, *, clock=None,
                  if o.strip())
     channel_adapters, channel_accounts = build_channel_simulation(sim_secret, identity_key, clock=clock, env=env,
                                                                   demo_origins=demo)
+    # CLOSURE-01 — homologação configurada substitui o canal simulado (fail-closed no construtor).
+    if settings is not None and getattr(settings, "connect_instagram_stage", "simulated") != "simulated":
+        from .channel_config import build_instagram_homologation
+        ig = build_instagram_homologation(settings, identity_key, clock=clock)
+        channel_adapters["instagram_graph"] = ig
+        channel_accounts = [a for a in channel_accounts if a.channel != Channel.INSTAGRAM] + [
+            ChannelAccount(a.tenant, Channel.INSTAGRAM, a.ig_id, "instagram_graph") for a in ig.accounts.values()]
+    if settings is not None and getattr(settings, "connect_webchat_stage", "simulated") != "simulated":
+        from .channel_config import build_webchat_homologation
+        web = build_webchat_homologation(settings, identity_key, clock=clock)
+        channel_adapters["webchat"] = web
+        channel_accounts = [a for a in channel_accounts if a.channel != Channel.WEBCHAT] + [
+            ChannelAccount(s.tenant, Channel.WEBCHAT, s.account_id, "webchat") for s in web.sites.values()]
     return ConnectEngine(list(SIM_ACCOUNTS) + cloud_accounts + channel_accounts,
                          {"simulated": sim, "whatsapp_cloud": cloud, "meta_pending": MetaPendingAdapter(),
                           **channel_adapters},

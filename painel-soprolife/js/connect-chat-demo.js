@@ -6,7 +6,7 @@
   var brand = document.getElementById("cwBrand");
   var log = document.getElementById("cwLog");
   var status = document.getElementById("cwStatus");
-  var last = null, timer = null;
+  var last = null, timer = null, pending = [];
 
   function key() { return "cw-" + brand.value; }
   function sess() { try { return JSON.parse(sessionStorage.getItem(key()) || "null"); } catch (e) { return null; } }
@@ -30,13 +30,15 @@
   }
   function poll() {
     var s = sess(); if (!s) return;
-    post("inbox", { after: last }, s.token).then(function (r) {
-      r.messages.forEach(function (m) { say("bot", m.text); last = m.id; });
+    var ack = pending; pending = [];
+    post("inbox", { after: last, ack: ack }, s.token).then(function (r) {
+      // A caixa é persistente: reabrir a página relê só o que ainda não foi mostrado nesta aba.
+      r.messages.forEach(function (m) { say("bot", m.text); last = m.id; if (!m.received) pending.push(m.id); });
       status.textContent = "";
-    }).catch(function () { status.textContent = "Sem conexão com o atendimento (tentando de novo)."; });
+    }).catch(function () { pending = ack.concat(pending); status.textContent = "Sem conexão com o atendimento (tentando de novo)."; });
   }
   function start() {
-    log.textContent = ""; last = null;
+    log.textContent = ""; last = null; pending = [];
     if (timer) clearInterval(timer);
     ensure().then(function () { poll(); timer = setInterval(poll, 4000); })
       .catch(function (e) { status.textContent = e.message === "404" ? "Chat desligado nesta instalação." : "Não foi possível abrir o chat (" + e.message + ")."; });

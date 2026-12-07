@@ -34,7 +34,6 @@ caixa de saída por sessão que o widget consulta (sem push, sem rede).
 """
 from __future__ import annotations
 
-from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -454,9 +453,6 @@ class WebchatAdapter:
         self._testers = frozenset(testers)      # códigos de convite dos testadores
         self.sites = {s.account_id: s for s in sites}
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._mailbox: OrderedDict[str, deque] = OrderedDict()
-        self._delivered: dict[str, str] = {}
-        self._n = 0
         self.last_ok_at: datetime | None = None
 
     def __repr__(self) -> str:
@@ -522,8 +518,7 @@ class WebchatAdapter:
         session = payload.get("session")
         if not isinstance(session, str) or not WEB_SESSION.fullmatch(session):
             raise AdapterError("invalid_structure")
-        ref = keyed_digest(self._identity_key, "connect-sender-v1",
-                           f"{account.tenant}:{account.channel.value}:{account.account_id}:{session}")
+        ref = self.sender_ref(account.tenant, account.account_id, session)
         address = TransientIdentity(session, "session")
         out = []
         now = self._clock()
@@ -554,7 +549,17 @@ class WebchatAdapter:
                 reply_id=rid if is_payload(rid) else None), address, address=address))
         return out
 
-    # -- saída: caixa por sessão consultada pelo widget ------------------
+    def sender_ref(self, tenant: str, account_id: str, session: str) -> str:
+        return keyed_digest(self._identity_key, "connect-sender-v1", f"{tenant}:webchat:{account_id}:{session}")
+
+    @staticmethod
+    def ref_for(idempotency_key: str) -> str:
+        """Ref determinística: o mesmo item da outbox dá a mesma ref em qualquer processo/reinício."""
+        return "web-" + hashlib.sha256(b"webchat-ref-v1\0" + idempotency_key.encode()).hexdigest()[:24]
+
+    # -- saída (CLOSURE-01): a caixa do widget É a outbox persistida ---------
+    # `send` não guarda nada: o item fica visível quando a outbox grava `sent` com esta ref
+    # (transação do banco, multiprocesso, sobrevive a reinício). A leitura é `engine.webchat_mailbox`.
     def send(self, message: OutboundMessage) -> SendResult:
         if bool(message.approved_by) == message.autonomous or (message.autonomous and not self.simulated):
             return SendResult(False, blocked_reason="human_approval_required")
@@ -574,30 +579,16 @@ class WebchatAdapter:
         if message.template is not None:
             return SendResult(False, blocked_reason="webchat_templates_unsupported")
         key = message.idempotency_key
-        if key and key in self._delivered:
-            return SendResult(True, provider_ref=self._delivered[key])
-        self._n += 1
-        ref = f"web-out-{self._n:06d}"
-        box = self._mailbox.setdefault(message.account_id + "/" + r.raw, deque(maxlen=self.MAILBOX))
-        box.append({"id": ref, "text": message.text[:2000], "at": self._clock().isoformat()})
-        while len(self._mailbox) > 5000:
-            self._mailbox.popitem(last=False)
-        if key:
-            self._delivered[key] = ref
+        if not key:
+            return SendResult(False, blocked_reason="idempotency_key_required")
         self.last_ok_at = self._clock()
-        return SendResult(True, provider_ref=ref)
+        return SendResult(True, provider_ref=self.ref_for(key))
 
-    def pull(self, account_id: str, token: str | None, origin: str | None, after: str | None = None) -> list[dict]:
+    def authorize_pull(self, account_id: str, token: str | None, origin: str | None) -> str:
         if not self.origin_allowed(account_id, origin):
             raise AdapterError("webchat_origin_not_allowed", 403)
-        session = self.session_of(account_id, token)
-        box = list(self._mailbox.get(account_id + "/" + session, ()))
-        if after:
-            ids = [m["id"] for m in box]
-            box = box[ids.index(after) + 1:] if after in ids else box
-        return box
+        return self.session_of(account_id, token)
 
     def lookup(self, idempotency_key: str):
         from .contracts import LOOKUP_SENT
-        ref = self._delivered.get(idempotency_key)
-        return (LOOKUP_SENT, ref) if ref else None
+        return LOOKUP_SENT, self.ref_for(idempotency_key)
