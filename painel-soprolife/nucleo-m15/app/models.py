@@ -413,6 +413,26 @@ def equipamento_fonte_e_mir(valor: str | None) -> bool:
     return valor == EQUIPAMENTO_FONTE_MIR_SPIROBANK_SMART_II
 
 
+# LIFE-SPIROMETRY-MULTI-EXAM-01 — posição em que a manobra foi realizada.
+# NULL = histórico sem evidência (nunca presumido); 'nao_informada' é a
+# escolha explícita de não informar. Duas espirometrias no mesmo dia (ex.:
+# sentada e deitada) são exames DISTINTOS e cada uma tem a sua.
+POSICAO_REALIZACAO_ROTULOS = {
+    "sentada": "Sentada",
+    "decubito_dorsal": "Deitada — decúbito dorsal",
+    "em_pe": "Em pé",
+    "outra": "Outra",
+    "nao_informada": "Não informada",
+}
+POSICAO_REALIZACAO_VALUES = tuple(POSICAO_REALIZACAO_ROTULOS)
+
+
+def posicao_realizacao_informada(valor: str | None) -> bool:
+    """True quando a posição foi de fato declarada (imprime no laudo)."""
+
+    return valor in POSICAO_REALIZACAO_ROTULOS and valor != "nao_informada"
+
+
 def medico_solicitante_display(nome: str | None, crm: str | None) -> str | None:
     """Linha única "Nome — CRM número" do laudo; `None` quando não informado."""
 
@@ -482,6 +502,12 @@ class SpirometryExam(Base, TimestampMixin, LegacyMixin):
     reteste_sem_cobranca: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
     )
+    # LIFE-SPIROMETRY-MULTI-EXAM-01 — ver POSICAO_REALIZACAO_ROTULOS.
+    posicao_realizacao: Mapped[str | None] = mapped_column(String(20))
+    # Identificador do paciente COMO o equipamento o recebeu (ex.: CPF + "-"
+    # usado no MIR para não fundir dois exames do mesmo dia). Não é chave
+    # cadastral: a identidade continua sendo `people.cpf`.
+    identificador_externo_original: Mapped[str | None] = mapped_column(String(40))
     # M25.24 — ENCERRAMENTO OPERACIONAL do exame.
     #
     # Responde a uma pergunta que `status` não responde e não deveria:
@@ -533,6 +559,11 @@ class SpirometryExam(Base, TimestampMixin, LegacyMixin):
             "equipamento_fonte IS NULL OR equipamento_fonte IN "
             "('MIR_SPIROBANK_SMART_II','KOKO','OUTRO')",
             name="spirometry_equipamento_fonte_valido",
+        ),
+        CheckConstraint(
+            "posicao_realizacao IS NULL OR posicao_realizacao IN "
+            "('sentada','decubito_dorsal','em_pe','outra','nao_informada')",
+            name="spirometry_posicao_realizacao_valida",
         ),
         CheckConstraint(
             "medico_solicitante_crm IS NULL OR medico_solicitante_nome IS NOT NULL",

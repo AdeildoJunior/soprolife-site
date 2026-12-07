@@ -2020,7 +2020,7 @@
           <strong class="report-context-main report-context-code">${
             esc(exam.public_code || "—")
           }</strong>
-          <span class="report-context-meta">${dataHora} • ${bd}</span>
+          <span class="report-context-meta">${dataHora} • ${bd}${exam.position_label ? ` • ${esc(exam.position_label)}` : ""}</span>
           <span class="report-context-meta">Indicação: ${
             exam.clinical_indication
               ? esc(exam.clinical_indication)

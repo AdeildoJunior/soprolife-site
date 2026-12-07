@@ -50,21 +50,32 @@ def lock_person(db, person_id: str | None) -> None:
     db.execute(select(Person.id).where(Person.id == person_id).with_for_update()).first()
 
 
-def spirometry_conflict(db, person_id: str, day: date, exclude_id: str | None = None) -> bool:
+# LIFE-SPIROMETRY-MULTI-EXAM-01 — duas reservas do mesmo dia só coexistem
+# quando AMBAS declaram posições distintas e concretas (ex.: sentada e
+# deitada). Sem posição, a regra antiga vale: segunda reserva é duplicata.
+_POSICOES_DISTINGUEM = ("sentada", "decubito_dorsal", "em_pe", "outra")
+
+
+def spirometry_conflict(db, person_id: str, day: date, exclude_id: str | None = None,
+                        posicao: str | None = None) -> bool:
     from ..models import SpirometryExam as E
     q = select(E.id).where(E.person_id == person_id, E.data_exame == day, E.status.in_(SPIRO_PENDING))
     if exclude_id:
         q = q.where(E.id != exclude_id)
+    if posicao in _POSICOES_DISTINGUEM:
+        q = q.where((E.posicao_realizacao.is_(None))
+                    | (E.posicao_realizacao.notin_(_POSICOES_DISTINGUEM))
+                    | (E.posicao_realizacao == posicao))
     return db.scalar(q.limit(1)) is not None
 
 
 def guard_spirometry(db, person_id: str | None, day: date | None, status: str | None, exclude_id: str | None,
-                     fail) -> None:
+                     fail, posicao: str | None = None) -> None:
     """`fail(mensagem, status)` é o formato de erro de quem chama (cada router tem o seu)."""
     if not person_id or day is None or status not in SPIRO_PENDING:
         return
     lock_person(db, person_id)
-    if spirometry_conflict(db, person_id, day, exclude_id):
+    if spirometry_conflict(db, person_id, day, exclude_id, posicao):
         fail(MESSAGE_DAY, 409)
 
 

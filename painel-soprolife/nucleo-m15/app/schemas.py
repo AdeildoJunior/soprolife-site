@@ -242,6 +242,11 @@ class LeadUpdate(StrictModel):
     observacao: str | None = Field(default=None, max_length=4000)
 
 
+PosicaoRealizacao = Literal[
+    "sentada", "decubito_dorsal", "em_pe", "outra", "nao_informada"
+]
+
+
 class MedicoSolicitante(StrictModel):
     """Médico que pediu o exame. Opcional; CRM só acompanha um nome."""
 
@@ -300,6 +305,13 @@ class ExamCreate(MedicoSolicitante):
     equipamento_fonte: (
         Literal["MIR_SPIROBANK_SMART_II", "KOKO", "OUTRO"] | None
     ) = None
+    # LIFE-SPIROMETRY-MULTI-EXAM-01 — posição da manobra; ausente = não
+    # informada (nunca presumida). Ver models.POSICAO_REALIZACAO_ROTULOS.
+    posicao_realizacao: PosicaoRealizacao | None = None
+    # Identificador do paciente como o equipamento o recebeu (ex.: CPF + "-").
+    # Preservado; nunca vira CPF cadastral. Ver services/spirometry_external_id.
+    identificador_externo_original: str | None = Field(default=None, max_length=40)
+    confirmar_vinculo_identificador: bool = False
 
     @field_validator("municipio_atendimento_ibge")
     @classmethod
@@ -340,6 +352,8 @@ class ExamUpdate(StrictModel):
     equipamento_fonte: (
         Literal["MIR_SPIROBANK_SMART_II", "KOKO", "OUTRO"] | None
     ) = None
+    # Ausente = não mexe.
+    posicao_realizacao: PosicaoRealizacao | None = None
 
     @field_validator("municipio_atendimento_ibge")
     @classmethod
@@ -697,6 +711,16 @@ class AtendimentoEspirometria(MedicoSolicitante):
     equipamento_fonte: (
         Literal["MIR_SPIROBANK_SMART_II", "KOKO", "OUTRO"] | None
     ) = None
+    # LIFE-SPIROMETRY-MULTI-EXAM-01 — posição da manobra; ausente = não
+    # informada (nunca presumida). Ver models.POSICAO_REALIZACAO_ROTULOS.
+    posicao_realizacao: PosicaoRealizacao | None = None
+    # Identificador do paciente como o equipamento o recebeu (ex.: CPF + "-").
+    # Preservado; nunca vira CPF cadastral. Ver services/spirometry_external_id.
+    identificador_externo_original: str | None = Field(default=None, max_length=40)
+    confirmar_vinculo_identificador: bool = False
+    # M26.36 no próprio lançamento: reteste de controle não tem cobrança —
+    # recusa financeiro de espirometria no mesmo atendimento.
+    reteste_sem_cobranca: bool = False
 
     @field_validator("municipio_atendimento_ibge")
     @classmethod

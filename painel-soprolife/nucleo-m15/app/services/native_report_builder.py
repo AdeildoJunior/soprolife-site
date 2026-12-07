@@ -27,7 +27,9 @@ from ..models import (
     ReportAddendum,
     ReportDocument,
     SpirometryExam,
+    POSICAO_REALIZACAO_ROTULOS,
     equipamento_fonte_e_mir,
+    posicao_realizacao_informada,
     medico_solicitante_display,
 )
 from .cpf import formatar_cpf
@@ -261,6 +263,10 @@ def build_native_content(
             # gerador de PDF, que continua puro.
             is_mir_equipment=equipamento_fonte_e_mir(exam.equipamento_fonte),
             requesting_physician=requesting_physician,
+            position_label=(
+                POSICAO_REALIZACAO_ROTULOS[exam.posicao_realizacao]
+                if posicao_realizacao_informada(exam.posicao_realizacao) else None
+            ),
         ),
         location=LocationBlock(
             name=location.name,

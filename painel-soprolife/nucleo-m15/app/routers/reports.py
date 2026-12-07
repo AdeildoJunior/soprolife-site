@@ -38,6 +38,8 @@ from ..errors import ReportDomainError
 from ..ids import allocate_public_code
 from ..ids import new_uuid
 from ..models import (
+    POSICAO_REALIZACAO_ROTULOS,
+    posicao_realizacao_informada,
     ASSINADO_EM_CONFERENCIA,
     ASSINADO_ENTREGUE,
     ASSINADO_ACEITO,
@@ -2838,6 +2840,11 @@ def get_report_document(
                 # será impresso no laudo, antes de escolher a conclusão.
                 "exam_time": exam.hora_exame,
                 "post_bronchodilator": exam.broncodilatador,
+                # LIFE-SPIROMETRY-MULTI-EXAM-01 — None quando não informada.
+                "position_label": (
+                    POSICAO_REALIZACAO_ROTULOS[exam.posicao_realizacao]
+                    if posicao_realizacao_informada(exam.posicao_realizacao) else None
+                ),
                 "clinical_indication": exam.indicacao_clinica,
                 "requesting_physician": _solicitante_do_exame(exam),
             },

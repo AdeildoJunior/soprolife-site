@@ -11,6 +11,20 @@
 
 Última atualização em 2026-12-06 (LIFE-SOPRANA-OPERATIONAL-01, branch local `claude/soprana-operational-01`).
 
+## Múltiplas espirometrias do mesmo paciente — 07/12/2026 (LIFE-SPIROMETRY-MULTI-EXAM-01)
+
+- Head Alembic `t261207spx` (sobre `s261206prvg`): `spirometry_exams.posicao_realizacao`
+  (`sentada|decubito_dorsal|em_pe|outra|nao_informada`; NULL = histórico, nunca presumido) e
+  `identificador_externo_original` (identificador como o MIR recebeu, ex.: CPF + traço).
+- CPF cadastral = `people.cpf`, inalterado. `services/spirometry_external_id.py`: CPF válido +
+  traço(s) = alternativo do mesmo CPF, exige `confirmar_vinculo_identificador`; CPF divergente
+  exige confirmação; CPF de OUTRA pessoa bloqueia sempre; nunca cria pessoa nem preenche CPF.
+- CPF+data não são chave de exame; idempotência segue por `idempotency_key`. Agenda: duas
+  reservas pendentes no mesmo dia só coexistem com posições concretas distintas.
+- Laudo nativo imprime "Posição" quando informada; laudos assinados são bytes gravados e não mudam.
+- Atendimento aceita `reteste_sem_cobranca` (recusa financeiro do exame); pré/pós-BD = um exame.
+- Ao integrar com branches Connect que tenham outra head, criar migration de merge.
+
 ## Soprana operacional — 06/12/2026 (LIFE-SOPRANA-OPERATIONAL-01)
 
 Branch local `claude/soprana-operational-01` a partir da candidata congelada `1e02bee`

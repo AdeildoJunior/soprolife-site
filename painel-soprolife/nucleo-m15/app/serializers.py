@@ -216,6 +216,10 @@ def ser_exam(e: m.SpirometryExam) -> dict:
         "medico_solicitante_crm": e.medico_solicitante_crm,
         # M26.36 — reteste de controle sem cobrança: não remunera repasse.
         "reteste_sem_cobranca": bool(e.reteste_sem_cobranca),
+        # LIFE-SPIROMETRY-MULTI-EXAM-01 — None = histórico sem evidência.
+        "posicao_realizacao": e.posicao_realizacao,
+        "posicao_realizacao_rotulo": m.POSICAO_REALIZACAO_ROTULOS.get(e.posicao_realizacao or ""),
+        "identificador_externo_original": e.identificador_externo_original,
         **_legacy(e),
         **_stamps(e),
     }

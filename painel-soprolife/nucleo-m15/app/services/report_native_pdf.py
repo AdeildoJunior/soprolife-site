@@ -254,6 +254,8 @@ class ExamBlock:
     is_mir_equipment: bool = False
     # Linha pronta "Nome — CRM número"; vazia, nada é desenhado.
     requesting_physician: str | None = None
+    # LIFE-SPIROMETRY-MULTI-EXAM-01 — rótulo pronto; None = não imprime.
+    position_label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1588,6 +1590,8 @@ def build_native_report_pdf(content: NativeReportContent) -> bytes:
         ("Pós-BD", _post_bd_label(exam.has_post_bd)),
     ]
     full_fields: list[tuple[str, str]] = []
+    if exam.position_label:
+        full_fields.append(("Posição", exam.position_label))
     if exam.requesting_physician:
         full_fields.append(("Médico solicitante", exam.requesting_physician))
     composer.draw_identification_table(patient_fields, exam_fields, full_fields)

@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..services.crm_schedule import next_contact_date
+from ..services import spirometry_external_id
 from ..audit import audit
 from ..services.funnel import attach_exam, sync_exam, reuse_scheduled
 from ..dates import parse_incomplete_date
@@ -244,6 +245,14 @@ def create_exam(
                     "mensagem": "partner_unit_id exige partner_id."},
         )
 
+    def _fail_vinculo(codigo, mensagem, status=409):
+        raise HTTPException(status_code=status, detail={"codigo": codigo, "mensagem": mensagem})
+
+    identificador = spirometry_external_id.exigir_vinculo(
+        db, person, payload.identificador_externo_original,
+        payload.confirmar_vinculo_identificador, _fail_vinculo,
+    )
+
     def factory(key, fingerprint):
         # SECURITY-01 — ordem ÚNICA de travas (agenda_guard.LOCK_ORDER): pessoa → lead → exames →
         # sequência de códigos. O código público só é alocado no FIM (antes vinha primeiro e
@@ -265,13 +274,16 @@ def create_exam(
             idempotency_fingerprint=fingerprint,
             observacao=payload.observacao,
             equipamento_fonte=payload.equipamento_fonte,
+            posicao_realizacao=payload.posicao_realizacao,
+            identificador_externo_original=identificador,
             medico_solicitante_nome=payload.medico_solicitante_nome,
             medico_solicitante_crm=payload.medico_solicitante_crm,
         )
         _apply_date(exam, "data_exame", payload.data_exame)
         exam = reuse_scheduled(db, exam, payload.lead_id, payload.continuar_sem_rastreamento)
         # CONNECT-07-B — guarda única de agenda (só reserva PENDENTE; realização não é barrada).
-        agenda_guard.guard_spirometry(db, person.id, exam.data_exame, exam.status, exam.id, _agenda_fail)
+        agenda_guard.guard_spirometry(db, person.id, exam.data_exame, exam.status, exam.id, _agenda_fail,
+                                      posicao=exam.posicao_realizacao)
         if not exam.public_code:
             exam.public_code = allocate_public_code(db, "spirometry_exams")
         db.add(exam)
@@ -374,10 +386,15 @@ def update_exam(
     if payload.data_exame is not None:
         _apply_date(exam, "data_exame", payload.data_exame)
         changed.append("data_exame")
-    if "status" in changed or "data_exame" in changed:
+    if payload.posicao_realizacao is not None:
+        # Só muda o que o PRÓXIMO laudo imprime; laudos assinados são bytes gravados.
+        exam.posicao_realizacao = payload.posicao_realizacao
+        changed.append("posicao_realizacao")
+    if "status" in changed or "data_exame" in changed or "posicao_realizacao" in changed:
         # CONNECT-07-B — mover/reabrir reserva passa pela mesma guarda da agenda (a própria não conta).
         from ..services import agenda_guard
-        agenda_guard.guard_spirometry(db, exam.person_id, exam.data_exame, exam.status, exam.id, _agenda_fail)
+        agenda_guard.guard_spirometry(db, exam.person_id, exam.data_exame, exam.status, exam.id, _agenda_fail,
+                                      posicao=exam.posicao_realizacao)
     if payload.broncodilatador is not None:
         exam.broncodilatador = payload.broncodilatador
         changed.append("broncodilatador")

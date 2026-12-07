@@ -1156,7 +1156,10 @@
                 fmtDate(dt) + (assumed
                   ? ' <span class="m15-muted" title="Original: ' + esc(original) + '">(dia assumido)</span>' : ""),
                 pill(isExam ? (e.status_exibicao || statusRotulo(e.status)) : e.status),
-                esc(isExam ? (e.modalidade || "—") : (e.profissional || "—")),
+                esc(isExam ? (e.modalidade || "—") : (e.profissional || "—")) +
+                  (isExam && e.posicao_realizacao_rotulo && e.posicao_realizacao !== "nao_informada"
+                    ? ' <span class="m15-muted">· ' + esc(e.posicao_realizacao_rotulo) + "</span>" : "") +
+                  (isExam && e.reteste_sem_cobranca ? ' <span class="m15-muted">· reteste</span>' : ""),
                 esc(e.origem || "—"),
               ];
               if (podeEditar) row.push(editBtn(e.id));
@@ -1189,6 +1192,10 @@
                 ? fld("Broncodilatador", sel("broncodilatador",
                     [["", "não informado"], ["true", "com BD"], ["false", "sem BD"]],
                     e.broncodilatador == null ? "" : String(e.broncodilatador)), 3) +
+                  fld("Posição", sel("posicao_realizacao",
+                    [["", "não informada"], ["sentada", "Sentada"],
+                     ["decubito_dorsal", "Deitada — decúbito dorsal"], ["em_pe", "Em pé"],
+                     ["outra", "Outra"]], e.posicao_realizacao || ""), 3) +
                   fld("Responsável", inp("responsavel", e.responsavel || ""), 3) +
                   fld("Município onde o exame foi realizado", sel("municipio_atendimento_ibge",
                       [["", "não informado"]].concat(municipios.map(function (m) {
@@ -1229,6 +1236,11 @@
                     // padrão do status acima). Isso preserva o valor
                     // gravado quando o campo não é tocado, e permite
                     // limpar (voltar para "não informado") mandando "".
+                    // Posição só viaja quando escolhida e diferente da gravada.
+                    var posicaoNova = val(f, "posicao_realizacao");
+                    if (posicaoNova && posicaoNova !== (e.posicao_realizacao || "")) {
+                      payload.posicao_realizacao = posicaoNova;
+                    }
                     var municipioNovo = val(f, "municipio_atendimento_ibge");
                     if (municipioNovo !== (e.municipio_atendimento_ibge || "")) {
                       payload.municipio_atendimento_ibge = municipioNovo;

@@ -54,7 +54,7 @@ def test_assets_keep_both_cache_versions():
     # subir o ?v= — navegador com cache seguiria no JS antigo — e o subiu.
     panel=Path(__file__).resolve().parents[2]
     html=(panel/'index.html').read_text()
-    assert 'central-cadastros.js?v=2026112401' in html
+    assert 'central-cadastros.js?v=2026120701' in html
     assert 'eeg-operacao.js?v=2026112704' in html
     assert 'life-command-center.css?v=2026112203' in html
 

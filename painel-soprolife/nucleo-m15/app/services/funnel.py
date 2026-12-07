@@ -244,8 +244,11 @@ def reuse_scheduled(db, new_exam, lead_id=None, skip=False):
     for name in ('data_exame','data_exame_original','data_exame_precisao','data_exame_dia_assumido',
         'modalidade','local_atendimento','municipio_atendimento_ibge','partner_id','partner_unit_id',
         'status','broncodilatador','origem','responsavel','observacao','equipamento_fonte',
+        'posicao_realizacao','identificador_externo_original',
         'idempotency_key','idempotency_fingerprint'):
         setattr(exam,name,getattr(new_exam,name))
+    if new_exam.reteste_sem_cobranca:
+        exam.reteste_sem_cobranca=True
     # Em branco no atendimento não apaga o solicitante já informado no agendamento.
     if new_exam.medico_solicitante_nome:
         exam.medico_solicitante_nome=new_exam.medico_solicitante_nome

@@ -624,6 +624,6 @@ def test_assets_alterados_tem_cache_busting_atual():
     assert versoes, "os assets precisam continuar versionados"
     # CONNECT-05-C liberou a revisão médica no CSS do shell clínico; CONNECT-05-D
     # sobe o JS junto e traz o pino, como manda a regra.
-    assert versoes == {"2026112701"}, (
+    assert versoes == {"2026120701"}, (
         "JS e CSS têm que subir juntos, na versão desta etapa: " + str(versoes)
     )

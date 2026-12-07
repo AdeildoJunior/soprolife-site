@@ -729,6 +729,8 @@
     "espirometria.status": "esp_status",
     "espirometria.municipio_atendimento_ibge": "esp_municipio",
     "espirometria.equipamento_fonte": "esp_equipamento",
+    "espirometria.posicao_realizacao": "esp_posicao",
+    "espirometria.identificador_externo_original": "esp_identificador",
     "espirometria.medico_solicitante_nome": "esp_solicitante_nome",
     "espirometria.medico_solicitante_crm": "esp_solicitante_crm",
     "consulta.data_consulta": "con_data",
@@ -1896,6 +1898,20 @@
            ["OUTRO", "Outro"]], ""),
           { span: 3, help: "Aparelho em que a manobra foi registrada. Só o MIR Spirobank Smart II " +
             "faz o laudo imprimir a observação técnica sobre o FET. Em branco = não informado." })}
+        ${fld("Posição de realização", sel("esp_posicao",
+          [["", "não informada"], ["sentada", "Sentada"],
+           ["decubito_dorsal", "Deitada — decúbito dorsal"], ["em_pe", "Em pé"],
+           ["outra", "Outra"]], ""),
+          { span: 3, help: "Distingue exames do mesmo dia (ex.: sentada e deitada). Sai no laudo quando informada." })}
+        ${fld("Cobrança", sel("esp_cobranca",
+          [["faturavel", "exame faturável"], ["reteste", "reteste sem cobrança"]], "faturavel"),
+          { span: 3, help: "Pré e pós-BD do mesmo exame são UM exame (use Broncodilatador). " +
+            "Reteste de controle não gera receita nem repasse." })}
+        ${fld("Identificador no equipamento", inp("esp_identificador", "", 'maxlength="40" autocomplete="off"'),
+          { span: 3, help: "Como o paciente foi registrado no MIR (ex.: CPF com traço extra). " +
+            "Preservado; não altera o CPF do cadastro." })}
+        <div class="m15-field m15-span-3"><label class="cad-check"><input type="checkbox" name="esp_confirmar_vinculo" value="1"> Confirmo que o identificador do equipamento é deste paciente</label></div>
+        <div class="m15-field m15-span-3"><label class="cad-check"><input type="checkbox" name="esp_manter_paciente" value="1"> Depois de salvar, lançar outro exame deste paciente na mesma data</label></div>
         ${fld("Município onde o exame foi realizado", sel("esp_municipio",
           [["", "não informado"]].concat((municipios || []).map((m) => [m.codigo, m.rotulo])), municipioInicial ? municipioInicial.codigo : ""),
           { span: 4, nfse, help: "Confira a cidade onde o exame foi realizado. A sugestão inicial é editável; " +
@@ -2401,6 +2417,7 @@
           // Primeira troca: transportar os dados do MESMO exame, inclusive BD.
           // Ao voltar, restaurar o rascunho daquela modalidade sem sobrescrevê-lo.
           const comuns = new Set(["esp_data", "esp_status", "esp_bd", "esp_equipamento",
+            "esp_posicao", "esp_cobranca", "esp_identificador",
             "esp_solicitante_nome", "esp_solicitante_crm",
             "esp_municipio", "esp_responsavel", "esp_followup", "esp_observacao",
             "esp_valor", "esp_pgto_status", "esp_pgto_data", "esp_pgto_forma"]);
@@ -2619,6 +2636,10 @@
             `${esc(pend.map((x) => x.rotulo).join(", "))}. ` +
             `Busque o paciente acima e use “Editar cadastro”.</span>`
           : "";
+        // LIFE-SPIROMETRY-MULTI-EXAM-01 — segundo exame do mesmo paciente/dia
+        // sem recadastrar: guarda pessoa e data antes do reset.
+        const manter = form.elements.esp_manter_paciente?.checked && c.espirometria
+          ? { personId: c.person_id, data: val(form, "esp_data") } : null;
         successBanner(bodyEl,
           `<strong>${esc(partes.join(" + "))} criada(s)</strong> para ` +
           `${esc(res.pessoa.nome_completo)} (${esc(res.pessoa.public_code)}).` +
@@ -2628,6 +2649,17 @@
         reiniciarNovoAtendimento();
         picker.resetState();
         aplicarModo();
+        if (manter) {
+          api("/pessoas/" + encodeURIComponent(manter.personId)).then((p) => {
+            picker.selectExisting(p);
+            const dataEl = form.elements.esp_data;
+            if (dataEl) {
+              dataEl.value = manter.data;
+              const display = dataEl.closest(".m15-date")?.querySelector(".m15-date-input");
+              if (display) display.value = window.SoproM15DatePicker.isoToBr(manter.data);
+            }
+          }).catch(() => {});
+        }
         loadAtendRecents(bodyEl);
       });
       return loadAtendRecents(bodyEl);
@@ -2642,6 +2674,10 @@
     // Em branco = não informado (NULL): nunca assumido. Só MIR Spirobank
     // Smart II faz o laudo imprimir a observação técnica de FET.
     setIf(bloco, "equipamento_fonte", val(form, "esp_equipamento"));
+    setIf(bloco, "posicao_realizacao", val(form, "esp_posicao"));
+    setIf(bloco, "identificador_externo_original", val(form, "esp_identificador"));
+    if (form.elements.esp_confirmar_vinculo?.checked) bloco.confirmar_vinculo_identificador = true;
+    if (val(form, "esp_cobranca") === "reteste") bloco.reteste_sem_cobranca = true;
     setIf(bloco, "medico_solicitante_nome", val(form, "esp_solicitante_nome"));
     setIf(bloco, "medico_solicitante_crm", val(form, "esp_solicitante_crm"));
     setIf(bloco, "responsavel", val(form, "esp_responsavel"));

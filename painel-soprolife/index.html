@@ -12,7 +12,7 @@
   <!-- CRM Pacientes e Acompanhamento (M19): workspace canônico único. -->
   <link rel="stylesheet" href="./css/crm-workspace.css?v=2026102802" />
   <!-- M24C — fila médica atribuída e fluxo clínico autenticado. -->
-  <link rel="stylesheet" href="./css/report-workflow.css?v=2026112701" />
+  <link rel="stylesheet" href="./css/report-workflow.css?v=2026120701" />
   <link rel="stylesheet" href="./css/command-center-visual.css?v=2026100101" />
   <link rel="stylesheet" href="./css/report-statistics.css?v=2026100701" />
   <!-- Centro de Comando Life (Fase 1.3): casca multimarcas. Vem por último de
@@ -1074,14 +1074,14 @@
        A guarda de contexto seguro (m15-security.js) carrega ANTES do núcleo:
        login só em HTTPS ou loopback local; HTTP remoto fica bloqueado. -->
   <script type="application/x-soprolife-module" data-cc-groups="core" src="./js/m15-datepicker.js?v=2026112002"></script>
-  <script type="application/x-soprolife-module" data-cc-groups="core" src="./js/m15-nucleo.js?v=2026112901"></script>
+  <script type="application/x-soprolife-module" data-cc-groups="core" src="./js/m15-nucleo.js?v=2026120701"></script>
   <link rel="stylesheet" href="./css/profit-panel.css?v=2026110501">
   <script type="application/x-soprolife-module" data-cc-groups="financeiro" src="./js/profit-panel.js?v=2026110503"></script>
   <!-- M24C: feature independente e desabilitada por padrão; quando
        explicitamente habilitada, consome window.SoproM15 (sessão/CSRF) e
        usa Blob autenticado, nunca URL pública de documento. -->
   <script type="application/x-soprolife-module" data-cc-groups="report-stats" src="./js/report-statistics.js?v=2026111903"></script>
-  <script type="application/x-soprolife-module" data-cc-groups="clinical" src="./js/report-workflow.js?v=2026112701"></script>
+  <script type="application/x-soprolife-module" data-cc-groups="clinical" src="./js/report-workflow.js?v=2026120701"></script>
   <!-- Central de Cadastros (M16): fluxo canônico ÚNICO de entrada de dados.
        Depende do cliente compartilhado window.SoproM15 (script acima). -->
   <!-- M67: regras de prontidão para NFS-e (puras, sem rede) usadas pelo
@@ -1089,7 +1089,7 @@
   <script type="application/x-soprolife-module" data-cc-groups="central" src="./js/nfse-prontidao.js?v=2026111802"></script>
   <!-- M68: CPF → nascimento → nome oficial (SERPRO via servidor, nunca direto). -->
   <script type="application/x-soprolife-module" data-cc-groups="central" src="./js/identificacao-assistida.js?v=2026092401"></script>
-  <script type="application/x-soprolife-module" data-cc-groups="central" src="./js/central-cadastros.js?v=2026112401"></script>
+  <script type="application/x-soprolife-module" data-cc-groups="central" src="./js/central-cadastros.js?v=2026120701"></script>
   <script type="application/x-soprolife-module" data-cc-groups="leads" src="./js/whatsapp-panel.js?v=2026111402"></script>
   <script type="application/x-soprolife-module" data-cc-groups="leads" src="./js/funnel-panel.js?v=2026111903"></script>
   <!-- CONNECT-02-B: caixa de entrada do SoproLife Connect (simulação). Usa

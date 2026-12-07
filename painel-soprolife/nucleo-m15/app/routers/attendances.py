@@ -61,6 +61,7 @@ from ..services.cpf import CPFInvalidoError
 from ..services.nfse_national.service_location import SUPPORTED_SERVICE_MUNICIPALITIES
 from .people import recusar_cpf_ja_cadastrado, registrar_identificacao_oficial
 from ..services.identity import descrever_candidatos, find_person_candidates
+from ..services import spirometry_external_id
 from ..services.idempotency import idempotent_create
 from ..services.person_registration import build_person, cadastro_pendencias
 from ..services.pastore import (
@@ -530,11 +531,30 @@ def _criar_exame(db: Session, person: Person, payload: AtendimentoCreate) -> Spi
             },
         ) from None
 
+    # LIFE-SPIROMETRY-MULTI-EXAM-01 — identificador do equipamento: preservado,
+    # nunca cria pessoa; divergência ou CPF + traço exigem confirmação humana.
+    def _fail_vinculo(codigo, mensagem, status=409):
+        raise _erro(codigo, mensagem, status=status)
+
+    identificador = spirometry_external_id.exigir_vinculo(
+        db, person, bloco.identificador_externo_original,
+        bloco.confirmar_vinculo_identificador, _fail_vinculo,
+    )
+    if bloco.reteste_sem_cobranca and payload.financeiro is not None \
+            and payload.financeiro.espirometria is not None:
+        raise _erro(
+            "reteste_com_cobranca",
+            "Reteste sem cobrança não aceita lançamento financeiro do exame.",
+        )
+
     def factory(key, fingerprint):
         # SECURITY-01 — ordem única: pessoa → lead → exames → sequência (código alocado no fim).
         from ..services import agenda_guard
         agenda_guard.lock_person(db, person.id)
         exam = SpirometryExam(
+            posicao_realizacao=bloco.posicao_realizacao,
+            identificador_externo_original=identificador,
+            reteste_sem_cobranca=bloco.reteste_sem_cobranca,
             person_id=person.id,
             modalidade=modalidade,
             local_atendimento=local_atendimento,
@@ -558,7 +578,8 @@ def _criar_exame(db: Session, person: Person, payload: AtendimentoCreate) -> Spi
         # CONNECT-07-B — guarda única de agenda (só reserva PENDENTE; realização não é barrada).
         def fail(message, status=409):
             raise _erro("reserva_duplicada", message, status=status)
-        agenda_guard.guard_spirometry(db, person.id, exam.data_exame, exam.status, exam.id, fail)
+        agenda_guard.guard_spirometry(db, person.id, exam.data_exame, exam.status, exam.id, fail,
+                                      posicao=exam.posicao_realizacao)
         if not exam.public_code:
             exam.public_code = allocate_public_code(db, "spirometry_exams")
         db.add(exam)
