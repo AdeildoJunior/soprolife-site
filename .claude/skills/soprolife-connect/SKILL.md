@@ -398,6 +398,16 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - Governança: rascunho em `privacy_governance_drafts` nunca vale; `effective_governance(db)` usa a
   última revisão APROVADA sobre o JSON. Prazo de retenção sempre estruturado e finito.
 
+## Encerramento (CLOSURE-01)
+- A caixa do chat do site NÃO tem estado em memória. Ela é lida por `engine.webchat_mailbox` a partir de
+  `connect_outbox` (`sent`), e `WebchatAdapter.send` só devolve a ref determinística `ref_for(chave)`.
+  Quem precisar mexer na caixa mexe na outbox, não no adaptador.
+- O `ack` do widget move `provider_status` para `delivered`, sem regredir. Ack de outra sessão ou marca é ignorado.
+- Homologação de Instagram/chat: `channel_config.py` (m15.env). Construtor e transporte recusam enquanto
+  `CHANNEL_AUTHORIZED_UP_TO` estiver em `simulated`. Avançar continua sendo etapa de código revisada.
+- `history_import.py` é o único módulo além de `history_lab.py` que cita o laboratório. Os testes proíbem que
+  outro módulo o importe.
+
 ## Relatório de entrega (regra permanente)
 - Salve o relatório vigente em `~/Documentos/Relatorios-IA/` no arquivo
   canônico do agente (`SOPROLIFE_CONNECT_CODEX.md` ou

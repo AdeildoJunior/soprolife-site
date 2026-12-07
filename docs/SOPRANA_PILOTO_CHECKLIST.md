@@ -1,4 +1,4 @@
-# Soprana + Connect — checklist do piloto real (SOPRANA-OPERATIONAL-01)
+# Soprana + Connect — checklist do piloto real (atualizado em LIFE-SOPRANA-CLOSURE-01)
 
 Cada etapa só começa com a anterior concluída e registrada. Nenhum número é migrado ou desconectado pelo sistema.
 
@@ -11,6 +11,7 @@ Cada etapa só começa com a anterior concluída e registrada. Nenhum número é
 - **Rollback:** `M15_CONNECT_CLOUD_TRANSPORT=simulated` + reiniciar; remover assinatura do webhook no app Meta (humano); `M15_CONNECT_ENABLED=false` desliga tudo. Migração `s261206prvg` é aditiva (downgrade só remove as 2 tabelas novas).
 
 ## 1. Políticas e fornecedores
+- [ ] Carregar `docs/connect/RASCUNHO_GOVERNANCA_PRIVACIDADE.json` no formulário de governança como **rascunho**. Ele traz só a razão social e o CNPJ oficiais; o resto é decisão humana.
 - [ ] Preencher pelo formulário da Central de Privacidade (Decisões institucionais, admin): controlador, encarregado, contatos, prazo de resposta, base legal e prazo FINITO de retenção de cada categoria retida (com referência legal), ação para CRM. Salvar rascunho e **aprovar com nome e referência** (só a aprovação vale; o JSON do repositório segue como base).
 - [ ] Fornecedores (Meta, Anthropic, VPS, Pix): papel, país, contrato/DPA ⇒ `status: aprovado`. A Central mostra o que falta.
 - [ ] Política por marca: criar versão, revisão, **aprovação por admin com nome e referência**; publicar só com `M15_CONNECT_PRIVACY_POLICY_PUBLISH=true`.
@@ -27,6 +28,8 @@ Cada etapa só começa com a anterior concluída e registrada. Nenhum número é
 - [ ] Conta profissional do Instagram de TESTE ligada ao app, permissão de mensagens aprovada, ≤ 5 testadores.
 - [ ] Etapa de código revisada: `CHANNEL_AUTHORIZED_UP_TO["instagram"] = "homologation"` (e `webchat`, com origem HTTPS do site e convites).
 - [ ] Caminho público do widget (Codex) repassando `Origin` e `X-Connect-Session`.
+- [ ] `m15.env`: `M15_CONNECT_INSTAGRAM_*` (conta e IGSIDs de TESTE) e `M15_CONNECT_WEBCHAT_*` (origem do ambiente isolado, chave de sessão exclusiva, 1–5 convites). Sem a etapa de código, o núcleo responde `503 channel_stage_not_authorized`, e isso é o esperado.
+- [ ] Chat: confirmar que a resposta reaparece depois de reiniciar a API e que o recebimento fica `delivered` (caixa persistente, CLOSURE-01).
 
 ## 3. Número de teste Meta
 - [ ] App Meta com WhatsApp, destinatários de teste verificados, token de usuário do sistema fora do Git.

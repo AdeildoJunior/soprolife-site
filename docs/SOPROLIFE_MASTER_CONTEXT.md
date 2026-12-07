@@ -9,7 +9,23 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-07 (LIFE-SOPRANA-PILOT-FINAL-01, branch local `claude/soprana-pilot-final-01`).
+Última atualização em 2026-12-06 (LIFE-SOPRANA-CLOSURE-01, branch local `claude/soprana-closure-01`).
+
+## Encerramento — 06/12/2026 (LIFE-SOPRANA-CLOSURE-01)
+
+Branch local `claude/soprana-closure-01` sobre `caf319f`, sem push nem deploy. A candidata `1a0e745` do Codex ficou intacta.
+
+- **Teste herdado:** a asserção estava desatualizada e não havia falha de segurança. `history_import.py` (importador
+  supervisionado) cita `history_lab` por desenho, recusa prod e não tem importadores. Os dois testes foram ajustados,
+  e o patch de teste para `1a0e745` está em `~/Documentos/Relatorios-IA/`.
+- **Chat persistente:** a caixa do widget é a outbox (`engine.webchat_mailbox`), com itens `sent` e texto cifrado.
+  A ref `web-<24 hex>` é determinística; o `ack` grava `provider_status=delivered`. Não há estado em memória e
+  não houve migration nova (head `p261206plt`).
+- **Homologação configurável:** `app/connect/channel_config.py` lê `M15_CONNECT_INSTAGRAM_*` e
+  `M15_CONNECT_WEBCHAT_*` em modo fail-closed. A configuração fica inerte enquanto `CHANNEL_AUTHORIZED_UP_TO`
+  estiver em `simulated`. `HttpGraphTransport(stage="instagram_homologation")` usa a trava do próprio canal.
+- **Contrato e requisitos do Codex:** `docs/CONNECT_CONTRATO_WEBHOOKS.md` §2a e §4.
+- **Privacidade:** `docs/connect/RASCUNHO_GOVERNANCA_PRIVACIDADE.json` traz só a razão social e o CNPJ oficiais.
 
 ## Piloto final — 07/12/2026 (LIFE-SOPRANA-PILOT-FINAL-01)
 
