@@ -841,7 +841,7 @@ def decide_privacy_request(request_id: str, request: Request, tenant: Tenant = "
     row = _req(db, t, request_id)
     try:
         with _locked(request, db) as engine:
-            out = gv.decide(db, _gov(request), row, user_id=user.id,
+            out = gv.decide(db, _gov(request, db), row, user_id=user.id,
                             erase=lambda cid: engine.erase_contact(t, cid, user.id),
                             revoke=lambda: revoke_all(request, db, row, user))
     except gv.GovernanceError as exc:
@@ -871,7 +871,8 @@ def monitoring(db: Session = Depends(get_db), user: User = Depends(require_role(
         from .pix_lab_panel import _lab
         pix = collect_pix(_lab())
     tenants = ("soprolife", "eeglife") if can_access_eeg(user) else ("soprolife",)
-    return report(collect_core(db, daily_tokens=daily), pix, tenants=tenants)
+    from ..connect.integrations import integrations
+    return {**report(collect_core(db, daily_tokens=daily), pix, tenants=tenants), "integrations": integrations(s, db)}
 
 
 @router.get("/monitoring/drills")
@@ -894,3 +895,215 @@ def monitoring_drill(scenario: str, user: User = Depends(require_role(ROLE_GESTO
     except ValueError:
         raise HTTPException(404, "Cenário desconhecido.") from None
     return {**report(core, pix), "simulated": True, "scenario": scenario}
+
+
+# ---------------------------------------------------------------- PILOT-FINAL-01: Instagram e chat do site
+def _channel_adapter(engine, channel: str, account_id: str):
+    account = engine.account(channel, account_id)
+    if account.adapter not in ("instagram_graph", "webchat"):
+        raise HTTPException(404, "connect_callback_disabled")
+    return account, engine.adapters[account.adapter]
+
+
+def _external_channel_gate(request: Request, channel: str):
+    """Instagram real: mesmas condições do WhatsApp + etapa do canal liberada no código."""
+    from ..connect.meta_channels import CHANNEL_AUTHORIZED_UP_TO
+    s = get_settings()
+    if (request.url.scheme != "https" or not s.connect_enabled or not s.connect_rc_external_callbacks
+            or not s.connect_rc_controls or s.connect_persistence != "database"
+            or CHANNEL_AUTHORIZED_UP_TO.get(channel, "simulated") == "simulated"):
+        raise HTTPException(404, "connect_callback_disabled")
+
+
+def _admit_channel(request, db, engine, account):
+    if engine.channel_controls is None:
+        return
+    try:
+        peer = request.client.host if request.client else "unknown"
+        engine.channel_controls.verify_callback(db, account, peer)
+    except ChannelClosed:
+        raise HTTPException(503, "connect_channel_paused", headers={"Retry-After": "60"}) from None
+    except QuotaExceeded:
+        raise HTTPException(429, "connect_callback_rate_limited", headers={"Retry-After": "60"}) from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "connect_controls_unavailable") from None
+
+
+@callback_router.get("/instagram/{account_id}")
+def external_instagram_verify(account_id: str, request: Request, db: Session = Depends(get_db)):
+    _external_channel_gate(request, "instagram")
+    request.state.connect_keys = _simulation_keys()
+    request.state.connect_cipher = _content_cipher(request.state.connect_keys)
+    with _locked(request, db) as engine:
+        account, adapter = _channel_adapter(engine, "instagram", account_id[:40])
+        if adapter.simulated:
+            raise HTTPException(404, "connect_callback_disabled")
+        _admit_channel(request, db, engine, account)
+        q = request.query_params
+        challenge = adapter.verify_subscription(q.get("hub.mode"), q.get("hub.verify_token"), q.get("hub.challenge"))
+    return PlainTextResponse(challenge, headers={"Cache-Control": "no-store"})
+
+
+@callback_router.post("/instagram/{account_id}")
+async def external_instagram_webhook(account_id: str, request: Request, db: Session = Depends(get_db)):
+    _external_channel_gate(request, "instagram")
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(415, "connect_json_required")
+    body = await _read_body(request, _CLOUD_MAX_BODY)
+
+    def receive():
+        request.state.connect_keys = _simulation_keys()
+        request.state.connect_cipher = _content_cipher(request.state.connect_keys)
+        with _locked(request, db) as engine:
+            account, adapter = _channel_adapter(engine, "instagram", account_id[:40])
+            if adapter.simulated:
+                raise HTTPException(404, "connect_callback_disabled")
+            _admit_channel(request, db, engine, account)
+            admission = lambda: engine.channel_controls.take_verified_callback(account)
+            return engine.receive("instagram", account.account_id, body, dict(request.headers),
+                                  CoreDirectory(db), admission=admission)
+    try:
+        await run_in_threadpool(receive)
+    except QuotaExceeded:
+        raise HTTPException(429, "connect_callback_rate_limited", headers={"Retry-After": "60"}) from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "connect_callback_unavailable") from None
+    return PlainTextResponse("OK", headers={"Cache-Control": "no-store"})
+
+
+def _webchat_gate(request: Request):
+    from ..connect.meta_channels import CHANNEL_AUTHORIZED_UP_TO
+    s = get_settings()
+    if not s.connect_enabled or not s.connect_webchat_widget:
+        raise HTTPException(404, "connect_callback_disabled")
+    if CHANNEL_AUTHORIZED_UP_TO["webchat"] == "simulated":
+        if s.env == "prod":
+            raise HTTPException(404, "connect_callback_disabled")
+    elif request.url.scheme != "https" or not s.connect_rc_controls:
+        raise HTTPException(404, "connect_callback_disabled")
+    request.state.connect_keys = _simulation_keys()
+    request.state.connect_cipher = _content_cipher(request.state.connect_keys)
+
+
+def _cors(origin: str | None) -> dict:
+    h = {"Cache-Control": "no-store", "Vary": "Origin"}
+    if origin:
+        h.update({"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Headers": "Content-Type, X-Connect-Session",
+                  "Access-Control-Allow-Methods": "GET, POST"})
+    return h
+
+
+class WebchatSessionIn(BaseModel):
+    invite: str | None = Field(default=None, max_length=64)
+
+
+@callback_router.options("/webchat/{account_id}/{action}")
+def webchat_preflight(account_id: str, action: str, request: Request, db: Session = Depends(get_db)):
+    _webchat_gate(request)
+    origin = request.headers.get("origin")
+    with _locked(request, db) as engine:
+        _, adapter = _channel_adapter(engine, "webchat", account_id[:40])
+        if not adapter.origin_allowed(account_id, origin):
+            raise HTTPException(403, "webchat_origin_not_allowed")
+    return PlainTextResponse("", headers=_cors(origin))
+
+
+@callback_router.post("/webchat/{account_id}/session")
+def webchat_session(account_id: str, payload: WebchatSessionIn, request: Request, db: Session = Depends(get_db)):
+    from fastapi.responses import JSONResponse
+    _webchat_gate(request)
+    origin = request.headers.get("origin")
+    with _locked(request, db) as engine:
+        account, adapter = _channel_adapter(engine, "webchat", account_id[:40])
+        _admit_channel(request, db, engine, account)
+        out = adapter.issue_session(account.account_id, origin, payload.invite)
+    return JSONResponse(out, headers=_cors(origin))
+
+
+@callback_router.post("/webchat/{account_id}/messages")
+async def webchat_messages(account_id: str, request: Request, db: Session = Depends(get_db)):
+    from fastapi.responses import JSONResponse
+    _webchat_gate(request)
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(415, "connect_json_required")
+    body = await _read_body(request, 16 * 1024)
+    origin = request.headers.get("origin")
+
+    def receive():
+        with _locked(request, db) as engine:
+            account, _ = _channel_adapter(engine, "webchat", account_id[:40])
+            _admit_channel(request, db, engine, account)
+            r = engine.receive("webchat", account.account_id, body, dict(request.headers), CoreDirectory(db))
+            return {"accepted": r["processed"], "duplicates": r["duplicates"]}
+    return JSONResponse(await run_in_threadpool(receive), headers=_cors(origin))
+
+
+class WebchatInboxIn(BaseModel):
+    after: str | None = Field(default=None, max_length=32)
+
+
+@callback_router.post("/webchat/{account_id}/inbox")
+def webchat_inbox(account_id: str, body: WebchatInboxIn, request: Request, db: Session = Depends(get_db)):
+    """POST de propósito: navegador só manda `Origin` em GET entre origens; aqui ele vai sempre."""
+    after = body.after
+    from fastapi.responses import JSONResponse
+    _webchat_gate(request)
+    origin = request.headers.get("origin")
+    with _locked(request, db) as engine:
+        _, adapter = _channel_adapter(engine, "webchat", account_id[:40])
+        msgs = adapter.pull(account_id, request.headers.get("x-connect-session"), origin, after)
+    return JSONResponse({"messages": msgs}, headers=_cors(origin))
+
+
+class ChannelFixture(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    contact: str = Field(pattern=r"^[0-9]{4}$")       # sufixo do IGSID fictício 9000000xxxxxx
+
+
+@router.post("/sim/instagram/{account_id}/fixture")
+def sim_instagram_fixture(account_id: str, payload: ChannelFixture, request: Request, db: Session = Depends(get_db),
+                          user: User = Depends(require_role(ROLE_ADMIN))):
+    """Demo: monta o webhook OFICIAL do Instagram (sintético), assina e entrega pelo mesmo caminho real."""
+    import json as _json
+    import time as _time
+    import uuid as _uuid
+    from ..connect.meta_channels import ig_inbound
+    with _locked(request, db) as engine:
+        account, adapter = _channel_adapter(engine, "instagram", account_id[:40])
+        if not adapter.simulated:
+            raise HTTPException(404, "simulation_only")
+        _tenant(account.tenant, user)
+        body = _json.dumps(ig_inbound(account.account_id, "900000000" + payload.contact,
+                                      "aWdfZAG1demo" + _uuid.uuid4().hex[:16], int(_time.time() * 1000) - 1000,
+                                      text=payload.text)).encode()
+        r = engine.receive("instagram", account.account_id, body, {"X-Hub-Signature-256": adapter.sign(body)},
+                           CoreDirectory(db))
+    return {"processed": r["processed"], "duplicates": r["duplicates"], "conversations": r["conversations"]}
+
+
+# ---------------------------------------------------------------- PILOT-FINAL-01: pausa imediata da IA
+def _llm_pause_file():
+    path = get_settings().connect_soprana_llm_pause_file
+    if not path:
+        raise HTTPException(409, "llm_pause_file_not_configured")
+    return path
+
+
+@router.post("/soprana/llm/pause")
+def soprana_llm_pause(request: Request, db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):
+    """Nenhuma chamada sai a partir de agora (todas as instâncias do host). O atendimento segue com o literal."""
+    path = _llm_pause_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch(mode=0o600, exist_ok=True)
+    audit(db, "connect.soprana.llm_paused", "soprana_llm", "external", user.id, getattr(request.state, "request_id", None))
+    db.commit()
+    return {"paused": True}
+
+
+@router.post("/soprana/llm/resume")
+def soprana_llm_resume(request: Request, db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN))):
+    path = _llm_pause_file()
+    path.unlink(missing_ok=True)
+    audit(db, "connect.soprana.llm_resumed", "soprana_llm", "external", user.id, getattr(request.state, "request_id", None))
+    db.commit()
+    return {"paused": False}

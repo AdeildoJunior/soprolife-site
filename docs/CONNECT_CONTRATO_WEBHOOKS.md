@@ -20,13 +20,21 @@ Este documento só fixa o que a aplicação espera e devolve. Não altera a impl
 
 Um número = um caminho de webhook. Receptor legado e Connect nunca ao mesmo tempo para o mesmo número.
 
-## 2. Instagram Direct e chat do site (laboratório 08-B)
+## 2. Instagram Direct e chat do site (PILOT-FINAL-01 — implementado, etapa `simulated`)
 
-Ainda só em laboratório (`app/connect/omnichannel_lab`). Para produção valem as MESMAS regras do item 1:
-HTTPS, assinatura `X-Hub-Signature-256` (Instagram, app secret da Meta) ou token de sessão do widget
-(chat), corpo ≤ 1 MiB, idempotência por ID do evento, `429/503` com `Retry-After`, pausa por canal.
-Rotas definitivas (proposta, a confirmar com o Codex antes de implementar):
-`/api/v1/connect/callback/instagram/{ig_account_id}` e `/api/v1/connect/callback/webchat/{tenant}`.
+| Item | Instagram | Chat do site |
+|---|---|---|
+| Rotas | `GET/POST /api/v1/connect/callback/instagram/{ig_id}` | `POST /api/v1/connect/callback/webchat/{conta}/session`, `/messages`, `/inbox` (+ `OPTIONS`) |
+| Autenticação | `X-Hub-Signature-256` (app secret da Meta) sobre o corpo bruto; verificação `hub.*` como no WhatsApp | token de sessão HMAC em `X-Connect-Session` + `Origin` da lista da marca |
+| Corpo | JSON ≤ 1 MiB, `object=instagram` | JSON ≤ 16 KiB, `object=connect.webchat.v1` |
+| Idempotência | por `mid` (e `mid:read` para leitura) | por sessão + id do evento |
+| Marca | cada `ig_id` ligado a um tenant; `entry.id` diferente ⇒ 403 | conta `web-<tenant>`; token de uma marca não vale na outra |
+| Respostas | 200 / 404 (`connect_callback_disabled`) / 429 / 503, como no WhatsApp | 200 / 403 (origem, sessão) / 404 (widget desligado) / 429 / 503 |
+| Liga/desliga | `CHANNEL_AUTHORIZED_UP_TO["instagram"]` (código) + `M15_CONNECT_RC_EXTERNAL_CALLBACKS` + `M15_CONNECT_RC_CONTROLS` + HTTPS | `M15_CONNECT_WEBCHAT_WIDGET`; fora de `simulated` também HTTPS e controles |
+| Assinaturas Meta | só `messages` (e `messaging_seen` se quiser recibo de leitura) | — |
+
+O chat do site NÃO pode passar pelo proxy autenticado do painel em produção: precisa de um caminho
+público próprio (Codex), que repasse `Origin` e `X-Connect-Session` e nada de cookie.
 
 ## 3. O que o proxy precisa garantir (Codex)
 

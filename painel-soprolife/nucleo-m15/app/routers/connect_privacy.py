@@ -154,7 +154,10 @@ def person_consents(person_id: str, request: Request, tenant: Tenant = "soprolif
 from ..connect import privacy_governance as gv  # noqa: E402
 
 
-def _gov(request: Request) -> dict:
+def _gov(request: Request, db: Session | None = None) -> dict:
+    """Arquivo + revisão APROVADA mais recente (PILOT-FINAL-01). Rascunho nunca vale."""
+    if db is not None and get_settings().connect_persistence == "database":
+        return gv.effective_governance(db)
     g = getattr(request.app.state, "privacy_governance", None)
     if g is None:
         g = request.app.state.privacy_governance = gv.load_governance()
@@ -172,18 +175,13 @@ def _db_only(db: Session) -> None:
 
 
 @router.get("/governance")
-def governance(request: Request, user: User = Depends(require_role(ROLE_OPERACIONAL))):
+def governance(request: Request, db: Session = Depends(get_db),
+               user: User = Depends(require_role(ROLE_OPERACIONAL))):
     """Decisões jurídicas configuradas (ou pendentes), fornecedores/operadores e bases separadas."""
     _gate()
-    g = _gov(request)
-    pending = [f"legal_basis:{k}" for k, c in g["categories"].items() if c["action"] in ("reter", "anonimizar")
-               and not c.get("legal_basis")]
-    pending += [f"action:{k}" for k, c in g["categories"].items() if c["action"] == "pendente_decisao"]
-    pending += [f"processor:{p['name']}" for p in g["processors"] if p.get("status") != "aprovado"]
-    pending += [f"controller:{k}" for k, v in g["controller"].items() if not v]
-    if not g.get("request_deadline_days"):
-        pending.append("request_deadline_days")
-    return {"categories": g["categories"], "bases": g["bases"], "processors": g["processors"],
+    g = _gov(request, db)
+    pending = gv.pending_decisions(g)
+    return {"approved_revision": g.get("_approved_revision"), "categories": g["categories"], "bases": g["bases"], "processors": g["processors"],
             "controller": g["controller"], "request_deadline_days": g.get("request_deadline_days"),
             "protected": sorted(gv.PROTECTED), "pending_decisions": pending}
 
@@ -213,7 +211,7 @@ def open_privacy_request(body: RequestIn, request: Request, db: Session = Depend
     if body.person_id and not CoreDirectory(db).exists(tenant, body.person_id):
         raise HTTPException(404, "person_not_found")
     try:
-        row = gv.open_request(db, _gov(request), tenant=tenant, kind=body.kind, person_id=body.person_id,
+        row = gv.open_request(db, _gov(request, db), tenant=tenant, kind=body.kind, person_id=body.person_id,
                               subject_ref=body.subject_ref, origin=body.origin, requester=body.requester,
                               user_id=user.id)
     except gv.GovernanceError as exc:
@@ -249,7 +247,7 @@ def refresh_privacy_request(request_id: str, request: Request, tenant: Tenant = 
     _db_only(db)
     row = _req(db, _tenant(tenant, user), request_id)
     try:
-        gv.refresh(db, _gov(request), row)
+        gv.refresh(db, _gov(request, db), row)
     except gv.GovernanceError as exc:
         _gov_fail(exc)
     db.commit()
@@ -379,3 +377,65 @@ def lab_message(body: LabIn, request: Request, db: Session = Depends(get_db),
             "automation_allowed": out.automation_allowed, "held_message": out.held_message,
             "simulated": True,
             "messages": [{"step": p.step, "payload": pv.render(p, body.channel)} for p in out.prompts]}
+
+
+# ------------------------------------------------------------- PILOT-FINAL-01: formulário de governança
+
+class GovernanceDraftIn(BaseModel):
+    content: dict
+
+
+class GovernanceApprovalIn(BaseModel):
+    approver_name: str = Field(min_length=3, max_length=120)
+    approval_reference: str = Field(min_length=3, max_length=200)
+
+
+@router.get("/governance/draft")
+def governance_draft(request: Request, db: Session = Depends(get_db),
+                     user: User = Depends(require_role(ROLE_ADMIN))):
+    """Estado do formulário: último rascunho, última aprovada, governança efetiva e o que falta."""
+    from sqlalchemy import select
+    from ..models import PrivacyGovernanceDraft
+    _db_only(db)
+    last = lambda st: db.scalar(select(PrivacyGovernanceDraft).where(PrivacyGovernanceDraft.status == st)
+                                .order_by(PrivacyGovernanceDraft.revision.desc()).limit(1))
+    eff = _gov(request, db)
+    draft, approved = last("rascunho"), last("aprovada")
+    if draft is not None and approved is not None and draft.revision < approved.revision:
+        draft = None
+    return {"draft": gv.draft_dict(draft), "approved": gv.draft_dict(approved), "effective": eff,
+            "pending_decisions": gv.pending_decisions(eff), "protected": sorted(gv.PROTECTED),
+            "options": {"actions": list(gv.ACTIONS), "roles": list(gv.PROCESSOR_ROLES),
+                        "processor_status": list(gv.PROCESSOR_STATUS), "triggers": list(gv.RETENTION_TRIGGERS),
+                        "bases": list(gv.BASES), "controller_fields": list(gv.CONTROLLER_FIELDS)}}
+
+
+@router.post("/governance/draft")
+def save_governance_draft(body: GovernanceDraftIn, db: Session = Depends(get_db),
+                          user: User = Depends(require_role(ROLE_ADMIN))):
+    """Salva RASCUNHO (nova revisão). Não altera a governança efetiva."""
+    _db_only(db)
+    try:
+        row = gv.save_draft(db, body.content, user_id=user.id)
+    except gv.GovernanceError as exc:
+        raise HTTPException(exc.status, {"code": exc.code, "errors": getattr(exc, "errors", [])}) from None
+    audit(db, user_id=user.id, acao="connect.privacy.governance_draft_saved", entidade="privacy_governance",
+          entidade_id=str(row.revision), detalhes={"revision": row.revision})
+    db.commit()
+    return gv.draft_dict(row)
+
+
+@router.post("/governance/draft/{revision}/approve")
+def approve_governance_draft(revision: int, body: GovernanceApprovalIn, db: Session = Depends(get_db),
+                             user: User = Depends(require_role(ROLE_ADMIN))):
+    """Aprovação HUMANA: nome e referência (ata, e-mail, parecer) informados por quem aprova."""
+    _db_only(db)
+    try:
+        row = gv.approve_draft(db, revision, user_id=user.id, approver_name=body.approver_name,
+                               approval_reference=body.approval_reference)
+    except gv.GovernanceError as exc:
+        raise HTTPException(exc.status, exc.code) from None
+    audit(db, user_id=user.id, acao="connect.privacy.governance_approved", entidade="privacy_governance",
+          entidade_id=str(row.revision), detalhes={"revision": row.revision})
+    db.commit()
+    return gv.draft_dict(row)

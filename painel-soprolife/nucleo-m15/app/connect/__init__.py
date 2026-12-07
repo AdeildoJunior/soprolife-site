@@ -69,6 +69,28 @@ def build_cloud_simulation(sim_secret: bytes, identity_key: bytes, *, clock=None
                            access_token=token, env=env, clock=clock)
 
 
+# PILOT-FINAL-01 — Instagram e chat do site com adaptador real (transporte simulado).
+IG_ACCOUNTS = (("soprolife", "17840000000000101"), ("eeglife", "17840000000000201"))
+WEB_SITES = (("soprolife", ("https://soprolife.com.br",)), ("eeglife", ("https://eeglife.com.br",)))
+
+
+def build_channel_simulation(sim_secret: bytes, identity_key: bytes, *, clock=None, env: str = "dev",
+                             demo_origins: tuple[str, ...] = ()):
+    """Instagram + chat do site, etapa `simulated`, segredos DERIVADOS (nunca os reais)."""
+    from .meta_channels import IgAccount, InstagramAdapter, SimulatedInstagramGraph, WebchatAdapter, WebchatSite
+    token = _derive(sim_secret, "ig-access-token").decode()
+    ig = InstagramAdapter(app_secret=_derive(sim_secret, "ig-app-secret"),
+                          verify_token=_derive(sim_secret, "ig-verify-token").decode(), identity_key=identity_key,
+                          accounts=[IgAccount(t, i) for t, i in IG_ACCOUNTS],
+                          transport=SimulatedInstagramGraph(token), access_token=token, env=env, clock=clock)
+    web = WebchatAdapter(session_key=_derive(sim_secret, "webchat-session"), identity_key=identity_key,
+                         sites=[WebchatSite(t, o + (demo_origins if env != "prod" else ())) for t, o in WEB_SITES],
+                         env=env, clock=clock)
+    accounts = [ChannelAccount(a.tenant, Channel.INSTAGRAM, a.ig_id, "instagram_graph") for a in ig.accounts.values()]
+    accounts += [ChannelAccount(s.tenant, Channel.WEBCHAT, s.account_id, "webchat") for s in web.sites.values()]
+    return {"instagram_graph": ig, "webchat": web}, accounts
+
+
 def build_simulation(sim_secret: bytes, identity_key: bytes, *, clock=None,
                      kb_path: Path = KB_FIXTURE, store=None, retention=None, cloud_stage: str = "simulated",
                      env: str = "dev", settings=None) -> ConnectEngine:
@@ -87,6 +109,11 @@ def build_simulation(sim_secret: bytes, identity_key: bytes, *, clock=None,
         kwargs["store"] = store
     if retention is not None:
         kwargs["retention"] = retention
-    return ConnectEngine(list(SIM_ACCOUNTS) + cloud_accounts,
-                         {"simulated": sim, "whatsapp_cloud": cloud, "meta_pending": MetaPendingAdapter()},
+    demo = tuple(o.strip().rstrip("/") for o in (getattr(settings, "connect_webchat_demo_origins", "") or "").split(",")
+                 if o.strip())
+    channel_adapters, channel_accounts = build_channel_simulation(sim_secret, identity_key, clock=clock, env=env,
+                                                                  demo_origins=demo)
+    return ConnectEngine(list(SIM_ACCOUNTS) + cloud_accounts + channel_accounts,
+                         {"simulated": sim, "whatsapp_cloud": cloud, "meta_pending": MetaPendingAdapter(),
+                          **channel_adapters},
                          KnowledgeBase.from_file(kb_path), **kwargs)

@@ -33,11 +33,40 @@ from datetime import date
 import ipaddress
 import json
 import re
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .intelligence import MANDATORY_LIMITS, Brain, Doc, _audit, _fold, best, compose, hints_for, rank
 
 LLM_AUTHORIZED = frozenset({"mock"})
+# PILOT-FINAL-01 — etapas do provedor EXTERNO, fail-closed. `homologation_synthetic` libera SÓ o
+# script de homologação (perguntas sintéticas, credencial separada, teto mínimo); o atendimento
+# continua exigindo "external" em LLM_AUTHORIZED. Avançar exige mudar a constante numa etapa revisada.
+LLM_EXTERNAL_STAGES = ("blocked", "homologation_synthetic", "pilot", "production")
+LLM_EXTERNAL_AUTHORIZED_UP_TO = "blocked"
+HOMOLOGATION_MAX_TOKENS = 100_000          # teto absoluto de uma rodada de homologação
+# Guarda final antes de QUALQUER envio externo: o pedido só leva identificadores e termos do
+# vocabulário controlado; se aparecer algo com cara de dado pessoal, nada sai (queda para o literal).
+_PII = (re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"),                 # CPF
+        re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b"),         # CNPJ
+        re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"),                          # e-mail
+        re.compile(r"(?<!\d)(?:\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}[\s-]?\d{4}(?!\d)"))  # telefone BR
+
+
+def external_stage_allows(stage: str) -> bool:
+    return LLM_EXTERNAL_STAGES.index(stage) <= LLM_EXTERNAL_STAGES.index(LLM_EXTERNAL_AUTHORIZED_UP_TO)
+
+
+def assert_no_personal_data(*texts: str) -> None:
+    for t in texts:
+        if any(rx.search(t or "") for rx in _PII):
+            raise LLMRefused("llm_payload_pii_blocked")
+
+
+def paused(settings) -> bool:
+    """Pausa imediata sem reiniciar: existe o arquivo-sentinela ⇒ nenhuma chamada sai."""
+    path = getattr(settings, "connect_soprana_llm_pause_file", None)
+    return bool(path) and Path(path).exists()
 PROVIDER_IDS = ("mock", "local", "external")
 MAX_PASSAGES = 3
 MAX_TERMS = 12
@@ -296,9 +325,12 @@ def _is_simulated(transport) -> bool:
     return isinstance(transport, httpx2.MockTransport)
 
 
-def _require_authorized(provider_id: str, transport) -> None:
-    if not _is_simulated(transport) and provider_id not in LLM_AUTHORIZED:
-        raise LLMRefused("llm_provider_not_authorized")
+def _require_authorized(provider_id: str, transport, *, homologation: bool = False) -> None:
+    if _is_simulated(transport) or provider_id in LLM_AUTHORIZED:
+        return
+    if homologation and provider_id == "external" and external_stage_allows("homologation_synthetic"):
+        return
+    raise LLMRefused("llm_provider_not_authorized")
 
 
 def _client(transport, timeout: float):
@@ -364,13 +396,13 @@ class AnthropicProvider(LLMProvider):
 
     def __init__(self, api_key, model: str = "claude-opus-5-5", *, effort: str = "low", transport=None,
                  timeout: float = 20.0, max_retries: int = 1, models: dict | None = None,
-                 server_fallback: bool = True):
+                 server_fallback: bool = True, homologation: bool = False):
         key = api_key.get_secret_value() if hasattr(api_key, "get_secret_value") else api_key
         if not key or not isinstance(key, str) or not key.isascii() or not key.isprintable() or " " in key:
             raise LLMRefused("llm_api_key_required")
         if not model:
             raise LLMRefused("llm_model_required")
-        _require_authorized(self.id, transport)
+        _require_authorized(self.id, transport, homologation=homologation)
         try:
             import anthropic
         except ImportError:                                # SDK ausente ⇒ recusa explícita, nunca HTTP "na mão"
@@ -404,6 +436,7 @@ class AnthropicProvider(LLMProvider):
 
     def complete(self, request: LLMRequest) -> LLMResult:
         a = self._sdk
+        assert_no_personal_data(request.system, request.user)    # PILOT-FINAL-01: última barreira
         try:
             msg = self._client.beta.messages.create(**self.kwargs(request))
         except a.APITimeoutError:
@@ -772,16 +805,20 @@ class GroundedComposer:
         self.daily = daily_tokens
         self.ledger = UsageLedger(db)
         self.budget = Budget(db, daily_tokens, monthly_tokens)
+        self.paused = lambda: False
+
 
     @classmethod
     def from_settings(cls, db, settings, *, clock=None, transport=None):
         provider = build_provider(settings, transport=transport)
         if provider is None:
             return None
-        return cls(db, provider, clock=clock, max_output_tokens=settings.connect_soprana_llm_max_output_tokens,
-                   max_input_tokens=settings.connect_soprana_llm_max_input_tokens,
-                   daily_tokens=settings.connect_soprana_llm_daily_tokens,
-                   monthly_tokens=monthly_ceiling(settings))
+        out = cls(db, provider, clock=clock, max_output_tokens=settings.connect_soprana_llm_max_output_tokens,
+                  max_input_tokens=settings.connect_soprana_llm_max_input_tokens,
+                  daily_tokens=settings.connect_soprana_llm_daily_tokens,
+                  monthly_tokens=monthly_ceiling(settings))
+        out.paused = lambda: paused(settings)
+        return out
 
     def passage(self, tenant: str, d: Doc) -> Passage | None:
         return passage_for(self.brain, tenant, d)
@@ -816,6 +853,8 @@ class GroundedComposer:
             return local
 
         persona = self.brain.persona(tenant)["current"]
+        if self.paused():
+            return fallback("llm_paused")
         terms = query_terms(question, passages, topics)
         try:
             req = build_request(tenant, persona, passages, terms, topics, max_input_tokens=self.max_input,

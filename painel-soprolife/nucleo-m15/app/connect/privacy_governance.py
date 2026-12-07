@@ -222,3 +222,235 @@ def version_dict(row) -> dict:
             "approved_by_name": row.approved_by_name, "approval_reference": row.approval_reference,
             "approved_at": row.approved_at.isoformat() if row.approved_at else None,
             "published_at": row.published_at.isoformat() if row.published_at else None}
+
+
+# ------------------------------------------------------------------ PILOT-FINAL-01: rascunho e aprovação
+# Mesma estrutura do `privacy-governance.json`; aqui só se define o que um humano PODE editar.
+# Rascunho nunca é aplicado. A revisão aprovada (nome + referência informados por quem aprova)
+# sobrepõe o arquivo. Nada é preenchido pelo sistema.
+CONTROLLER_FIELDS = ("name", "cnpj", "dpo_name", "dpo_contact", "institutional_email", "institutional_phone",
+                     "address", "approved_by")
+CATEGORY_FIELDS = ("action", "legal_basis", "retention")
+PROCESSOR_FIELDS = ("role", "country", "contract", "dpa", "status")
+PROCESSOR_ROLES = ("operador", "suboperador", "controlador_conjunto")
+PROCESSOR_STATUS = ("pendente", "em_negociacao", "aprovado", "recusado")
+BASES = ("consentimento", "ciencia", "obrigacao_legal", "atendimento")
+RETENTION_TRIGGERS = ("ultimo_atendimento", "emissao_documento", "encerramento_relacao", "revogacao")
+INDEFINITE = ("indefinid", "permanente", "para sempre", "eterno", "sem prazo")
+MAX_TEXT = 300
+
+
+class _Draft:
+    def __init__(self):
+        self.errors: list[str] = []
+
+    def text(self, value, where, limit=MAX_TEXT):
+        if value is None:
+            return None
+        if not isinstance(value, str) or len(value) > limit:
+            self.errors.append(f"{where}:invalid")
+            return None
+        v = value.strip()
+        return v or None
+
+
+def validate_draft(content: dict, base: dict | None = None) -> dict:
+    """Normaliza o rascunho. Chave desconhecida, categoria/fornecedor inexistente, prazo
+    indefinido ou ação proibida em categoria protegida ⇒ GovernanceError com a lista."""
+    base = base or load_governance()
+    if not isinstance(content, dict):
+        raise GovernanceError("draft_invalid")
+    d, out = _Draft(), {}
+    allowed = {"controller", "request_deadline_days", "categories", "bases", "processors"}
+    d.errors += [f"{k}:unknown" for k in content if k not in allowed]
+    ctrl = content.get("controller") or {}
+    if not isinstance(ctrl, dict):
+        d.errors.append("controller:invalid")
+        ctrl = {}
+    d.errors += [f"controller.{k}:unknown" for k in ctrl if k not in CONTROLLER_FIELDS]
+    out["controller"] = {k: d.text(ctrl.get(k), f"controller.{k}") for k in CONTROLLER_FIELDS}
+    days = content.get("request_deadline_days")
+    if days is not None and (isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 90):
+        d.errors.append("request_deadline_days:invalid")
+        days = None
+    out["request_deadline_days"] = days
+    cats_in = content.get("categories") or {}
+    if not isinstance(cats_in, dict):
+        d.errors.append("categories:invalid")
+        cats_in = {}
+    d.errors += [f"categories.{k}:unknown" for k in cats_in if k not in base["categories"]]
+    out["categories"] = {}
+    for name in base["categories"]:
+        c = cats_in.get(name) or {}
+        if not isinstance(c, dict):
+            d.errors.append(f"categories.{name}:invalid")
+            c = {}
+        d.errors += [f"categories.{name}.{k}:unknown" for k in c if k not in CATEGORY_FIELDS]
+        action = c.get("action", base["categories"][name]["action"])
+        if action not in ACTIONS:
+            d.errors.append(f"categories.{name}.action:invalid")
+            action = base["categories"][name]["action"]
+        if name in PROTECTED and action != "reter":
+            d.errors.append(f"categories.{name}.action:protected")
+            action = "reter"
+        out["categories"][name] = {"action": action,
+                                   "legal_basis": d.text(c.get("legal_basis"), f"categories.{name}.legal_basis"),
+                                   "retention": _retention(d, c.get("retention"), name)}
+    bases_in = content.get("bases") or {}
+    if not isinstance(bases_in, dict):
+        d.errors.append("bases:invalid")
+        bases_in = {}
+    d.errors += [f"bases.{k}:unknown" for k in bases_in if k not in BASES]
+    out["bases"] = {}
+    for k in BASES:
+        b = bases_in.get(k) or {}
+        if not isinstance(b, dict) or set(b) - {"basis", "approved"}:
+            d.errors.append(f"bases.{k}:invalid")
+            b = {}
+        out["bases"][k] = {"basis": d.text(b.get("basis"), f"bases.{k}.basis"), "approved": b.get("approved") is True}
+    procs_in = content.get("processors") or {}
+    names = [p["name"] for p in base["processors"]]
+    if not isinstance(procs_in, dict):
+        d.errors.append("processors:invalid")
+        procs_in = {}
+    d.errors += [f"processors.{k}:unknown" for k in procs_in if k not in names]
+    out["processors"] = {}
+    for n in names:
+        p = procs_in.get(n) or {}
+        if not isinstance(p, dict):
+            d.errors.append(f"processors.{n}:invalid")
+            p = {}
+        d.errors += [f"processors.{n}.{k}:unknown" for k in p if k not in PROCESSOR_FIELDS]
+        role = p.get("role")
+        status = p.get("status") or "pendente"
+        if role is not None and role not in PROCESSOR_ROLES:
+            d.errors.append(f"processors.{n}.role:invalid")
+            role = None
+        if status not in PROCESSOR_STATUS:
+            d.errors.append(f"processors.{n}.status:invalid")
+            status = "pendente"
+        entry = {"role": role, "country": d.text(p.get("country"), f"processors.{n}.country", 80),
+                 "contract": d.text(p.get("contract"), f"processors.{n}.contract"),
+                 "dpa": d.text(p.get("dpa"), f"processors.{n}.dpa"), "status": status}
+        if status == "aprovado" and not (entry["role"] and entry["country"] and entry["contract"] and entry["dpa"]):
+            d.errors.append(f"processors.{n}.status:approved_requires_role_country_contract_dpa")
+        out["processors"][n] = entry
+    if d.errors:
+        exc = GovernanceError("draft_invalid")
+        exc.errors = d.errors[:50]
+        raise exc
+    return out
+
+
+def _retention(d: _Draft, value, name: str):
+    """Prazo FINITO com referência: {"months": 1..1200, "trigger": ..., "legal_reference": "..."}.
+    Sem retenção indefinida universal: texto livre de "permanente/indefinido" é recusado."""
+    if value is None:
+        return None
+    where = f"categories.{name}.retention"
+    if isinstance(value, str):
+        d.errors.append(f"{where}:structured_required" if not any(w in value.lower() for w in INDEFINITE)
+                        else f"{where}:indefinite_refused")
+        return None
+    if not isinstance(value, dict) or set(value) - {"months", "trigger", "legal_reference"}:
+        d.errors.append(f"{where}:invalid")
+        return None
+    months = value.get("months")
+    if isinstance(months, bool) or not isinstance(months, int) or not 1 <= months <= 1200:
+        d.errors.append(f"{where}.months:invalid")
+        months = None
+    trigger = value.get("trigger")
+    if trigger not in RETENTION_TRIGGERS:
+        d.errors.append(f"{where}.trigger:invalid")
+        trigger = None
+    ref = d.text(value.get("legal_reference"), f"{where}.legal_reference")
+    if name in PROTECTED and not ref:
+        d.errors.append(f"{where}.legal_reference:required_for_protected")
+    return {"months": months, "trigger": trigger, "legal_reference": ref}
+
+
+def apply_draft(base: dict, draft: dict) -> dict:
+    """Governança efetiva = arquivo + revisão aprovada. Proteção fiscal/clínica reaplicada."""
+    g = json.loads(json.dumps(base))
+    g["controller"] = {**g["controller"], **{k: v for k, v in draft["controller"].items() if v}}
+    if draft.get("request_deadline_days"):
+        g["request_deadline_days"] = draft["request_deadline_days"]
+    for name, c in draft["categories"].items():
+        g["categories"][name].update({k: v for k, v in c.items() if v is not None})
+        if name in PROTECTED:
+            g["categories"][name]["action"], g["categories"][name]["protected"] = "reter", True
+    for k, b in draft["bases"].items():
+        g["bases"].setdefault(k, {}).update({"approved": b["approved"], **({"basis": b["basis"]} if b["basis"] else {})})
+    for p in g["processors"]:
+        upd = draft["processors"].get(p["name"]) or {}
+        p.update({k: v for k, v in upd.items() if v is not None})
+    return g
+
+
+def pending_decisions(g: dict) -> list[str]:
+    pending = [f"legal_basis:{k}" for k, c in g["categories"].items() if c["action"] in ("reter", "anonimizar")
+               and not c.get("legal_basis")]
+    pending += [f"retention:{k}" for k, c in g["categories"].items() if c["action"] in ("reter", "anonimizar")
+                and not (isinstance(c.get("retention"), dict) and c["retention"].get("months"))]
+    pending += [f"action:{k}" for k, c in g["categories"].items() if c["action"] == "pendente_decisao"]
+    pending += [f"processor:{p['name']}" for p in g["processors"] if p.get("status") != "aprovado"]
+    pending += [f"controller:{k}" for k in ("name", "dpo_name", "dpo_contact") if not g["controller"].get(k)]
+    pending += [f"base:{k}" for k, b in g["bases"].items() if not k.startswith("_") and not b.get("approved")]
+    if not g.get("request_deadline_days"):
+        pending.append("request_deadline_days")
+    return pending
+
+
+def effective_governance(db, path: Path | None = None) -> dict:
+    from sqlalchemy import select as _select
+    from ..models import PrivacyGovernanceDraft
+    base = load_governance(path)
+    row = db.scalar(_select(PrivacyGovernanceDraft).where(PrivacyGovernanceDraft.status == "aprovada")
+                    .order_by(PrivacyGovernanceDraft.revision.desc()).limit(1))
+    if row is None:
+        return base
+    g = apply_draft(base, validate_draft(row.content, base))
+    g["_approved_revision"] = {"revision": row.revision, "approved_by_name": row.approved_by_name,
+                               "approval_reference": row.approval_reference,
+                               "approved_at": row.approved_at.isoformat() if row.approved_at else None}
+    return g
+
+
+def save_draft(db, content: dict, *, user_id: str):
+    from sqlalchemy import func as _f, select as _select
+    from ..models import PrivacyGovernanceDraft
+    clean = validate_draft(content)
+    rev = int(db.scalar(_select(_f.max(PrivacyGovernanceDraft.revision))) or 0) + 1
+    row = PrivacyGovernanceDraft(revision=rev, status="rascunho", content=clean, saved_by=user_id, saved_at=_now())
+    db.add(row)
+    db.flush()
+    return row
+
+
+def approve_draft(db, revision: int, *, user_id: str, approver_name: str, approval_reference: str):
+    from sqlalchemy import select as _select
+    from ..models import PrivacyGovernanceDraft
+    row = db.scalar(_select(PrivacyGovernanceDraft).where(PrivacyGovernanceDraft.revision == revision)
+                    .with_for_update())
+    if row is None:
+        raise GovernanceError("draft_not_found", 404)
+    if row.status != "rascunho":
+        raise GovernanceError("draft_not_pending", 409)
+    if not (approver_name or "").strip() or not (approval_reference or "").strip():
+        raise GovernanceError("approval_requires_name_and_reference")
+    validate_draft(row.content)
+    for old in db.scalars(_select(PrivacyGovernanceDraft).where(PrivacyGovernanceDraft.status == "aprovada")):
+        old.status = "substituida"
+    row.status = "aprovada"
+    row.approved_by_name, row.approval_reference = approver_name.strip()[:120], approval_reference.strip()[:200]
+    row.approved_by_user, row.approved_at = user_id, _now()
+    return row
+
+
+def draft_dict(row) -> dict | None:
+    if row is None:
+        return None
+    return {"revision": row.revision, "status": row.status, "content": row.content,
+            "saved_at": row.saved_at.isoformat(), "approved_by_name": row.approved_by_name,
+            "approval_reference": row.approval_reference,
+            "approved_at": row.approved_at.isoformat() if row.approved_at else None}

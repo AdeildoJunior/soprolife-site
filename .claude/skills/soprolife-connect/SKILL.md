@@ -385,6 +385,19 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
   responsável ou fornecedor "aprovado" sem decisão humana.
 - Teste de navegador da missão: `scripts/test-soprana-operational-browser.cjs` (demo unificada ao vivo).
 
+## Piloto final (PILOT-FINAL-01)
+- Instagram e chat do site têm adaptador REAL em `app/connect/meta_channels.py`; etapa por canal em
+  `CHANNEL_AUTHORIZED_UP_TO` (hoje `simulated`). Avançar = etapa de código revisada, nunca variável.
+- IGSID fictício nas fixtures: `9000000xxxxxx`; IG_IDs `178400000000001x1`. Sessão do widget `ws-<24 hex>`.
+- Endereço de resposta aceita `igsid`/`session` só depois da migração `p261206plt` (CHECK do banco).
+- Widget: POST em `session|messages|inbox` (GET da mesma origem não manda `Origin`). O proxy local
+  repassa só `Origin` e `X-Connect-Session` além da lista antiga; ele BLOQUEIA `PUT` (use POST).
+- Arquivo estático do painel exige sessão: a página do widget de teste abre depois do login.
+- IA externa: `LLM_EXTERNAL_AUTHORIZED_UP_TO` (hoje `blocked`); guarda de dado pessoal em
+  `AnthropicProvider.complete`; pausa por arquivo `M15_CONNECT_SOPRANA_LLM_PAUSE_FILE`.
+- Governança: rascunho em `privacy_governance_drafts` nunca vale; `effective_governance(db)` usa a
+  última revisão APROVADA sobre o JSON. Prazo de retenção sempre estruturado e finito.
+
 ## Relatório de entrega (regra permanente)
 - Salve o relatório vigente em `~/Documentos/Relatorios-IA/` no arquivo
   canônico do agente (`SOPROLIFE_CONNECT_CODEX.md` ou

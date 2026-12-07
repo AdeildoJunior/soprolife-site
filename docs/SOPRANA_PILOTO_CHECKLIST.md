@@ -5,21 +5,28 @@ Cada etapa só começa com a anterior concluída e registrada. Nenhum número é
 ## Controles que valem em todas as etapas
 - **Pausa imediata do canal:** Connect › Saúde operacional (admin) ou `POST /api/v1/connect/rc/channels/whatsapp/{id}` `{"mode":"paused"}`. `inbound_only` = recebe e não envia.
 - **Pausa da autonomia:** Soprana › Autonomia › Pausar (por canal). Tudo vai para a fila humana.
-- **IA desligada na hora:** `M15_CONNECT_SOPRANA_LLM_PROVIDER=off` e `M15_CONNECT_SOPRANA_COPILOT_INTERPRETER=local` + reiniciar a API. O atendimento continua com texto literal publicado.
+- **IA pausada na hora (sem reiniciar):** Connect › Saúde operacional › Integrações › "Pausar IA agora" (admin) ou `POST /api/v1/connect/soprana/llm/pause`. Desligar de vez: `M15_CONNECT_SOPRANA_LLM_PROVIDER=off` e `M15_CONNECT_SOPRANA_COPILOT_INTERPRETER=local` + reiniciar a API. O atendimento continua com texto literal publicado.
 - **Corte de orçamento:** automático (diário/mensal por marca; teto em USD vira teto de tokens). Esgotado ⇒ texto literal.
 - **Fallback humano:** mensagem não compreendida, clínica, urgência, pedido de humano, menor, telefone compartilhado ⇒ fila humana.
 - **Rollback:** `M15_CONNECT_CLOUD_TRANSPORT=simulated` + reiniciar; remover assinatura do webhook no app Meta (humano); `M15_CONNECT_ENABLED=false` desliga tudo. Migração `s261206prvg` é aditiva (downgrade só remove as 2 tabelas novas).
 
 ## 1. Políticas e fornecedores
-- [ ] Preencher `fixtures/connect/privacy-governance.json`: controlador, encarregado, prazo de resposta, base legal e prazo de retenção de cada categoria retida, ação para CRM (hoje `pendente_decisao`).
+- [ ] Preencher pelo formulário da Central de Privacidade (Decisões institucionais, admin): controlador, encarregado, contatos, prazo de resposta, base legal e prazo FINITO de retenção de cada categoria retida (com referência legal), ação para CRM. Salvar rascunho e **aprovar com nome e referência** (só a aprovação vale; o JSON do repositório segue como base).
 - [ ] Fornecedores (Meta, Anthropic, VPS, Pix): papel, país, contrato/DPA ⇒ `status: aprovado`. A Central mostra o que falta.
 - [ ] Política por marca: criar versão, revisão, **aprovação por admin com nome e referência**; publicar só com `M15_CONNECT_PRIVACY_POLICY_PUBLISH=true`.
 
 ## 2. API Anthropic
 - [ ] Conta e chave próprias, em cofre/`m15.env` (0600), nunca no Git, em argv ou em log. Limite de gasto também no Console.
 - [ ] Conferir modelos e preços vigentes na documentação oficial; preencher `M15_CONNECT_SOPRANA_LLM_EXTERNAL_MODEL`, `..._MODEL_COPILOTO`, `M15_CONNECT_SOPRANA_LLM_PRICES`, tetos diário/mensal/USD.
-- [ ] Rodar `scripts/soprana_llm_homologacao.py` (simulado) e revisar a saída: nenhum dado do paciente sai, só identificadores.
-- [ ] Etapa de código revisada: incluir `"external"` em `LLM_AUTHORIZED`. Rodar `--real` só com perguntas sintéticas; conferir tokens/custo no painel.
+- [ ] Rodar `scripts/soprana_llm_homologacao.py --report homolog.md` (simulado) e revisar: nenhum dado do paciente sai, só identificadores.
+- [ ] Etapa de código revisada: `LLM_EXTERNAL_AUTHORIZED_UP_TO = "homologation_synthetic"`. Credencial SEPARADA em `M15_CONNECT_SOPRANA_LLM_HOMOLOG_API_KEY`; rodar `--real --max-total-tokens 20000 --report …` só com perguntas sintéticas; conferir custo e qualidade.
+- [ ] Configurar `M15_CONNECT_SOPRANA_LLM_PAUSE_FILE` (pausa imediata pelo botão em Saúde operacional).
+- [ ] Só depois, outra etapa revisada: `"external"` em `LLM_AUTHORIZED` (atendimento).
+
+## 3a. Instagram e chat do site (homologação)
+- [ ] Conta profissional do Instagram de TESTE ligada ao app, permissão de mensagens aprovada, ≤ 5 testadores.
+- [ ] Etapa de código revisada: `CHANNEL_AUTHORIZED_UP_TO["instagram"] = "homologation"` (e `webchat`, com origem HTTPS do site e convites).
+- [ ] Caminho público do widget (Codex) repassando `Origin` e `X-Connect-Session`.
 
 ## 3. Número de teste Meta
 - [ ] App Meta com WhatsApp, destinatários de teste verificados, token de usuário do sistema fora do Git.

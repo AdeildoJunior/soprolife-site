@@ -93,6 +93,11 @@ class Settings(BaseSettings):
     pix_lab_signing_key: SecretStr | None = None
     pix_lab_workers: bool = False
     connect_enabled: bool = False
+    # PILOT-FINAL-01 — widget do chat do site (rotas /connect/callback/webchat/*). Na etapa
+    # `simulated` só abre fora de prod; etapas reais exigem CHANNEL_AUTHORIZED_UP_TO no código.
+    connect_webchat_widget: bool = False
+    # Só na etapa `simulated` e fora de prod: origens extras da DEMO (ex.: a URL do tailnet no celular).
+    connect_webchat_demo_origins: str = ""
     # CONNECT-UX-FINAL — prévia da última mensagem na FILA (decisão do controlador; desligada por
     # padrão). Mesmo ligada, some em conversa bloqueada, sensível (urgência, clínica, instrução
     # suspeita), mídia, conteúdo expirado/eliminado; sequências longas de dígitos são mascaradas.
@@ -178,6 +183,8 @@ class Settings(BaseSettings):
     connect_soprana_llm_external_model: str = "claude-opus-5-5"
     connect_soprana_llm_external_effort: Literal["low", "medium", "high"] = "low"
     connect_soprana_llm_external_api_key: SecretStr | None = None
+    # PILOT-FINAL-01 — pausa imediata da IA sem reiniciar (arquivo-sentinela; botão em Soprana).
+    connect_soprana_llm_pause_file: Path | None = None
     # SOPRANA-OPERATIONAL-01 — provedor real via SDK oficial `anthropic` (ainda BLOQUEADO em
     # LLM_AUTHORIZED). Modelo por FINALIDADE: vazio = usa `..._external_model`. Nenhum modelo
     # ou preço é "verdade" do código: conferir a documentação vigente antes de ativar.

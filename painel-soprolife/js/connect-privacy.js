@@ -60,6 +60,7 @@
     // SOPRANA-OPERATIONAL-01 — governança e solicitações (exigem persistência em banco; ausentes = ocultas).
     state.gov = null; state.reqs = null; state.versions = null;
     try { state.gov = await api("/connect/privacy/governance"); } catch (e) { state.gov = null; }
+    try { state.govForm = await api("/connect/privacy/governance/draft"); } catch (e) { state.govForm = null; }
     try { state.reqs = await api("/connect/privacy/requests?tenant=" + state.tenant); } catch (e) { state.reqs = null; }
     try { state.versions = await api("/connect/privacy/policy-versions?tenant=" + state.tenant); } catch (e) { state.versions = null; }
     if (state.lab === null) {
@@ -234,7 +235,78 @@
   }
   function alertMsg(m) { state.msg = m || "Falha"; render(); }
 
+  // PILOT-FINAL-01 — formulário consolidado (admin). Rascunho não vale; aprovação exige nome e referência.
+  var CTRL = { name: "Controlador (razão social)", cnpj: "CNPJ", dpo_name: "Encarregado (DPO)", dpo_contact: "Contato do encarregado",
+    institutional_email: "E-mail institucional", institutional_phone: "Telefone institucional", address: "Endereço institucional", approved_by: "Responsável pela decisão" };
+  var TRIG = { ultimo_atendimento: "último atendimento", emissao_documento: "emissão do documento", encerramento_relacao: "fim da relação", revogacao: "revogação" };
+  function govValue(src, path) { return path.reduce(function (o, k) { return o && o[k] !== undefined ? o[k] : null; }, src); }
+  function governanceForm() {
+    var f = state.govForm; if (!f) return null;
+    var src = (f.draft || f.approved || {}).content || {};
+    var eff = f.effective, o = f.options;
+    function inp(name, val, attrs) { return el("input", Object.assign({ name: name, value: val == null ? "" : val, class: "pv-in" }, attrs || {})); }
+    function sel(name, opts, val, labels) { return el("select", { name: name, class: "pv-in" }, [el("option", { value: "", text: "—" })].concat(opts.map(function (x) { return el("option", { value: x, text: (labels || {})[x] || x, selected: x === val }); }))); }
+    var ctrl = el("fieldset", { class: "pv-fs" }, el("legend", { text: "Controlador, encarregado e contatos" }),
+      o.controller_fields.map(function (k) { return el("label", {}, (CTRL[k] || k) + " ", inp("controller." + k, govValue(src, ["controller", k]))); }),
+      el("label", {}, "Prazo de resposta ao titular (dias) ", inp("request_deadline_days", src.request_deadline_days, { type: "number", min: 1, max: 90 })));
+    var cats = el("fieldset", { class: "pv-fs" }, el("legend", { text: "Retenção e base legal por categoria" }),
+      el("p", { class: "pv-muted", text: "Prazo sempre finito, com referência legal. Fiscal e clínico só podem ser retidos." }),
+      Object.keys(eff.categories).map(function (k) {
+        var c = eff.categories[k], d = govValue(src, ["categories", k]) || {}, r = d.retention || {}, prot = f.protected.indexOf(k) >= 0;
+        return el("div", { class: "pv-cat", "data-cat": k }, el("b", { text: c.label + (prot ? " (protegida)" : "") }),
+          el("label", {}, "Ação ", prot ? el("span", { text: "reter" }) : sel("categories." + k + ".action", o.actions, d.action || c.action)),
+          el("label", {}, "Base legal ", inp("categories." + k + ".legal_basis", d.legal_basis)),
+          el("label", {}, "Prazo (meses) ", inp("categories." + k + ".retention.months", r.months, { type: "number", min: 1, max: 1200 })),
+          el("label", {}, "Contado a partir de ", sel("categories." + k + ".retention.trigger", o.triggers, r.trigger, TRIG)),
+          el("label", {}, "Referência legal ", inp("categories." + k + ".retention.legal_reference", r.legal_reference)));
+      }));
+    var bases = el("fieldset", { class: "pv-fs" }, el("legend", { text: "Bases legais (aprovadas pelo controlador)" }),
+      o.bases.map(function (k) { var b = govValue(src, ["bases", k]) || {};
+        return el("div", { class: "pv-cat" }, el("b", { text: k }), el("label", {}, "Fundamento ", inp("bases." + k + ".basis", b.basis)),
+          el("label", {}, el("input", { type: "checkbox", name: "bases." + k + ".approved", checked: b.approved === true }), " aprovada")); }));
+    var procs = el("fieldset", { class: "pv-fs" }, el("legend", { text: "Fornecedores, contratos e DPA" }),
+      eff.processors.map(function (p) { var d = govValue(src, ["processors", p.name]) || {}, n = "processors." + p.name + ".";
+        return el("div", { class: "pv-cat", "data-proc": p.name }, el("b", { text: p.name }), el("span", { class: "pv-muted", text: " " + p.purpose }),
+          el("label", {}, "Papel ", sel(n + "role", o.roles, d.role)), el("label", {}, "País ", inp(n + "country", d.country)),
+          el("label", {}, "Contrato ", inp(n + "contract", d.contract)), el("label", {}, "DPA ", inp(n + "dpa", d.dpa)),
+          el("label", {}, "Situação ", sel(n + "status", o.processor_status, d.status || "pendente"))); }));
+    var form = el("form", { class: "pv-form pv-govform", "data-pv": "governance-form", onsubmit: function (e) { e.preventDefault(); saveGov(e.target); } },
+      ctrl, cats, bases, procs, el("button", { type: "submit", class: "pv-btn", text: "Salvar rascunho" }));
+    var approve = f.draft ? el("form", { class: "pv-form", "data-pv": "governance-approve", onsubmit: function (e) { e.preventDefault(); approveGov(e.target, f.draft.revision); } },
+      el("p", { text: "Rascunho nº " + f.draft.revision + " salvo em " + when(f.draft.saved_at) + " — ainda NÃO vale." }),
+      el("label", {}, "Quem aprova ", el("input", { name: "approver_name", required: true, minlength: 3, class: "pv-in" })),
+      el("label", {}, "Referência (ata, e-mail, parecer) ", el("input", { name: "approval_reference", required: true, minlength: 3, class: "pv-in" })),
+      el("button", { type: "submit", class: "pv-btn", text: "Aprovar esta revisão" })) : null;
+    return el("section", { class: "pv-gov", "data-pv": "governance" }, el("h3", { text: "Decisões institucionais e jurídicas" }),
+      el("p", { class: "pv-muted", text: f.approved ? "Em vigor: revisão " + f.approved.revision + ", aprovada por " + f.approved.approved_by_name + " (" + f.approved.approval_reference + ")." : "Nenhuma revisão aprovada: vale o arquivo do repositório, com as decisões em aberto." }),
+      f.pending_decisions.length ? el("details", { class: "pv-pend" }, el("summary", { text: f.pending_decisions.length + " decisões pendentes" }),
+        el("ul", {}, f.pending_decisions.map(function (x) { return el("li", { text: x }); }))) : el("p", { text: "Nenhuma decisão pendente." }),
+      form, approve);
+  }
+  function collectGov(form) {
+    var out = {};
+    Array.prototype.forEach.call(form.elements, function (x) {
+      if (!x.name) return;
+      var v = x.type === "checkbox" ? x.checked : x.value.trim();
+      if (v === "" || v === false && x.name.indexOf(".approved") < 0) return;
+      if (x.type === "number") v = parseInt(v, 10);
+      var path = x.name.indexOf("processors.") === 0 ? ["processors", x.name.slice(11, x.name.lastIndexOf(".")), x.name.slice(x.name.lastIndexOf(".") + 1)] : x.name.split(".");
+      var o = out; path.slice(0, -1).forEach(function (k) { o = o[k] = o[k] || {}; }); o[path[path.length - 1]] = v;
+    });
+    return out;
+  }
+  async function saveGov(form) {
+    try { await api("/connect/privacy/governance/draft", { method: "POST", body: JSON.stringify({ content: collectGov(form) }) }); await load(); }
+    catch (e) { var d = e && e.detalhe; alertMsg("Rascunho recusado: " + ((d && d.errors) ? d.errors.join(", ") : (e && e.message) || "erro")); }
+  }
+  async function approveGov(form, rev) {
+    var body = { approver_name: form.approver_name.value.trim(), approval_reference: form.approval_reference.value.trim() };
+    try { await api("/connect/privacy/governance/draft/" + rev + "/approve", { method: "POST", body: JSON.stringify(body) }); await load(); }
+    catch (e) { alertMsg((e && e.message) || "Falha ao aprovar"); }
+  }
+
   function governancePanel() {
+    if (state.govForm) return governanceForm();
     var g = state.gov; if (!g) return null;
     var pend = g.pending_decisions || [];
     return el("section", { class: "pv-gov", "data-pv": "governance" }, el("h3", { text: "Decisões institucionais e jurídicas" }),

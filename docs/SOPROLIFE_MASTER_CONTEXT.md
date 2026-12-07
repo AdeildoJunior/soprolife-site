@@ -9,7 +9,32 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-06 (LIFE-SOPRANA-OPERATIONAL-01, branch local `claude/soprana-operational-01`).
+Última atualização em 2026-12-07 (LIFE-SOPRANA-PILOT-FINAL-01, branch local `claude/soprana-pilot-final-01`).
+
+## Piloto final — 07/12/2026 (LIFE-SOPRANA-PILOT-FINAL-01)
+
+Branch local `claude/soprana-pilot-final-01` sobre a candidata congelada `1a0e745` (intacta).
+
+- **Adaptadores reais** em `app/connect/meta_channels.py`: `InstagramAdapter` (payload oficial
+  `object=instagram`, `X-Hub-Signature-256`, eco/leitura/anexos, envio `/{IG_ID}/messages`,
+  idempotência por `mid`) e `WebchatAdapter` (sessão HMAC de 12 h, `Origin` autorizado por marca,
+  caixa de saída por sessão consultada pelo widget). Etapas por canal `simulated → homologation →
+  production`; `CHANNEL_AUTHORIZED_UP_TO` = `simulated` nos dois (homologação ≤ 5 testadores).
+- **Rotas:** `/connect/callback/instagram/{ig_id}` (GET verificação, POST eventos; fechadas até a
+  etapa sair de `simulated`), `/connect/callback/webchat/{conta}/{session|messages|inbox}` (POST;
+  `M15_CONNECT_WEBCHAT_WIDGET`, simulado só fora de prod), `/connect/sim/instagram/{ig}/fixture`.
+- **Migração aditiva `p261206plt`** (nova head sobre `s261206prvg`): endereços `igsid`/`session` e
+  `privacy_governance_drafts`.
+- **Anthropic:** etapa `LLM_EXTERNAL_AUTHORIZED_UP_TO = "blocked"` (seguinte: `homologation_synthetic`,
+  só o script, credencial separada `M15_CONNECT_SOPRANA_LLM_HOMOLOG_API_KEY`, teto ≤ 100 000 tokens,
+  relatório `--report`). Guarda de dado pessoal antes de qualquer envio externo; pausa imediata
+  por arquivo (`M15_CONNECT_SOPRANA_LLM_PAUSE_FILE`, botão em Saúde operacional).
+- **Governança:** formulário na Central de Privacidade (`/connect/privacy/governance/draft`). Rascunho
+  NUNCA vale; aprovação admin com nome + referência sobrepõe o JSON. Prazo de retenção sempre finito
+  e estruturado; fiscal/clínico só `reter` e exigem referência legal.
+- **Integrações:** `GET /connect/monitoring` devolve `integrations` (WhatsApp, Instagram, chat,
+  Anthropic, Pix, webhooks), mostradas na Saúde operacional (sem painel novo).
+- **Demo:** widget em `/painel-soprolife/connect-chat-demo.html`; guia `docs/CONNECT_PILOTO_GUIA_DEMO.md`.
 
 ## Soprana operacional — 06/12/2026 (LIFE-SOPRANA-OPERATIONAL-01)
 
