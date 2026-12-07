@@ -213,7 +213,10 @@ def test_real_providers_history_dispatch_and_production_stay_blocked(monkeypatch
         Settings(env="prod", connect_omnichannel_lab=True)
     for path in APP.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
-        if path.name != "history_lab.py":
+        # history_import.py (extrator supervisionado) entrega ao history_lab por desenho; ele
+        # recusa prod e nenhum outro módulo do app o importa (verificado logo abaixo).
+        if path.name not in {"history_lab.py", "history_import.py"}:
             assert "history_lab" not in text and "connect_lab_" not in text, path
+            assert "history_import" not in text.replace("coexistence_history_import_not_authorized", ""), path
         if "commercial_lab" in str(path):
             assert "BackgroundScheduler" not in text and "while True" not in text, path   # sem disparo periódico
