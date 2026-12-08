@@ -80,3 +80,16 @@
 #connect-privacidade .pv-table th, #connect-privacidade .pv-table td { padding: 6px 8px; }
 #connect-privacidade .pv-table th { letter-spacing: 0; }
 #connect-privacidade .pv-table thead th { text-transform: none; font-size: .78rem; }
+
+/* PILOT-FINAL-01 — formulário de governança */
+.pv-govform .pv-fs { border: 1px solid #d6e1e6; border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; }
+.pv-govform legend { font-weight: 600; padding: 0 6px; }
+.pv-govform label { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin: 4px 0; font-size: .9rem; }
+.pv-govform .pv-in { flex: 1 1 180px; min-width: 0; padding: 6px 8px; border: 1px solid #c5d3da; border-radius: 6px; }
+.pv-govform .pv-cat { border-top: 1px dashed #e0e8ec; padding: 6px 0; }
+.pv-gov details.pv-pend summary { cursor: pointer; font-weight: 600; }
+.pv-govform, .pv-govform label, .pv-govform legend { text-align: left; }
+@media (max-width: 640px) {
+  .pv-govform label { flex-direction: column; align-items: stretch; }
+  .pv-govform .pv-in { flex: none; width: 100%; }
+}

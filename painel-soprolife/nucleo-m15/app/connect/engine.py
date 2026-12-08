@@ -1225,6 +1225,45 @@ class ConnectEngine:
             delivery_handoff(self, tx, c)
         return d.state
 
+    # CLOSURE-01 — caixa do chat do site lida da outbox persistida (itens `sent`).
+    WEBCHAT_MAILBOX = 50
+
+    def webchat_mailbox(self, account_id: str, session: str, *, after: str | None = None,
+                        ack: tuple[str, ...] = ()) -> list[dict]:
+        """Respostas já entregues a ESTA sessão (marca/conta/sessão → uma conversa).
+
+        Persistente e multiprocesso (lê `connect_outbox` + texto cifrado da mensagem). `ack`
+        confirma recebimento: `provider_status` vai a `delivered` (nunca regride). Conteúdo
+        expirado/eliminado some sozinho, pela retenção da própria mensagem.
+        """
+        acc = self.account("webchat", account_id)
+        adapter = self.adapters[acc.adapter]
+        key = (acc.tenant, acc.channel.value, acc.account_id, adapter.sender_ref(acc.tenant, acc.account_id, session))
+        acks = set(ack)
+
+        def op(tx):
+            c = tx.find_for_sender(key)
+            if c is None:
+                return []
+            msgs = {m.id: m for m in c.messages}
+            sent = sorted((d for d in c.deliveries if d.state == "sent" and d.provider_ref),
+                          key=lambda d: (d.sent_at or d.created_at, d.id))
+            out = []
+            for d in sent:
+                if d.provider_ref in acks and d.provider_status in (None, "accepted", "sent"):
+                    d.provider_status, d.provider_status_at = "delivered", tx.now
+                m = msgs.get(d.message_id)
+                if m is None or m.cleared or m.unreadable or not m.text:
+                    continue
+                out.append({"id": d.provider_ref, "text": str(m.text)[:2000],
+                            "at": (d.sent_at or d.created_at).isoformat(),
+                            "received": d.provider_status in ("delivered", "read")})
+            ids = [x["id"] for x in out]
+            if after in ids:
+                out = out[ids.index(after) + 1:]
+            return out[-self.WEBCHAT_MAILBOX:]
+        return self._run(op, readonly=not acks)
+
     def dispatch(self, tenant: str, conversation_id: str, delivery_id: str,
                  directory: ContactDirectory) -> str | None:
         """Uma passada sobre um item: reivindica, envia FORA da transação do outbox, grava o resultado."""

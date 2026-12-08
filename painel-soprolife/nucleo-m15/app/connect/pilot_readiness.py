@@ -1,15 +1,20 @@
-"""Read-only preflight for 11-A. No network I/O and no release authority."""
+"""Read-only preflight da homologação assistida do número oficial 1775 (11-A).
+
+Sem rede e sem autoridade de liberação: `pilot_released` é sempre False.
+"""
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from .activation import ActivationRefused, assert_stage
 from .channel_controls import ChannelControls
-from .cloud_config import PILOT_STAGE, CloudConfigError, live_templates, pilot_config
+from .cloud_config import OFFICIAL_STAGE, CloudConfigError, live_templates, official_config
 from .contracts import Channel, ChannelAccount
 from .funnel_bridge import bridge_ready
 
 MANUAL_CHECKS = (
-    "meta_test_number_signed_off", "meta_coexistence_and_templates_approved",
+    "meta_test_number_signed_off", "meta_coexistence_1775_eligibility_confirmed",
+    "official_1775_registration_specifically_authorized", "meta_templates_approved",
+    "authorized_testers_list_signed_off", "human_only_attendance_and_immediate_pause_rehearsed",
     "callback_tls_and_redacted_logs_verified", "opt_out_business_app_echo_and_single_funnel_verified",
     "backup_restore_and_channel_shutdown_rehearsed", "pilot_window_volume_slo_alerts_and_owners_signed_off",
     "privacy_and_operations_approval",
@@ -19,7 +24,7 @@ MANUAL_CHECKS = (
 def pilot_readiness(settings, db):
     reasons = []
     try:
-        assert_stage(PILOT_STAGE, env=settings.env)
+        assert_stage(OFFICIAL_STAGE, env=settings.env)
         stage_authorized = True
     except ActivationRefused as exc:
         reasons.append(exc.code)
@@ -27,13 +32,13 @@ def pilot_readiness(settings, db):
 
     configured = (settings.connect_enabled and settings.connect_rc_controls and settings.connect_rc_external_callbacks
                   and settings.connect_persistence == "database" and settings.connect_cloud_transport == "graph_http"
-                  and settings.connect_whatsapp_cloud_stage == PILOT_STAGE)
+                  and settings.connect_whatsapp_cloud_stage == OFFICIAL_STAGE)
     if not configured:
         reasons.append("pilot_runtime_not_configured")
 
     mode = "paused"
     try:
-        cfg = pilot_config(settings)
+        cfg = official_config(settings)
     except CloudConfigError as exc:
         reasons.append(exc.code)
     else:
@@ -56,7 +61,7 @@ def pilot_readiness(settings, db):
                 reasons.append("pilot_outbound_closed")
 
     return {
-        "stage": PILOT_STAGE, "build_authorized": stage_authorized, "technical_ready": not reasons,
+        "stage": OFFICIAL_STAGE, "build_authorized": stage_authorized, "technical_ready": not reasons,
         "pilot_released": False, "blocks": reasons, "manual_signoff_required": list(MANUAL_CHECKS),
         "channels": {"whatsapp": mode, "instagram": "simulated_only", "webchat": "simulated_only"},
     }

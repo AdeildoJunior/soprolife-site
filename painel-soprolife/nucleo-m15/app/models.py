@@ -4252,7 +4252,7 @@ class ConnectChannelAddress(Base):
     __table_args__ = (
         CheckConstraint(CONNECT_TENANTS, name="tenant"),
         CheckConstraint(CONNECT_CHANNELS, name="channel"),
-        CheckConstraint("kind IN ('phone','bsuid')", name="kind"),
+        CheckConstraint("kind IN ('phone','bsuid','igsid','session')", name="kind"),
         Index("ix_connect_channel_addresses_expires_at", "expires_at"),
     )
     tenant: Mapped[str] = mapped_column(String(20), primary_key=True)
@@ -4721,3 +4721,23 @@ class PrivacyPolicyVersion(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approved_by_user: Mapped[str | None] = mapped_column(String(UUID_LEN))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PrivacyGovernanceDraft(Base):
+    """PILOT-FINAL-01 — rascunhos e aprovações das decisões institucionais (estrutura de
+    `privacy-governance.json`). Rascunho nunca é aplicado; só a revisão `aprovada` mais recente."""
+
+    __tablename__ = "privacy_governance_drafts"
+    __table_args__ = (
+        CheckConstraint("status IN ('rascunho','aprovada','substituida')", name="status"),
+    )
+    id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True, default=new_uuid)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="rascunho")
+    content: Mapped[dict] = mapped_column(JSON, nullable=False)
+    saved_by: Mapped[str] = mapped_column(String(UUID_LEN), nullable=False)
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    approved_by_name: Mapped[str | None] = mapped_column(String(120))
+    approval_reference: Mapped[str | None] = mapped_column(String(200))
+    approved_by_user: Mapped[str | None] = mapped_column(String(UUID_LEN))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

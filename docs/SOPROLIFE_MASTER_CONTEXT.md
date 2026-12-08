@@ -9,7 +9,25 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-07 (LIFE-SPIROMETRY-MULTI-EXAM-DEPLOY-01).
+Última atualização em 2026-12-07 (LIFE-FINAL-CONSOLIDATION-01).
+
+## Consolidação final — 07/12/2026 (LIFE-FINAL-CONSOLIDATION-01)
+
+Duas candidatas locais, sem push nem deploy, sobre a produção `1abb658` (que inclui as
+correções do Codex) unida à linha Connect `ddd2444` (que contém `6fbd5c8`):
+
+- **`claude/final-consolidation-prod-01` — candidata produtiva.** Tem tudo integrado: múltiplas espirometrias, MIR,
+  posição, Connect, Soprana, Central de Privacidade, chat persistente, copiloto e o 1775 como
+  número único. As travas estão congeladas: `activation.AUTHORIZED_UP_TO="simulated"`,
+  `CHANNEL_AUTHORIZED_UP_TO` em `simulated` nos dois canais e `LLM_EXTERNAL_AUTHORIZED_UP_TO="blocked"`.
+  As autorizações experimentais de `a59d809` NÃO entram aqui.
+- **`claude/final-consolidation-homolog-01` — candidata exclusiva de homologação.** É a produtiva mais um único
+  commit que reaplica as etapas aprovadas: `meta_test_number`, `homologation` para Instagram e chat
+  e `homologation_synthetic`. Esse commit nunca vai para `painel-soprolife-v01`.
+- **Alembic:** `m261207fin` é uma revisão vazia de união com pais `t261207spx` (produção) e
+  `p261206plt` (Connect). Nenhum ID foi reescrito. O upgrade foi validado em PostgreSQL descartável
+  a partir da base `s261206prvg`, de cada ponta e do banco vazio.
+- Ficam preservadas as travas de coexistência, privacidade, testadores autorizados, orçamento e pausa.
 
 ## Múltiplas espirometrias do mesmo paciente — 07/12/2026 (LIFE-SPIROMETRY-MULTI-EXAM-01)
 
@@ -33,6 +51,47 @@
   Preserve as revisões já aplicadas e teste no PostgreSQL isolado a partir dos dois caminhos.
 - A reversão operacional usa o código anterior com o schema aditivo preservado.
   Evidências e instruções em `~/Documentos/Relatorios-IA/LIFE_SPIROMETRY_MULTI_EXAM_DEPLOY.md`.
+
+## Encerramento — 06/12/2026 (LIFE-SOPRANA-CLOSURE-01)
+
+Branch local `claude/soprana-closure-01` sobre `caf319f`, sem push nem deploy. A candidata `1a0e745` do Codex ficou intacta.
+
+- **Teste herdado:** a asserção estava desatualizada e não havia falha de segurança. `history_import.py` (importador
+  supervisionado) cita `history_lab` por desenho, recusa prod e não tem importadores. Os dois testes foram ajustados,
+  e o patch de teste para `1a0e745` está em `~/Documentos/Relatorios-IA/`.
+- **Chat persistente:** a caixa do widget é a outbox (`engine.webchat_mailbox`), com itens `sent` e texto cifrado.
+  A ref `web-<24 hex>` é determinística; o `ack` grava `provider_status=delivered`. Não há estado em memória e
+  não houve migration nova (head `p261206plt`).
+- **Homologação configurável:** `app/connect/channel_config.py` lê `M15_CONNECT_INSTAGRAM_*` e
+  `M15_CONNECT_WEBCHAT_*` em modo fail-closed. A configuração fica inerte enquanto `CHANNEL_AUTHORIZED_UP_TO`
+  estiver em `simulated`. `HttpGraphTransport(stage="instagram_homologation")` usa a trava do próprio canal.
+- **Contrato e requisitos do Codex:** `docs/CONNECT_CONTRATO_WEBHOOKS.md` §2a e §4.
+- **Privacidade:** `docs/connect/RASCUNHO_GOVERNANCA_PRIVACIDADE.json` traz só a razão social e o CNPJ oficiais.
+
+## Piloto final — 07/12/2026 (LIFE-SOPRANA-PILOT-FINAL-01)
+
+Branch local `claude/soprana-pilot-final-01` sobre a candidata congelada `1a0e745` (intacta).
+
+- **Adaptadores reais** em `app/connect/meta_channels.py`: `InstagramAdapter` (payload oficial
+  `object=instagram`, `X-Hub-Signature-256`, eco/leitura/anexos, envio `/{IG_ID}/messages`,
+  idempotência por `mid`) e `WebchatAdapter` (sessão HMAC de 12 h, `Origin` autorizado por marca,
+  caixa de saída por sessão consultada pelo widget). Etapas por canal `simulated → homologation →
+  production`; `CHANNEL_AUTHORIZED_UP_TO` = `simulated` nos dois (homologação ≤ 5 testadores).
+- **Rotas:** `/connect/callback/instagram/{ig_id}` (GET verificação, POST eventos; fechadas até a
+  etapa sair de `simulated`), `/connect/callback/webchat/{conta}/{session|messages|inbox}` (POST;
+  `M15_CONNECT_WEBCHAT_WIDGET`, simulado só fora de prod), `/connect/sim/instagram/{ig}/fixture`.
+- **Migração aditiva `p261206plt`** (nova head sobre `s261206prvg`): endereços `igsid`/`session` e
+  `privacy_governance_drafts`.
+- **Anthropic:** etapa `LLM_EXTERNAL_AUTHORIZED_UP_TO = "blocked"` (seguinte: `homologation_synthetic`,
+  só o script, credencial separada `M15_CONNECT_SOPRANA_LLM_HOMOLOG_API_KEY`, teto ≤ 100 000 tokens,
+  relatório `--report`). Guarda de dado pessoal antes de qualquer envio externo; pausa imediata
+  por arquivo (`M15_CONNECT_SOPRANA_LLM_PAUSE_FILE`, botão em Saúde operacional).
+- **Governança:** formulário na Central de Privacidade (`/connect/privacy/governance/draft`). Rascunho
+  NUNCA vale; aprovação admin com nome + referência sobrepõe o JSON. Prazo de retenção sempre finito
+  e estruturado; fiscal/clínico só `reter` e exigem referência legal.
+- **Integrações:** `GET /connect/monitoring` devolve `integrations` (WhatsApp, Instagram, chat,
+  Anthropic, Pix, webhooks), mostradas na Saúde operacional (sem painel novo).
+- **Demo:** widget em `/painel-soprolife/connect-chat-demo.html`; guia `docs/CONNECT_PILOTO_GUIA_DEMO.md`.
 
 ## Soprana operacional — 06/12/2026 (LIFE-SOPRANA-OPERATIONAL-01)
 
@@ -58,7 +117,12 @@ Branch local `claude/soprana-operational-01` a partir da candidata congelada `1e
   aprovação humana (admin, nome e referência) e `M15_CONNECT_PRIVACY_POLICY_PUBLISH=true`.
 - **Contrato de webhooks** para a infraestrutura do Codex: `docs/CONNECT_CONTRATO_WEBHOOKS.md`.
 - **Piloto:** `docs/SOPRANA_PILOTO_CHECKLIST.md` (políticas → API → teste Meta → webhook/templates
-  → 7192 → 1775), com pausa, fallback humano e rollback.
+  → homologação assistida do 1775 → operação gradual), com pausa, fallback humano e rollback.
+- **Número oficial único (LIFE-OFFICIAL-WHATSAPP-FINAL, 07/12/2026):** +55 21 99890-1775 é o
+  único número empresarial do Connect e da Soprana. Piloto 7192 eliminado; etapa
+  `official_homologation_1775` (testadores autorizados, só humano, pausa imediata, fallback no app
+  Business em coexistência) → `production_1775` (operação gradual). Preflight
+  `GET /connect/rc/official-1775`. Nada é registrado/migrado na Meta sem autorização específica.
 
 ## Connect sobre a pesquisa fiscal — 04/12/2026
 
@@ -349,8 +413,8 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   queda após o aceite), revogação, idempotência e concorrência nos dois lados;
   o simulador agora descarta a prova de ausência antiga quando o timeout é sem
   resposta. Status de webhook que chega com o envio no transporte é estacionado
-  sem esperar a trava do portão e reaplicado no `settle` (antes esperava ~15 s). Homologação local 11-A: etapas 0–6 em simulação; 7 (piloto 7192) e
-  8 (produção 1775) continuam bloqueadas.
+  sem esperar a trava do portão e reaplicado no `settle` (antes esperava ~15 s). Homologação local 11-A: etapas 0–6 em simulação; 7 (homologação assistida 1775; antes piloto 7192, eliminado) e
+  8 (operação gradual 1775) continuam bloqueadas.
 - **Monitoramento (RC-01):** `app/connect/monitoring.py` — só agregados por
   marca: disponibilidade (latência do banco), filas (aguardando humano, urgentes,
   mais antiga sem resposta), falhas do outbox (vencido parado, falha, incerto,
@@ -365,7 +429,7 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   `active`/`inbound_only`/`paused` (sem linha = pausado) via
   `POST /connect/rc/channels/{canal}/{conta}` (admin, auditado); cotas
   distribuídas no PostgreSQL; prova de vida da transação de autorização antes do
-  envio (`send_guard.require_send_lock`); preflight `GET /connect/rc/pilot-7192`.
+  envio (`send_guard.require_send_lock`); preflight `GET /connect/rc/official-1775` (era `pilot-7192`).
   Tudo atrás de `M15_CONNECT_RC_CONTROLS` (homologação).
 - **Saúde operacional (RC-02):** seção do Centro de Comando (gestor/admin,
   `js/connect-health.js`) sobre `/connect/monitoring`, que agora inclui modo dos
@@ -404,7 +468,7 @@ completo e histórico por etapa: [SoproLife Connect](SOPROLIFE_CONNECT.md)
   painel); consultas só leitura; ações apenas preparadas e gravadas por confirmação humana; rascunho
   institucional só de conteúdo publicado. Atendimento externo segue restrito. Contrato §3V.
 - **Conhecimento e capacidades (CONNECT-SOPRANA-KNOWLEDGE):** `GET /connect/knowledge/readiness`
-  (gestor) — contas teste/7192/1775 independentes (variáveis próprias, sem liberar etapa), janela única
+  (gestor) — contas teste Meta e oficial 1775 independentes (variáveis próprias, sem liberar etapa), janela única
   de 24 h do histórico da coexistência (`M15_CONNECT_COEXISTENCE_ONBOARDED_AT`, importação segue
   recusada) e mapa de capacidades da Soprana sobre 16 módulos reaproveitando rotas/MCP/papéis
   (clínico/financeiro/fiscal = nunca). Laboratório conversacional acessível pela demo do tailnet

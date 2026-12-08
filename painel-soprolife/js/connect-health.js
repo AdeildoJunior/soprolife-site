@@ -171,7 +171,42 @@
     r.appendChild(cards(rep, state.tenant));
     r.appendChild(el("section", { class: "hl-panel", "aria-label": "Alertas" },
       el("h3", { text: "Alertas" }), alertList(alertsFor(rep, state.tenant), false)));
+    var integ = integrationsPanel(rep);
+    if (integ) r.appendChild(integ);
     r.appendChild(drillPanel());
+  }
+
+  // PILOT-FINAL-01 — situação das integrações (só metadados). Pausa usa as rotas existentes (admin).
+  var STATE_LABEL = { simulado: "simulado", widget_simulado: "simulado", desligado: "desligado", fechado: "fechado",
+    aberto: "aberto", laboratorio: "laboratório", pausado: "PAUSADO", off: "desligado", mock: "simulado", local: "local", external: "externo" };
+  function integrationsPanel(rep) {
+    var list = rep.integrations; if (!list || !list.length) return null;
+    var admin = m15() && m15().can && m15().can("admin");
+    return el("section", { class: "hl-panel hl-integ", "aria-label": "Integrações", "data-hl": "integrations" },
+      el("h3", { text: "Integrações" }),
+      el("ul", { class: "hl-integ-list" }, list.map(function (it) {
+        var budget = it.budget ? el("p", { class: "hl-integ-meta", text: "Orçamento: " + n(it.budget.daily_tokens) + " tokens/dia · " + n(it.budget.monthly_tokens) + " /mês" + (it.budget.monthly_usd ? " · teto US$ " + it.budget.monthly_usd : " · sem teto em US$") }) : null;
+        var models = it.models ? el("p", { class: "hl-integ-meta", text: "Modelos: atendimento " + n(it.models.atendimento) + " · copiloto " + n(it.models.copiloto) }) : null;
+        var pause = it.pause && it.id === "anthropic" && admin ? el("button", { type: "button", class: "hl-run", "data-integ-pause": it.id,
+          text: it.state === "pausado" ? "Retomar IA" : "Pausar IA agora", onclick: function () { pauseAi(it.pause.path); } }) : null;
+        var chanHint = it.pause && it.id !== "anthropic" ? el("p", { class: "hl-integ-meta", text: "Pausa do canal: Connect › conta › modo \"pausado\" (admin)." }) : null;
+        return el("li", { "data-integ": it.id, "data-state": it.state },
+          el("div", { class: "hl-integ-head" }, el("b", { text: it.label }), el("span", { class: "hl-integ-state", text: STATE_LABEL[it.state] || it.state }),
+            el("span", { class: "hl-integ-avail", text: it.available ? "disponível" : "indisponível" })),
+          el("p", { class: "hl-integ-meta", text: "Etapa liberada no código: " + n(it.authorized_up_to) + (it.sequence ? " · sequência: " + it.sequence.join(" → ") : "") }),
+          el("p", { class: "hl-integ-meta", text: "Último evento: " + (it.last_event_at ? new Date(it.last_event_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "—") }),
+          models, budget,
+          it.pending && it.pending.length ? el("details", {}, el("summary", { text: it.pending.length + " pendência(s)" }),
+            el("ul", {}, it.pending.map(function (p) { return el("li", { text: p }); }))) : el("p", { class: "hl-integ-meta", text: "Sem pendências de configuração." }),
+          pause, chanHint);
+      })));
+  }
+  function pauseAi(path) {
+    if (state.busy) return Promise.resolve();
+    state.busy = true;
+    return m15().api(path, { method: "POST", body: "{}" })
+      .then(function () { state.busy = false; return load(); },
+            function () { state.busy = false; announce("Não foi possível alterar a pausa da IA.", "error"); });
   }
 
   function drillPanel() {

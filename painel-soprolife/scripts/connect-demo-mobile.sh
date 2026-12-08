@@ -68,6 +68,7 @@ Type=simple
 WorkingDirectory=$ROOT
 Environment=M15_TEST_PYTHON=$PY
 Environment=CONNECT_DEMO_HTTPS=1
+Environment=CONNECT_DEMO_WEBCHAT_ORIGIN=https://$HOST:$HTTPS_PORT
 ExecStart=/usr/bin/bash $ROOT/painel-soprolife/scripts/connect-unified-demo.sh $STATE
 RuntimeMaxSec=${HOURS}h
 KillSignal=SIGTERM

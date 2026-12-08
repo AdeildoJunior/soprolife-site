@@ -56,7 +56,12 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
   Verificar upgrade a partir da base produtiva e rollback de binário sem
   downgrade de schema, mantendo o HOTFIX-413 nos dois bundles. Use portas e
   contêineres exclusivos, inclusive na demo. A sequência externa é número de
-  teste Meta → 7192 → 1775, com aprovação registrada em cada etapa.
+  teste Meta (quando necessário) → homologação assistida do 1775 → operação gradual 1775, com aprovação registrada em cada etapa.
+- Número oficial ÚNICO do Connect/Soprana: +55 21 99890-1775 (`OFFICIAL_E164`, conferido
+  exatamente). O piloto 7192 foi eliminado (07/12/2026): não recriar etapa, variável nem rota.
+  O 7192 do funil público (`funil/`) é contato comercial, não configuração do Connect.
+  Homologação do 1775 = testadores autorizados (`M15_CONNECT_CLOUD_OFFICIAL_TESTERS`, 1–5),
+  atendimento humano, pausa imediata, fallback no app Business (coexistência).
 - HOTFIX-413 (permanente em toda release): o proxy
   `painel-soprolife/scripts/command-center-local-server.py` aceita multipart de
   até 26 MiB em `POST /laudos/assinatura-externa/enviar` (além de `/laudos` e
@@ -94,7 +99,7 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
   `WRITE_PATHS` com revisão; nunca preparo clínico/financeiro/fiscal/Pix; intérprete LLM só `mock`.
 - `app/connect/copilot.py` — copiloto interno (§3V): só rotas existentes com a credencial do usuário;
   nunca escreve (preparo + confirmação humana); nada de ferramenta para financeiro/fiscal/clínico/Pix de escrita.
-- `app/connect/knowledge_map.py` — contas teste/7192/1775, janela de 24 h do histórico e mapa de
+- `app/connect/knowledge_map.py` — contas teste Meta e oficial 1775, janela de 24 h do histórico e mapa de
   capacidades (§3U). Toda capacidade nova reaproveita rota existente; clínico/financeiro/fiscal = `nunca`.
 
 ## Regra permanente de testes e economia (CONNECT-CONSOLIDATION-FINAL)
@@ -222,8 +227,8 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - Funil/CRM: `funnel_bridge.py` chama `services.whatsapp.process` com a
   MESMA chave de evento do receptor — não reimplementar o funil nem tocar o
   receptor. Só com `M15_CONNECT_FUNNEL_BRIDGE=true` e mesmo número.
-- Ativação: `activation.AUTHORIZED_UP_TO = "simulated"`. Avançar (número de
-  teste Meta → piloto 7192 → produção 1775) exige etapa própria revisada;
+- Ativação: `activation.AUTHORIZED_UP_TO = "simulated"`. Avançar (teste Meta (quando necessário) →
+  homologação assistida do 1775 → operação gradual 1775) exige etapa própria revisada;
   o adaptador recusa transporte não simulado e número fora da faixa fictícia.
 - Simulação: `/sim/cloud/{pnid}/webhook`, `/sim/cloud/statuses`,
   `/sim/cloud/faults` (admin). Segredos da simulação DERIVADOS do
@@ -380,10 +385,33 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - Consumo por finalidade grava `provedor:finalidade` (String(20)); `usage_summary` mantém `providers` agregado (compatível).
 - Ação de trilha nova exige entrada em `store.py` (allowlist) — senão `connect_trail_action_not_allowed`.
 - `audit_logs` não é truncado entre testes PG: contar por diferença.
-- Head do Alembic: `s261206prvg`. Os testes de head foram atualizados; ao integrar outra migração, criar revisão de união.
+- Head do Alembic: `m261207fin` (união vazia de `t261207spx` + `p261206plt`, FINAL-CONSOLIDATION-01). Ao integrar outra migração, criar revisão de união e repinar os testes de head.
 - Privacidade: fiscal/clínico protegidos no código (o JSON não muda isso); nunca preencher base legal, prazo,
   responsável ou fornecedor "aprovado" sem decisão humana.
 - Teste de navegador da missão: `scripts/test-soprana-operational-browser.cjs` (demo unificada ao vivo).
+
+## Piloto final (PILOT-FINAL-01)
+- Instagram e chat do site têm adaptador REAL em `app/connect/meta_channels.py`; etapa por canal em
+  `CHANNEL_AUTHORIZED_UP_TO` (hoje `simulated`). Avançar = etapa de código revisada, nunca variável.
+- IGSID fictício nas fixtures: `9000000xxxxxx`; IG_IDs `178400000000001x1`. Sessão do widget `ws-<24 hex>`.
+- Endereço de resposta aceita `igsid`/`session` só depois da migração `p261206plt` (CHECK do banco).
+- Widget: POST em `session|messages|inbox` (GET da mesma origem não manda `Origin`). O proxy local
+  repassa só `Origin` e `X-Connect-Session` além da lista antiga; ele BLOQUEIA `PUT` (use POST).
+- Arquivo estático do painel exige sessão: a página do widget de teste abre depois do login.
+- IA externa: `LLM_EXTERNAL_AUTHORIZED_UP_TO` (hoje `blocked`); guarda de dado pessoal em
+  `AnthropicProvider.complete`; pausa por arquivo `M15_CONNECT_SOPRANA_LLM_PAUSE_FILE`.
+- Governança: rascunho em `privacy_governance_drafts` nunca vale; `effective_governance(db)` usa a
+  última revisão APROVADA sobre o JSON. Prazo de retenção sempre estruturado e finito.
+
+## Encerramento (CLOSURE-01)
+- A caixa do chat do site NÃO tem estado em memória. Ela é lida por `engine.webchat_mailbox` a partir de
+  `connect_outbox` (`sent`), e `WebchatAdapter.send` só devolve a ref determinística `ref_for(chave)`.
+  Quem precisar mexer na caixa mexe na outbox, não no adaptador.
+- O `ack` do widget move `provider_status` para `delivered`, sem regredir. Ack de outra sessão ou marca é ignorado.
+- Homologação de Instagram/chat: `channel_config.py` (m15.env). Construtor e transporte recusam enquanto
+  `CHANNEL_AUTHORIZED_UP_TO` estiver em `simulated`. Avançar continua sendo etapa de código revisada.
+- `history_import.py` é o único módulo além de `history_lab.py` que cita o laboratório. Os testes proíbem que
+  outro módulo o importe.
 
 ## Relatório de entrega (regra permanente)
 - Salve o relatório vigente em `~/Documentos/Relatorios-IA/` no arquivo
@@ -420,3 +448,10 @@ vigente em `docs/SOPROLIFE_CONNECT.md`.
 - Integração com produção fiscal: só depois do `connect-production-sync` do Codex; ver
   `docs/CONNECT_PRIVACY_HOMOLOGACAO.md` §4. Modelos de NFS-e/Pix = `purpose: atendimento`.
 
+
+## Candidatas finais (LIFE-FINAL-CONSOLIDATION-01)
+- Produtiva: `claude/final-consolidation-prod-01`, com as travas congeladas (`simulated`/`simulated`/`blocked`).
+  Somente esta linha segue para `painel-soprolife-v01`.
+- Homologação: `claude/final-consolidation-homolog-01` = produtiva + 1 commit de travas. Esse commit nunca
+  vai para produção. Para trocar de etapa, edite esse commit e mantenha a produtiva intocada.
+- Os testes da produtiva afirmam o build congelado. Os testes da homologação afirmam as etapas aprovadas.

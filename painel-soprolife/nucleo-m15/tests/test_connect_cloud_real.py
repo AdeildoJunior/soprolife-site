@@ -414,3 +414,5 @@ def test_bsuid_crm_reference_is_opaque_and_needs_a_human():
 def test_direct_network_transport_requires_authorized_stage():
     with pytest.raises(ActivationRefused):
         HttpGraphTransport()
+    with pytest.raises(ActivationRefused):                   # homologação assistida do 1775 continua fechada
+        HttpGraphTransport(stage="official_homologation_1775")

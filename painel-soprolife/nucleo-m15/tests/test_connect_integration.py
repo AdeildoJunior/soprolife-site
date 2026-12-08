@@ -254,7 +254,10 @@ def test_history_lab_never_reaches_knowledge_or_migrations():
         if path.name == "history_lab.py":
             continue
         text = path.read_text(encoding="utf-8")
-        if re.search(r"history_lab|connect_lab_", text):
+        if path.name == "history_import.py":          # importador supervisionado: recusa prod, sem importadores
+            continue
+        if re.search(r"history_lab|connect_lab_|connect\.history_import|from \.history_import|import history_import",
+                     text):
             users.append(str(path.relative_to(APP)))
     assert users == []
     versions = Path(__file__).resolve().parents[1] / "alembic" / "versions"
@@ -271,7 +274,7 @@ def test_history_lab_and_real_transport_stay_off(monkeypatch):
     from app.connect.graph_http import HttpGraphTransport
     assert AUTHORIZED_UP_TO == "simulated"
     with pytest.raises(ActivationRefused):
-        HttpGraphTransport()                                 # rede real exige etapa autorizada
+        HttpGraphTransport(stage="official_homologation_1775")      # rede real exige etapa autorizada
     s = get_settings()
     assert s.connect_soprana_kb_source == "fixture"          # base publicada só com flag
     monkeypatch.setattr(s, "env", "prod")

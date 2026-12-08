@@ -75,7 +75,11 @@ export M15_ENV=dev M15_CONNECT_ENABLED=true M15_CONNECT_CONTENT_KEY_ACTIVE=v1 \
        M15_CONNECT_PIX_LAB=true M15_PIX_LAB_DATABASE_URL="$PIX_URL" M15_PIX_LAB_WORKERS=true \
        M15_CONNECT_RC_CONTROLS=true \
        M15_CONNECT_INBOX_PREVIEW=true M15_CONNECT_SOPRANA_AUTONOMY=true \
-       M15_CONNECT_PRIVACY_ONBOARDING=true M15_CONNECT_SOPRANA_COPILOT_INTERPRETER=mock
+       M15_CONNECT_PRIVACY_ONBOARDING=true M15_CONNECT_SOPRANA_COPILOT_INTERPRETER=mock \
+       M15_CONNECT_WEBCHAT_WIDGET=true M15_CONNECT_SOPRANA_LLM_PAUSE_FILE="$WORK/soprana-llm.PAUSADO" \
+       M15_CONNECT_WEBCHAT_DEMO_ORIGINS="http://127.0.0.1:$PANEL_PORT,http://localhost:$PANEL_PORT${CONNECT_DEMO_WEBCHAT_ORIGIN:+,$CONNECT_DEMO_WEBCHAT_ORIGIN}"
+# PILOT-FINAL-01 — Instagram e chat do site pelos adaptadores REAIS (transporte simulado): o
+# chat do site abre em /painel-soprolife/connect-chat-demo.html; a IA tem pausa imediata (arquivo).
 # SOPRANA-OPERATIONAL-01 — copiloto com intérprete mock (consumo por finalidade visível; nada externo).
 # CONNECT-PRIVACY-03 — primeiro atendimento com privacidade ligado na demo (simulação; recusado em prod).
 # CONNECT-UX-FINAL — prévia da fila LIGADA só na demo sintética (em produção é decisão do controlador).
@@ -122,7 +126,10 @@ cat <<EOF
 SoproLife Connect — demonstração UNIFICADA, LOCAL e SINTÉTICA
   Painel:     http://127.0.0.1:$PANEL_PORT/painel-soprolife/   (Connect · Soprana Intelligence)
   Comercial:  http://127.0.0.1:$COMMERCIAL_PORT/   (API 07-A; exige token de operador)
-  Canais:     WhatsApp (simulado), Instagram Direct e chat dos sites (laboratório 08-B)
+  Canais:     WhatsApp (simulado), Instagram Direct e chat dos sites (adaptadores reais, transporte simulado)
+  Chat site:  http://127.0.0.1:$PANEL_PORT/painel-soprolife/connect-chat-demo.html   (widget de teste)
+  Integrações: Connect · Saúde operacional › Integrações (estado, pendências, pausa da IA)
+  Governança: Connect · Privacidade › Decisões institucionais (rascunho + aprovação humana)
   Soprana:    base publicada + redação assistida (provedor mock; nada externo)
   Pix (lab):  Connect · Pix · laboratório — exceções, aprovação por outra pessoa, workers pausados (PSP simulado, NÃO PAGÁVEL)
   Saúde:      Connect · Saúde operacional — estado real, alertas com runbook e ensaio de alertas SIMULADOS (gestor/admin)

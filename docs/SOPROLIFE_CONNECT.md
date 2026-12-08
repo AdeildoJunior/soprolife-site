@@ -314,7 +314,8 @@ alimenta o funil (ele identifica por telefone). Falha na ponte devolve 503
 para a Meta reentregar; o Connect absorve a duplicata.
 
 **Ativação** (`app/connect/activation.py`): ordem fixa `simulated` →
-`meta_test_number` → `pilot_business_7192` → `production_1775`, com
+`meta_test_number` → `official_homologation_1775` → `production_1775` (o piloto 7192 foi
+eliminado em 07/12/2026; o 1775 é o único número empresarial), com
 pré-requisitos por etapa. Este build autoriza só `simulated`
 (`M15_CONNECT_WHATSAPP_CLOUD_STAGE` com outra etapa ⇒ 503 no Connect inteiro);
 o adaptador recusa transporte que não seja o simulado e número de exibição
@@ -809,9 +810,9 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
 ## 3U. Conhecimento, contas e capacidades da Soprana (CONNECT-SOPRANA-KNOWLEDGE)
 
 - `app/connect/knowledge_map.py` + `GET /connect/knowledge/readiness` (gestor; só códigos/booleanos):
-  - **Transição de contas**: teste Meta, 7192 e 1775 com variáveis próprias
-    (`M15_CONNECT_CLOUD_TEST_*`, `..._PILOT_*`, `..._PROD_*`); exige WABA, `phone_number_id` e número
-    exibido distintos (a WABA de teste da Meta pode coincidir), sufixos 7192/1775 conferidos. A etapa
+  - **Transição de contas**: teste Meta e oficial 1775 com variáveis próprias
+    (`M15_CONNECT_CLOUD_TEST_*`, `..._PROD_*` + `..._OFFICIAL_TESTERS`); exige WABA, `phone_number_id` e número
+    exibido distintos (a WABA de teste da Meta pode coincidir), número oficial `5521998901775` conferido exatamente. A etapa
     ativa segue em `M15_CONNECT_WHATSAPP_CLOUD_STAGE`; `AUTHORIZED_UP_TO` continua `simulated`.
   - **Janela do histórico**: `M15_CONNECT_COEXISTENCE_ONBOARDED_AT` abre a janela única de 24 h
     (estados `not_onboarded/open/closing(≤6 h)/expired/requested`); `ready_to_request` só sem bloqueios —
@@ -935,7 +936,7 @@ base arquivada, trava editorial e reserva atômica — não foram repetidos).
   migrations, fail-closed, backup e restauração ensaiados no PostgreSQL efêmero),
   1 (núcleo comum), 2 (widget 320/1024 px), 3 (Direct simulado), 4 (WhatsApp
   simulado e Cloud simulada; nenhum número Meta), 5 (Soprana), 6 (CRM e agenda).
-  Etapas 7 (piloto 7192) e 8 (produção 1775) exigem conta real e aprovação
+  Etapas 7 (homologação assistida 1775) e 8 (operação gradual 1775) exigem conta real e aprovação
   formal: continuam bloqueadas.
 
 ## 3N. Painel operacional Pix de laboratório (CONNECT-INTEGRATION-03)
@@ -1082,7 +1083,7 @@ Login) e App Review; sem grupo; pedidos inativos >30 dias somem da API.
   checklist de ativação/rollback (§3E).
 - **CONNECT-03-C** rota pública do webhook + liberação de `meta_test_number`,
   após perfil completo, verificação, app publicado e revisão humana; depois
-  piloto 7192 (coexistência) e produção 1775.
+  homologação assistida do 1775 (coexistência) e operação gradual 1775.
 - **CONNECT-04** Soprana com LLM sob a mesma guarda; sem dado pessoal no prompt
   (o registro de provedores da 05-A é o ponto de entrada; hoje desligado).
 - **CONNECT-05-A** (feito, antecipado): Soprana Intelligence — base versionada,

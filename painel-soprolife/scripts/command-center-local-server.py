@@ -71,6 +71,10 @@ _M15_FORWARD_HEADERS = {
     "accept": "Accept",
     # M21 — cabeçalho anti-CSRF da sessão de navegador. Vai junto do cookie.
     "x-csrf-token": "X-CSRF-Token",
+    # PILOT-FINAL-01 — widget do chat do site (demo): token de sessão do widget e a origem,
+    # que a API confere contra a lista de origens da marca. Nenhum outro cabeçalho novo.
+    "x-connect-session": "X-Connect-Session",
+    "origin": "Origin",
 }
 
 # M21 — sessão persistente. O cookie precisa atravessar este proxy nos dois

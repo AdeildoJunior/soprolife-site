@@ -1,4 +1,4 @@
-"""Configuração segregada do número de teste Meta e do piloto 7192.
+"""Configuração segregada do número de teste Meta e do número oficial 1775.
 
 Tudo vem de `m15.env` (fora do Git), nunca de argv, banco, log ou tela:
 
@@ -12,6 +12,14 @@ Tudo vem de `m15.env` (fora do Git), nunca de argv, banco, log ou tela:
     M15_CONNECT_CLOUD_VERIFY_TOKEN=<token de verificação do webhook>
     M15_CONNECT_CLOUD_ACCESS_TOKEN=<token de usuário do sistema>
     M15_CONNECT_CLOUD_TEST_RECIPIENTS=<até 5 telefones E.164 ou BSUIDs, vírgula>
+
+Homologação assistida do número oficial (mesma conta da operação gradual):
+
+    M15_CONNECT_WHATSAPP_CLOUD_STAGE=official_homologation_1775
+    M15_CONNECT_CLOUD_PROD_WABA_ID=<dígitos>
+    M15_CONNECT_CLOUD_PROD_PHONE_NUMBER_ID=<dígitos>
+    M15_CONNECT_CLOUD_PROD_DISPLAY_PHONE=5521998901775   # exatamente este
+    M15_CONNECT_CLOUD_OFFICIAL_TESTERS=<1 a 5 testadores autorizados, vírgula>
 
 Regras:
 
@@ -32,7 +40,9 @@ from .cloud_api import BSUID, E164, MAX_TEST_RECIPIENTS
 
 _DIGITS = re.compile(r"^[0-9]{5,40}$")
 TEST_STAGE = "meta_test_number"
-PILOT_STAGE = "pilot_business_7192"
+OFFICIAL_STAGE = "official_homologation_1775"
+# Único número empresarial do Connect (decisão de 07/12/2026). O 7192 não é etapa.
+OFFICIAL_E164 = "5521998901775"
 
 
 class CloudConfigError(Exception):
@@ -77,22 +87,21 @@ def cloud_test_config(settings) -> CloudTestConfig:
     return _number_config(settings, TEST_STAGE)
 
 
-def pilot_config(settings) -> CloudTestConfig:
-    return _number_config(settings, PILOT_STAGE)
+def official_config(settings) -> CloudTestConfig:
+    return _number_config(settings, OFFICIAL_STAGE)
 
 
 def _number_config(s, stage) -> CloudTestConfig:
     app_secret, verify, token = (_secret(s.connect_cloud_app_secret), _secret(s.connect_cloud_verify_token),
                                  _secret(s.connect_cloud_access_token))
-    pilot = stage == PILOT_STAGE
-    if pilot:
-        ids = (s.connect_cloud_pilot_waba_id, s.connect_cloud_pilot_phone_number_id,
-               _secret(s.connect_cloud_pilot_display_phone))
-        if ids[2] and not ids[2].endswith("7192"):
-            raise CloudConfigError("cloud_pilot_number_mismatch")
+    if stage == OFFICIAL_STAGE:
+        ids = (s.connect_cloud_prod_waba_id, s.connect_cloud_prod_phone_number_id,
+               _secret(s.connect_cloud_prod_display_phone))
+        if ids[2] and ids[2].lstrip("+") != OFFICIAL_E164:
+            raise CloudConfigError("cloud_official_number_mismatch")
         if ids[1] and ids[1] == s.connect_cloud_test_phone_number_id:
-            raise CloudConfigError("cloud_pilot_number_not_independent")
-        tenant, recipients = "soprolife", s.connect_cloud_pilot_recipients
+            raise CloudConfigError("cloud_official_number_not_independent")
+        tenant, recipients = "soprolife", s.connect_cloud_official_testers
     else:
         ids = (s.connect_cloud_test_waba_id, s.connect_cloud_test_phone_number_id, s.connect_cloud_test_display_phone)
         tenant, recipients = s.connect_cloud_test_tenant, s.connect_cloud_test_recipients
@@ -144,11 +153,11 @@ def build_cloud_real(settings, identity_key: bytes, *, clock=None, transport=Non
     from .cloud_api import CloudApiAdapter, CloudNumber
     from .graph_http import HttpGraphTransport
     stage = settings.connect_whatsapp_cloud_stage
-    if stage not in (TEST_STAGE, PILOT_STAGE):
+    if stage not in (TEST_STAGE, OFFICIAL_STAGE):
         raise CloudConfigError("cloud_transport_stage_mismatch")
     assert_stage(stage, env=settings.env)
     cfg = _number_config(settings, stage)
-    if stage == PILOT_STAGE:
+    if stage == OFFICIAL_STAGE:
         from .funnel_bridge import bridge_ready
         reason = bridge_ready(settings, cfg.waba_id, cfg.phone_number_id, cfg.tenant)
         if reason:
