@@ -1137,6 +1137,7 @@ ReportCorrectionReason = Literal[
 # coisa. Precisa ficar igual a `services/exam_closure.CLOSURE_REASONS` — há
 # teste que falha se as duas listas divergirem.
 ExamClosureReason = Literal[
+    "laudado_externamente",
     "laudo_externo_ja_entregue",
     "laudo_externo_e_teste_do_fluxo",
     "duplicidade_operacional",

@@ -35,6 +35,7 @@ from ..models import SpirometryExam
 # viraria, em três meses, vinte grafias da mesma coisa e nenhuma consulta
 # possível. A observação é onde o caso concreto é descrito.
 CLOSURE_REASONS: dict[str, str] = {
+    "laudado_externamente": "Laudado externamente",
     "laudo_externo_ja_entregue": (
         "Laudo externo já entregue — histórico anterior à operação na "
         "plataforma"
@@ -57,6 +58,7 @@ CLOSURE_REASONS: dict[str, str] = {
 
 # Rótulo curto para chip/lista, quando a frase inteira não cabe.
 CLOSURE_SHORT_LABELS: dict[str, str] = {
+    "laudado_externamente": "Laudado externamente",
     "laudo_externo_ja_entregue": "Laudo externo já entregue",
     "laudo_externo_e_teste_do_fluxo": "Histórico — teste após entrega externa",
     "duplicidade_operacional": "Duplicidade operacional",
