@@ -23,8 +23,11 @@ DPS_ID_PATTERN = re.compile(r"^DPS[0-9]{7}(1[0-9]{14}|2[0-9A-Z]{14})[0-9]{20}$")
 # This is the "chave de acesso" — the value of the ``Id`` attribute on
 # ``infNFSe`` in the NFS-e XML the API returns for a successful ``POST /nfse``
 # (manual dos contribuintes, §1.3.2.a: "...ou o arquivo XML da NFS-e gerada").
-NFSE_ACCESS_KEY_PATTERN = re.compile(r"^NFS[0-9]{9}[0-9A-Z]{14}[0-9]{27}$")
-_NFSE_ACCESS_KEY_SCAN_PATTERN = re.compile(rb"NFS[0-9]{9}[0-9A-Z]{14}[0-9]{27}")
+# NT 009 v1.02 replaces the nine-digit random component with the five-digit
+# DPS series and four alphanumeric characters. Legacy numeric keys still match.
+NFSE_ACCESS_KEY_BODY = r"[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]"
+NFSE_ACCESS_KEY_PATTERN = re.compile(rf"^NFS{NFSE_ACCESS_KEY_BODY}$")
+_NFSE_ACCESS_KEY_SCAN_PATTERN = re.compile(("NFS" + NFSE_ACCESS_KEY_BODY).encode("ascii"))
 # M52.1 — the SAME key without the literal ``NFS`` prefix: 50 characters.
 #
 # This is not a variant we invented: it is the form the live restricted API
@@ -38,7 +41,7 @@ _NFSE_ACCESS_KEY_SCAN_PATTERN = re.compile(rb"NFS[0-9]{9}[0-9A-Z]{14}[0-9]{27}")
 # Treating them as if they had to be string-equal is exactly what made the
 # codebase unable to read a successful response (see
 # ``normalize_nfse_access_key`` and ``nfse_access_keys_match``).
-NFSE_ACCESS_KEY_BARE_PATTERN = re.compile(r"^[0-9]{9}[0-9A-Z]{14}[0-9]{27}$")
+NFSE_ACCESS_KEY_BARE_PATTERN = re.compile(rf"^{NFSE_ACCESS_KEY_BODY}$")
 NFSE_ACCESS_KEY_PREFIX = "NFS"
 NFSE_XML_NS = "http://www.sped.fazenda.gov.br/nfse"
 

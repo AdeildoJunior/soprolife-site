@@ -920,7 +920,7 @@ def test_manual_xml_after_rejection_preserves_attempts_and_receipt(worker, clien
     info = dps.find("n:infDPS", ns)
     info.set("Id", info.get("Id")[:-1]+"8")
     root = etree.Element(tag("NFSe"), nsmap={None: ns["n"]})
-    note = etree.SubElement(root, tag("infNFSe"), Id=ACCESS_KEY)
+    note = etree.SubElement(root, tag("infNFSe"), Id=ACCESS_KEY[:-5]+"X7Q9"+ACCESS_KEY[-1])
     etree.SubElement(note, tag("cStat")).text = "100"
     issuer = etree.SubElement(etree.SubElement(note, tag("emit")), tag("CNPJ"))
     issuer.text = nfse_documents.xml_text(info, "prest/CNPJ")

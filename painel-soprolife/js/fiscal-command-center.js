@@ -439,7 +439,7 @@
     const label = Object.hasOwn(labels, note.situacao) ? labels[note.situacao] : "A conferir";
     const observation = PORTAL_OBSERVATIONS[note.observacao_portal];
     const comparison = PORTAL_COMPARISONS[note.comparacao_portal];
-    const official = /^https:\/\/www\.nfse\.gov\.br\/ConsultaPublica\/\?tpc=1&chave=[0-9]{9}[0-9A-Z]{14}[0-9]{27}$/.test(note.consulta);
+    const official = /^https:\/\/www\.nfse\.gov\.br\/ConsultaPublica\/\?tpc=1&chave=[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]$/.test(note.consulta);
     return `<article class="fiscal-note" id="fiscal-note" aria-labelledby="fiscal-note-title">
       <header class="fiscal-note-header">
         <div>

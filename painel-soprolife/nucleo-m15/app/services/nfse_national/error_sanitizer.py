@@ -23,6 +23,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .identifiers import NFSE_ACCESS_KEY_BODY
 from .wire import SefinValidationError
 
 # A hostile or malfunctioning provider could return an arbitrarily long

@@ -30,7 +30,9 @@
   tomador, competência, local, código do serviço e valor. O vínculo usa o
   mesmo documento e a preparação ligada à receita. A tentativa rejeitada e
   a consulta permanecem no histórico. A operação é local e usa zero POSTs
-  fiscais.
+  fiscais. Chaves fiscais com série da DPS e quatro caracteres alfanuméricos
+  no código aleatório seguem a NT 009 v1.02 e também podem ser conciliadas.
+  A consulta oficial de documentos 1.02 usa a rota SEFIN v2.
 
 ## Consolidação final — 07/12/2026 (LIFE-FINAL-CONSOLIDATION-01)
 
