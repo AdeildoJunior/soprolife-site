@@ -1168,3 +1168,50 @@ def test_external_report_stages_and_original_bytes(client, auth):
     delivered = client.post(f"{path}/entrega", headers=admin, json={"confirmado": True})
     assert delivered.status_code == 200
     assert delivered.json()["entregue_em"]
+
+
+def test_online_destination_keeps_technical_pdf_and_uses_external_queue(client, auth, db):
+    _, exam = _criar_exame(client, auth, nome="Paciente Sintético Destino Online")
+    exam_code = exam["public_code"]
+    path = f"/api/v1/laudos/exames/{exam_code}/laudo-externo"
+    pending_path = "/api/v1/laudos/exames/encerrados?somente_externos_pendentes=true"
+    operational = auth("operacional")
+    admin = auth("admin")
+    pdf = _minimal_pdf()
+    payload = {"fornecedor": "Fornecedor Teste", "motivo": "Prazo urgente."}
+
+    def upload_technical(data):
+        return client.post(f"{path}/pdf-tecnico", data=payload, headers=operational,
+                           files={"file": ("exame.pdf", data, "application/pdf")})
+
+    assert upload_technical(b"invalid").status_code == 422
+    assert client.get(pending_path, headers=operational).json()["itens"] == []
+    referred = upload_technical(pdf)
+    assert referred.status_code == 201, referred.text
+    assert referred.json()["exam_code"] == exam_code
+    assert referred.json()["tem_pdf_tecnico"]
+    assert upload_technical(pdf).status_code == 201
+    assert upload_technical(_minimal_pdf(2)).status_code == 409
+
+    queued = client.get(pending_path, headers=operational).json()["itens"]
+    assert [item["exam_code"] for item in queued] == [exam_code]
+    assert queued[0]["laudos"] == []
+    assert queued[0]["encerramento"]["motivo"] == "encaminhado_laudo_externo"
+    technical = client.get(f"{path}/pdf-tecnico", headers=operational)
+    assert technical.content == pdf
+    assert technical.headers["cache-control"] == "private, no-store"
+    assert client.get(f"{path}/pdf-tecnico").status_code == 401
+
+    assert client.post(f"{path}/concluir", headers=operational, json={
+        "medico": "Médico Teste", "concluido_em": "2026-07-15T12:30:00-03:00",
+    }).status_code == 200
+    assert len(client.get(pending_path, headers=operational).json()["itens"]) == 1
+    signed_pdf = {"file": ("laudo.pdf", _minimal_pdf(2), "application/pdf")}
+    form = {"autenticidade_conferida": "true"}
+    assert client.post(f"{path}/pdf", data=form, files=signed_pdf, headers=operational).status_code == 403
+    attached = client.post(f"{path}/pdf", data=form, files=signed_pdf, headers=admin)
+    assert attached.status_code == 200
+    assert attached.json()["entregue_em"] is None
+    assert client.get(pending_path, headers=operational).json()["itens"] == []
+    assert client.get(f"{path}/pdf-tecnico", headers=operational).content == pdf
+    assert db.scalar(select(ReportDocument).where(ReportDocument.spirometry_exam_id == exam["id"])) is None

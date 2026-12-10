@@ -1799,6 +1799,7 @@ def set_requesting_physician(
 
 @router.get("/exames/encerrados")
 def list_closed_exams(
+    somente_externos_pendentes: bool = False,
     db: Session = Depends(get_db),
     _operator: User = Depends(require_role(ROLE_OPERACIONAL)),
 ):
@@ -1817,13 +1818,22 @@ def list_closed_exams(
     """
 
     _require_reports_enabled()
-    exams = db.execute(
+    statement = (
         select(SpirometryExam, Person)
         .join(Person, Person.id == SpirometryExam.person_id)
         .where(SpirometryExam.encerramento_motivo.is_not(None))
-        .order_by(SpirometryExam.encerrado_em.desc())
-        .limit(300)
-    ).all()
+    )
+    if somente_externos_pendentes:
+        statement = statement.where(
+            SpirometryExam.encerramento_motivo.in_(_EXTERNAL_CLOSURES),
+            exists(select(ExternalSpirometryReport.exam_id).where(
+                ExternalSpirometryReport.exam_id == SpirometryExam.id,
+                ExternalSpirometryReport.attached_at.is_(None),
+            )),
+        ).order_by(SpirometryExam.encerrado_em, SpirometryExam.id)
+    else:
+        statement = statement.order_by(SpirometryExam.encerrado_em.desc()).limit(300)
+    exams = db.execute(statement).all()
     documentos: dict[str, list[ReportDocument]] = {}
     externos = {}
     if exams:
@@ -2013,6 +2023,7 @@ def _external_report_data(row):
         "concluido_em": iso(row.completed_at),
         "anexado_em": iso(row.attached_at),
         "entregue_em": iso(row.delivered_at),
+        "tem_pdf_tecnico": row.technical_pdf_sha256 is not None,
     }
 
 
@@ -2022,13 +2033,19 @@ def refer_external_report(
     db: Session = Depends(get_db), operator: User = Depends(require_role(ROLE_OPERACIONAL)),
 ):
     exam = _external_exam(db, exam_code)
-    provider, reason = payload.fornecedor.strip(), payload.motivo.strip()
+    row = _record_external_referral(db, exam, payload.fornecedor, payload.motivo, request, operator)
+    db.commit()
+    return _external_report_data(row)
+
+
+def _record_external_referral(db, exam, fornecedor, motivo, request, operator):
+    provider, reason = fornecedor.strip(), motivo.strip()
     if not provider or not reason or contains_pii_like(reason) or contains_clinical_info(reason):
         raise ReportDomainError(422, "encaminhamento_invalido", "Informe fornecedor e motivo administrativo.")
     row = db.get(ExternalSpirometryReport, exam.id)
     if row is not None:
         if exam.encerramento_motivo in _EXTERNAL_CLOSURES and (row.provider, row.reason) == (provider, reason):
-            return _external_report_data(row)
+            return row
         raise ReportDomainError(409, "laudo_externo_existente", "Já existe encaminhamento registrado.")
     if exam.encerramento_motivo is None:
         close_exam(db, exam=exam, motivo="encaminhado_laudo_externo", observacao=reason, user_id=operator.id)
@@ -2039,8 +2056,57 @@ def refer_external_report(
                                   recorded_at=datetime.now(timezone.utc), recorded_by=operator.id)
     db.add(row)
     _external_event(db, exam, operator, request, "laudo_externo_encaminhamento_registrado")
+    return row
+
+
+@router.post("/exames/{exam_code}/laudo-externo/pdf-tecnico", status_code=201)
+async def refer_with_external_technical_pdf(
+    exam_code: str, request: Request, file: UploadFile = File(...),
+    fornecedor: str = Form(min_length=1, max_length=120),
+    motivo: str = Form(min_length=1, max_length=200),
+    db: Session = Depends(get_db), operator: User = Depends(require_role(ROLE_OPERACIONAL)),
+):
+    _require_reports_enabled()
+    limit = get_settings().reports_max_upload_bytes
+    raw = await _read_upload_bounded(file, max_size_bytes=limit)
+    try:
+        validated = validate_pdf_bytes(raw, max_size_bytes=limit, declared_content_type=file.content_type)
+    except InvalidPdfError as exc:
+        raise ReportDomainError(422, exc.codigo, exc.mensagem) from None
+    exam = _external_exam(db, exam_code)
+    if db.scalar(select(exists().where(ReportDocument.spirometry_exam_id == exam.id))):
+        raise ReportDomainError(409, "exame_com_laudo_interno",
+                                "O exame já tem laudo interno. Confira o encaminhamento no acompanhamento operacional.")
+    row = _record_external_referral(db, exam, fornecedor, motivo, request, operator)
+    if row.technical_pdf_sha256 is None:
+        row.technical_pdf = raw
+        row.technical_pdf_sha256 = validated.sha256
+        _external_event(db, exam, operator, request, "laudo_externo_pdf_tecnico_anexado")
+    elif row.technical_pdf_sha256 != validated.sha256:
+        raise ReportDomainError(409, "laudo_externo_pdf_tecnico_existente", "Já existe um PDF técnico vinculado.")
     db.commit()
-    return _external_report_data(row)
+    return {"exam_code": exam.public_code, **_external_report_data(row)}
+
+
+@router.get("/exames/{exam_code}/laudo-externo/pdf-tecnico")
+def get_external_technical_pdf(
+    exam_code: str, request: Request,
+    db: Session = Depends(get_db), operator: User = Depends(require_role(ROLE_OPERACIONAL)),
+):
+    _require_reports_enabled()
+    exam = _exam_by_code_or_404(db, exam_code)
+    row = db.get(ExternalSpirometryReport, exam.id)
+    if row is None or row.technical_pdf_sha256 is None:
+        raise ReportDomainError(404, "laudo_externo_sem_pdf_tecnico", "O PDF técnico ainda não foi anexado.")
+    raw = row.technical_pdf
+    if raw is None or hashlib.sha256(raw).hexdigest() != row.technical_pdf_sha256:
+        raise ReportDomainError(409, "laudo_externo_pdf_inconsistente", "Falha de integridade do PDF.")
+    _external_event(db, exam, operator, request, "laudo_externo_pdf_tecnico_baixado")
+    db.commit()
+    return Response(raw, media_type="application/pdf", headers={
+        "Content-Disposition": content_disposition(f"{exam.public_code}-exame-tecnico.pdf", disposition="attachment"),
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("/exames/{exam_code}/laudo-externo/concluir")
@@ -2373,6 +2439,11 @@ async def upload_report_document(
         )
     except InvalidPdfError as exc:
         raise ReportDomainError(422, exc.codigo, exc.mensagem) from None
+
+    exam = db.scalars(select(SpirometryExam).where(SpirometryExam.id == exam.id)
+                      .with_for_update().execution_options(populate_existing=True)).one()
+    if exam.encerramento_motivo in _EXTERNAL_CLOSURES:
+        raise ReportDomainError(409, "exame_laudo_externo", "O exame já está no fluxo de laudo externo.")
 
     with report_publication_transaction(db) as publication:
         document = ReportDocument(

@@ -3731,3 +3731,18 @@ details.report-admin-shell[open] { padding-bottom: 14px; }
      `readableError` devolve só `message` e `code`. */
   overflow-wrap: break-word;
 }
+
+
+.report-external-referral-fields:not([hidden]) {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.report-external-referral-fields legend {
+  padding: 0 4px;
+  font-weight: 700;
+}

@@ -581,6 +581,19 @@ class ProxyM15Tests(unittest.TestCase):
             server._M15_MAX_REQUEST_BODY,
         )
 
+    def test_laudo_online_pdf_tecnico_tem_upload_e_download_privados(self):
+        path = "/painel-soprolife/api/m15/laudos/exames/ESP-000001/laudo-externo/pdf-tecnico"
+        body = b"x" * (server._M15_MAX_REQUEST_BODY + 1)
+        headers = {"Content-Type": "multipart/form-data; boundary=tecnico-sintetico"}
+        self.assertEqual(self.run_m15("POST", path, headers, body).statuses[-1], 200)
+        pdf = b"%PDF-tecnico-sintetico"
+        FakeConnection.response = FakeResponse(body=pdf, headers={"Content-Type": "application/pdf"})
+        handler = self.run_m15("GET", path)
+        self.assertEqual(handler.statuses[-1], 200)
+        self.assertEqual(handler.wfile.getvalue(), pdf)
+        self.assertEqual(handler.response_headers["cache-control"], "private, no-store")
+        self.assertEqual(self.run_m15("GET", path + "-invalido").statuses[-1], 502)
+
     def test_assinatura_externa_encaminha_multipart_acima_do_limite_json(self):
         boundary = "fronteira-sintetica-assinatura"
         content_type = f"multipart/form-data; boundary={boundary}"

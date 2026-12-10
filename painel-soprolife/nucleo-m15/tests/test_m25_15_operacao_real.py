@@ -923,7 +923,7 @@ def test_frontend_busca_medicos_no_backend_e_nao_em_lista_fixa():
     # Os três casos (0/1/N) existem explicitamente.
     assert "function renderPhysicianChooser(" in WORKFLOW_JS
     assert "Nenhum médico elegível para receber o laudo" in WORKFLOW_JS
-    assert "state.busy || semMedico" in WORKFLOW_JS
+    assert "state.busy || !destination" in WORKFLOW_JS
 
 
 def test_frontend_busca_exame_por_nome_ou_codigo():

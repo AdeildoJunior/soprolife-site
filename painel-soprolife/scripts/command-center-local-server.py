@@ -164,7 +164,7 @@ _M15_LOTE_DOWNLOAD_PATHS = frozenset({
     "/laudos/assinatura-externa/baixar",
     "/laudos/lote/baixar",
 })
-_M15_EXTERNAL_REPORT_PDF_RE = re.compile(r"^/laudos/exames/ESP-[0-9]+/laudo-externo/pdf$")
+_M15_EXTERNAL_REPORT_PDF_RE = re.compile(r"^/laudos/exames/ESP-[0-9]+/laudo-externo/pdf(?:-tecnico)?$")
 _M15_FISCAL_DOWNLOAD_RE = re.compile(rf"^/fiscal/documentos/{_UUID}/arquivos/{_UUID}/conteudo$")
 _M15_FISCAL_VISUAL_RE = re.compile(rf"/fiscal/documentos/{_UUID}/visualizacao")
 _M15_FISCAL_SEARCH_PATHS = {

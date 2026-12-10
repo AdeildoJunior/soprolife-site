@@ -9,7 +9,7 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-09 (LIFE-OPERATIONAL-HOTFIX-20261209).
+Última atualização em 2026-12-10 (destino Laudo Online).
 
 ## Laudo externo e NFS-e rejeitada — 09/12/2026 (LIFE-OPERATIONAL-HOTFIX-20261209)
 
@@ -19,6 +19,13 @@
   anexar os bytes originais após verificar identidade, autoria e assinatura,
   baixar o PDF privado e registrar a entrega confirmada separadamente. A revisão
   aditiva x261209ext guarda o original com hash e mantém os eventos auditados.
+- Em Novo PDF original, selecione Laudo Online como destino para registrar
+  fornecedor, motivo e PDF técnico em uma operação. A revisão y261209tec
+  preserva o PDF técnico e o hash. A fila “Aguardando laudo externo” acompanha
+  os encaminhamentos até a anexação do laudo final. O PDF técnico pode ser
+  baixado pela operação para envio ao fornecedor. Identidade, assinatura e
+  entrega continuam sob o fluxo administrativo.
+
 - Uma DPS rejeitada com E0008 chegou à SEFIN com horário 3,66 segundos à frente
   do processamento informado pelo órgão. O emissor nacional de produção aplica
   margem de 15 segundos no mesmo dia civil, com as guardas de XSD, XMLDSig,

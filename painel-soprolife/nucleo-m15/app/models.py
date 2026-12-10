@@ -589,6 +589,16 @@ class ExternalSpirometryReport(Base):
     pdf_sha256: Mapped[str | None] = mapped_column(String(64))
     attached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    technical_pdf: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    technical_pdf_sha256: Mapped[str | None] = mapped_column(String(64))
+
+    __table_args__ = (
+        CheckConstraint(
+            "(technical_pdf IS NULL) = (technical_pdf_sha256 IS NULL)",
+            name="technical_pdf_integrity",
+        ),
+    )
+
 
 class Consultation(Base, TimestampMixin, LegacyMixin):
     __tablename__ = "consultations"

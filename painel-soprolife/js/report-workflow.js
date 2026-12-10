@@ -462,6 +462,8 @@
     // `closedExams` é a lista de históricos; `closureTarget` é o ESP que a
     // operação escolheu encerrar e para o qual o formulário está aberto.
     closedExams: [],
+    externalPending: [],
+    reportDestination: "",
     closureReasons: [],
     closureTarget: "",
     closureBusy: false,
@@ -2703,6 +2705,8 @@
     return `
       <span class="report-help">Encaminhamento registrado em
         ${fmtDate(externo.encaminhamento_registrado_em, true)} · ${esc(externo.fornecedor)}</span>
+      ${externo.tem_pdf_tecnico ? `<button type="button" class="m15-btn"
+        data-external-technical-download="${codigo}">Baixar PDF técnico</button>` : ""}
       ${externo.concluido_em ? `<span class="report-help">Laudado externamente em
         ${fmtDate(externo.concluido_em, true)} · ${esc(externo.medico)}</span>` : form("concluir", `
         <label>Médico <input name="medico" maxlength="120" required></label>
@@ -2748,8 +2752,10 @@
     }
   }
 
-  function renderClosedExams() {
-    const lista = Array.isArray(state.closedExams) ? state.closedExams : [];
+  function renderClosedExams({pending = false} = {}) {
+    const pendingCodes = new Set(state.externalPending.map((item) => item.exam_code));
+    const lista = pending ? state.externalPending
+      : state.closedExams.filter((item) => !pendingCodes.has(item.exam_code));
     const linhas = lista.length
       ? lista.map((item) => {
           const enc = item.encerramento || {};
@@ -2796,7 +2802,14 @@
                   }>Reabrir para laudo</button>` : ""}
             </li>`;
         }).join("")
-      : `<div class="report-empty">Nenhum exame encerrado como histórico.</div>`;
+      : `<li class="report-empty">${pending ? "Nenhum laudo externo pendente."
+        : "Nenhum exame encerrado como histórico."}</li>`;
+    if (pending) {
+      return `<section class="report-closed-catalog" aria-labelledby="externalPendingTitle">
+        <h4 id="externalPendingTitle">Aguardando laudo externo (${lista.length})</h4>
+        <ul class="report-closed-list">${linhas}</ul>
+      </section>`;
+    }
     return `
       <details class="report-closed-catalog">
         <summary>Históricos encerrados (${lista.length})</summary>
@@ -2927,6 +2940,7 @@
         <h3 id="operationalListTitle">Acompanhamento operacional</h3>
         <p class="report-help">Paciente, local, atribuição e estado técnico. A interpretação clínica não é exposta aqui.</p>
         <div class="report-operation-list">${rows}</div>
+        ${renderClosedExams({pending: true})}
         ${renderSupersededHistory()}
         ${renderClosedExams()}
         ${selected && ["atribuido", "em_elaboracao"].includes(selected.status) ? `
@@ -3018,33 +3032,32 @@
            profile.crm_formatted || profile.crm_number}`;
   }
 
-  function renderPhysicianChooser() {
-    const eligiveis = state.physicians || [];
-    if (!eligiveis.length) {
-      return `
-        <div class="report-locate-feedback is-erro" role="status">
-          <strong>Nenhum médico elegível para receber o laudo</strong>
-          <span>O envio está bloqueado: só recebe laudo um perfil médico
-            ativo, com conta ativa e verificação de CRM concluída.</span>
-          <span class="report-help">Cadastre ou verifique o perfil médico em
-            “Contas médicas” antes de anexar o PDF.</span>
-        </div>`;
+  const EXTERNAL_REPORT_DESTINATION = "external";
+
+  function selectedReportDestination() {
+    const physicians = state.physicians || [];
+    if (state.reportDestination === EXTERNAL_REPORT_DESTINATION ||
+        physicians.some((profile) => profile.id === state.reportDestination)) {
+      return state.reportDestination;
     }
-    const unico = eligiveis.length === 1;
+    return physicians.length === 1 ? physicians[0].id : "";
+  }
+
+  function renderPhysicianChooser(destination) {
+    const physicians = state.physicians || [];
     return `
-      <label for="reportPhysician">Médico responsável pelo laudo
+      <label for="reportPhysician">Destino do laudo
         <select id="reportPhysician" name="physician_profile_id" required>
-          ${unico ? "" : `<option value="">Selecione o médico responsável</option>`}
-          ${eligiveis.map((profile) => `
-            <option value="${esc(profile.id)}"${
-              unico ? " selected" : ""
-            }>${esc(physicianLabel(profile))}</option>`).join("")}
+          <option value="">Selecione o destino</option>
+          ${physicians.map((profile) => `<option value="${esc(profile.id)}"${
+            destination === profile.id ? " selected" : ""
+          }>${esc(physicianLabel(profile))}</option>`).join("")}
+          <option value="${EXTERNAL_REPORT_DESTINATION}"${
+            destination === EXTERNAL_REPORT_DESTINATION ? " selected" : ""
+          }>Laudo Online</option>
         </select>
-        <span class="report-help">${
-          unico
-            ? "Único médico elegível hoje — este laudo será atribuído a ele."
-            : "Escolha explícita: o laudo vai para a fila de quem for selecionado aqui."
-        }</span>
+        ${physicians.length ? "" : `<span class="report-help">
+          Nenhum médico elegível para receber o laudo.</span>`}
       </label>`;
   }
 
@@ -3085,7 +3098,8 @@
   }
 
   function renderOperationalWorkspace() {
-    const semMedico = !(state.physicians || []).length;
+    const destination = selectedReportDestination();
+    const external = destination === EXTERNAL_REPORT_DESTINATION;
     return `
       <div class="report-operational-shell">
         <section class="report-panel" aria-labelledby="uploadTitle">
@@ -3104,9 +3118,20 @@
               ])}</span>
               ${codeTrail(state.locatedExam)}
             </div>
+            ${state.locatedExam.encerramento ? `
+              <p class="report-help">Este exame já foi encaminhado ou encerrado. Consulte o estado em
+                “Aguardando laudo externo” ou “Históricos encerrados”.</p>` : `
             <form id="reportUploadForm" class="report-upload-form">
               <input type="hidden" name="exam_code" value="${esc(state.locatedExam.exam_code)}">
-              ${renderPhysicianChooser()}
+              ${renderPhysicianChooser(destination)}
+              <fieldset id="reportExternalReferralFields" class="report-external-referral-fields"${
+                external ? "" : " hidden disabled"
+              }>
+                <legend>Encaminhamento externo</legend>
+                <label>Fornecedor <input name="fornecedor" maxlength="120" required></label>
+                <label>Motivo administrativo <input name="motivo" maxlength="200" required></label>
+                <p class="report-help">Após registrar, envie o PDF técnico ao fornecedor pelo canal de atendimento.</p>
+              </fieldset>
               ${/* M25.17 — o LOCAL deixou de ser pergunta.
                     Antes havia dois campos livres, "Origem do exame" e
                     "Unidade parceira", e cabia ao operador descobrir quais
@@ -3121,16 +3146,10 @@
                 <input id="reportPdfFile" name="file" type="file"
                   accept="application/pdf,.pdf" required>
               </label>
-              ${/* Fail closed (M25.15): sem médico elegível o botão não é
-                    clicável. O servidor recusaria de qualquer forma
-                    (`medico_nao_eligivel`), mas deixar o operador anexar um
-                    arquivo, preencher tudo e só então levar erro é gastar o
-                    trabalho dele para descobrir algo já sabido na abertura
-                    da tela. */""}
-              <button class="m15-btn m15-btn-primary" type="submit"${
-                state.busy || semMedico ? " disabled" : ""
-              }>Enviar e atribuir</button>
-            </form>` : `
+              <button id="reportUploadSubmit" class="m15-btn m15-btn-primary" type="submit"${
+                state.busy || !destination ? " disabled" : ""
+              }>${external ? "Registrar encaminhamento" : "Enviar e atribuir"}</button>
+            </form>`}` : `
             <p class="report-help">Localize o paciente acima — por nome ou por
               código — para anexar o PDF. A atribuição só é criada depois que
               um exame exato for escolhido.</p>`}
@@ -3821,6 +3840,7 @@
     // M25.24 — declarado, e não adivinhado pelo `{itens}` genérico. Foi
     // exatamente a heurística que cegou duas filas na M25.20.
     closedExams: "itens",
+    externalPending: "itens",
     closureReasons: "motivos",
   };
 
@@ -3904,6 +3924,8 @@
         // não teria como responder "cadê o exame do paciente X?".
         calls.push(client().api("/laudos/exames/encerrados"));
         labels.push("closedExams");
+        calls.push(client().api("/laudos/exames/encerrados?somente_externos_pendentes=true"));
+        labels.push("externalPending");
         calls.push(client().api("/laudos/exames/motivos-encerramento"));
         labels.push("closureReasons");
       }
@@ -4755,6 +4777,7 @@
   // candidatos são listados com data e unidade para o operador decidir.
   async function locateExam(termo) {
     const digitado = String(termo || "").trim();
+    state.reportDestination = "";
     if (!digitado) {
       state.locatedExam = null;
       state.locateMatches = [];
@@ -4872,25 +4895,48 @@
       announce("O PDF excede o limite de 25 MiB.", "erro");
       return;
     }
+    const destination = form.elements.physician_profile_id.value;
+    if (!destination) return;
+    const external = destination === EXTERNAL_REPORT_DESTINATION;
+    const examCode = form.elements.exam_code.value;
+    const supplier = external ? form.elements.fornecedor.value.trim() : "";
+    const reason = external ? form.elements.motivo.value.trim() : "";
+    if (external && (!supplier || !reason)) {
+      announce("Informe o fornecedor e o motivo administrativo.", "erro");
+      return;
+    }
     const payload = new FormData();
     // M25.17 — só o que ainda é decisão humana. Origem e unidade saem do
     // exame no servidor; mandá-las daqui reintroduziria a chance de o
     // formulário contradizer o atendimento.
-    ["exam_code", "physician_profile_id"].forEach(
-      (name) => payload.append(name, form.elements[name].value || "")
-    );
+    if (external) {
+      payload.append("fornecedor", supplier);
+      payload.append("motivo", reason);
+    } else {
+      payload.append("exam_code", examCode);
+      payload.append("physician_profile_id", destination);
+    }
     payload.append("file", file);
     state.busy = true;
-    announce("Validando, armazenando e atribuindo o PDF…", "");
+    announce(external ? "Registrando o encaminhamento e o PDF técnico…"
+      : "Validando, armazenando e atribuindo o PDF…", "");
     render();
     try {
-      const result = await client().api("/laudos", {
-        method: "POST", body: payload,
-      });
+      const path = external
+        ? `/laudos/exames/${encodeURIComponent(examCode)}/laudo-externo/pdf-tecnico`
+        : "/laudos";
+      const result = await client().api(path, {method: "POST", body: payload});
       const localizado = state.locatedExam;
-      const examCode = localizado && localizado.exam_code;
+      state.reportDestination = "";
       state.locatedExam = null;
       state.locateMatches = [];
+      if (external) {
+        setLocateFeedback("ok", `${result.exam_code} encaminhado para Laudo Online`,
+          "O PDF técnico foi armazenado.", "Acompanhe em “Aguardando laudo externo”.");
+        announce("Encaminhamento externo registrado.", "ok");
+        await loadAuthenticatedData();
+        return;
+      }
       setLocateFeedback(
         "ok", `${result.public_code} recebido e atribuído`,
         `O PDF técnico de ${
@@ -5404,6 +5450,11 @@
       return;
     }
     // ---------------------------------------------------------- M25.24
+    if (button.matches("[data-external-technical-download]")) {
+      client().apiBlob(`/laudos/exames/${encodeURIComponent(button.dataset.externalTechnicalDownload)}/laudo-externo/pdf-tecnico`)
+        .then(saveBlob).catch((error) => announce(readableError(error), "erro"));
+      return;
+    }
     if (button.matches("[data-external-download]")) {
       client().apiBlob(`/laudos/exames/${encodeURIComponent(button.dataset.externalDownload)}/laudo-externo/pdf`)
         .then(saveBlob).catch((error) => announce(readableError(error), "erro"));
@@ -5739,6 +5790,18 @@
   }
 
   function handleChange(event) {
+    if (event.target.id === "reportPhysician") {
+      const form = event.target.form;
+      state.reportDestination = event.target.value;
+      const external = state.reportDestination === EXTERNAL_REPORT_DESTINATION;
+      const fields = form.querySelector("#reportExternalReferralFields");
+      fields.hidden = !external;
+      fields.disabled = !external;
+      const submit = form.querySelector("#reportUploadSubmit");
+      submit.disabled = state.busy || !state.reportDestination;
+      submit.textContent = external ? "Registrar encaminhamento" : "Enviar e atribuir";
+      return;
+    }
     // ------------------------------------------------------------ M25.20
     if (event.target.matches("[data-signature-pick]")) {
       const id = event.target.getAttribute("data-signature-pick");
