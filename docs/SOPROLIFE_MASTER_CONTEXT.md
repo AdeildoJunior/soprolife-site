@@ -24,7 +24,9 @@
   preserva o PDF técnico e o hash. A fila “Aguardando laudo externo” acompanha
   os encaminhamentos até a anexação do laudo final. O PDF técnico pode ser
   baixado pela operação para envio ao fornecedor. Identidade, assinatura e
-  entrega continuam sob o fluxo administrativo.
+  entrega continuam sob o fluxo administrativo. Com o PDF externo anexado,
+  a fila de laudos exibe “Pronto para entrega”. Após a confirmação explícita
+  pelo administrador, o laudo aparece em “Entregue”.
 
 - Uma DPS rejeitada com E0008 chegou à SEFIN com horário 3,66 segundos à frente
   do processamento informado pelo órgão. O emissor nacional de produção aplica

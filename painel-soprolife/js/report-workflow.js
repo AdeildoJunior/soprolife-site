@@ -2721,11 +2721,23 @@
         <button class="m15-btn" type="submit">Anexar PDF original</button>`) : ""}
       ${can("admin") && externo.anexado_em ? `<button type="button" class="m15-btn"
         data-external-download="${codigo}">Baixar PDF original</button>` : ""}
-      ${externo.entregue_em ? `<span class="report-help">Entrega confirmada em
-        ${fmtDate(externo.entregue_em, true)}</span>` : "<span class='report-help'>Entrega sem confirmação</span>"}
-      ${can("admin") && externo.anexado_em && !externo.entregue_em ? form("entrega", `
-        <label><input type="checkbox" required>Confirmo que o laudo foi entregue ao paciente</label>
-        <button class="m15-btn" type="submit">Registrar entrega confirmada</button>`) : ""}`;
+      ${renderExternalDeliveryStatus(item)}`;
+  }
+
+  function renderExternalDeliveryStatus(item) {
+    const externo = item.laudo_externo;
+    if (externo.entregue_em) {
+      return `<span class="report-help">Entrega confirmada em
+        ${fmtDate(externo.entregue_em, true)}</span>`;
+    }
+    return `<span class="report-help">Entrega sem confirmação</span>
+      ${can("admin") && externo.anexado_em ? `
+        <form data-external-report="entrega" data-exam="${esc(item.exam_code)}" class="report-closure-form">
+          <label><input type="checkbox" required>Confirmo que o laudo foi entregue ao paciente</label>
+          <button class="m15-btn" type="submit"${state.closureBusy ? " disabled" : ""}>
+            Registrar entrega confirmada
+          </button>
+        </form>` : ""}`;
   }
 
   async function submitExternalReport(form) {
@@ -3217,7 +3229,31 @@
   // continua valendo para os documentos que passaram por ela.
   const PRONTOS_PARA_ENTREGA = ["recebido_assinado", "validado_externamente"];
 
+  function renderExternalDeliveryRow(item) {
+    const report = item.laudo_externo;
+    const code = esc(item.exam_code);
+    return `
+      <div class="report-delivery-row ${statusCardClass("entrega", item.estado)} report-delivery-${esc(item.estado)}">
+        <div class="report-delivery-body">
+          <strong class="report-item-name">${esc(patientName(item))}</strong>
+          <span>${contextLine(item)}</span>
+          ${codeTrail(item)}
+          ${statusChip("entrega", item.estado, item.estado_rotulo, "report-delivery-state")}
+          <span class="report-delivery-note">Laudado externamente · ${esc(report.fornecedor)}
+            ${report.medico ? `· ${esc(report.medico)}` : ""}</span>
+          ${renderExternalDeliveryStatus(item)}
+        </div>
+        <div class="report-delivery-actions">
+          ${report.tem_pdf_tecnico ? `<button type="button" class="m15-btn"
+            data-external-technical-download="${code}">Baixar exame técnico</button>` : ""}
+          ${can("admin") ? `<button type="button" class="m15-btn"
+            data-external-download="${code}">Baixar laudo assinado</button>` : ""}
+        </div>
+      </div>`;
+  }
+
   function renderDeliveryRow(item) {
+    if (item.laudo_externo) return renderExternalDeliveryRow(item);
     const assinado = item.assinado;
     return `
       <div class="report-delivery-row ${

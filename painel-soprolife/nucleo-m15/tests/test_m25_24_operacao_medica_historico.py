@@ -1145,6 +1145,13 @@ def test_external_report_stages_and_original_bytes(client, auth):
     assert referred.status_code == 200, referred.text
     assert referred.json()["encaminhamento_registrado_em"]
     assert referred.json()["concluido_em"] is None
+    delivery_queue = "/api/v1/laudos/assinatura-externa/fila"
+
+    def queue(state=None):
+        return client.get(delivery_queue, headers=operational,
+                          params={"estado": state} if state else {}).json()
+
+    assert queue()["itens"] == []
     pdf = prepare_pades(_minimal_pdf(), reason="Teste", location="Teste").data
     files = {"file": ("laudo.pdf", pdf, "application/pdf")}
     assert client.post(f"{path}/pdf", data={"autenticidade_conferida": "true"},
@@ -1155,11 +1162,19 @@ def test_external_report_stages_and_original_bytes(client, auth):
     assert completed.status_code == 200, completed.text
     assert completed.json()["anexado_em"] is None
     assert completed.json()["entregue_em"] is None
+    assert queue()["itens"] == []
     attached = client.post(f"{path}/pdf", data={"autenticidade_conferida": "true"},
                            files=files, headers=admin)
     assert attached.status_code == 200, attached.text
     assert attached.json()["anexado_em"]
     assert attached.json()["entregue_em"] is None
+    item, = queue()["itens"]
+    assert item["exam_code"] == exam["public_code"]
+    assert item["estado"] == "pronto_para_entrega"
+    assert item["laudo_externo"]["entregue_em"] is None
+    assert queue("pronto_para_entrega")["itens"] == [item]
+    assert queue("entregue")["itens"] == []
+    assert next(e["total"] for e in queue()["estados"] if e["chave"] == "pronto_para_entrega") == 1
     assert client.get(f"{path}/pdf", headers=operational).status_code == 403
     original = client.get(f"{path}/pdf", headers=admin)
     assert original.content == pdf
@@ -1168,6 +1183,10 @@ def test_external_report_stages_and_original_bytes(client, auth):
     delivered = client.post(f"{path}/entrega", headers=admin, json={"confirmado": True})
     assert delivered.status_code == 200
     assert delivered.json()["entregue_em"]
+    item, = queue("entregue")["itens"]
+    assert item["exam_code"] == exam["public_code"]
+    assert item["laudo_externo"]["entregue_em"] == delivered.json()["entregue_em"]
+    assert queue("pronto_para_entrega")["itens"] == []
 
 
 def test_online_destination_keeps_technical_pdf_and_uses_external_queue(client, auth, db):

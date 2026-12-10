@@ -5214,6 +5214,43 @@ def delivery_queue_statement(incluir_superados: bool = False):
     return statement
 
 
+def _external_delivery_items(db: Session, estado: str | None) -> list[dict]:
+    if estado not in (None, FILA_PRONTO_PARA_ENTREGA, FILA_ENTREGUE):
+        return []
+    statement = (
+        select(ExternalSpirometryReport, SpirometryExam, Person)
+        .join(SpirometryExam, SpirometryExam.id == ExternalSpirometryReport.exam_id)
+        .join(Person, Person.id == SpirometryExam.person_id)
+        .where(
+            Person.arquivado.is_not(True),
+            SpirometryExam.encerramento_motivo == "laudado_externamente",
+            ExternalSpirometryReport.attached_at.is_not(None),
+            ExternalSpirometryReport.pdf_sha256.is_not(None),
+        )
+    )
+    if estado == FILA_PRONTO_PARA_ENTREGA:
+        statement = statement.where(ExternalSpirometryReport.delivered_at.is_(None))
+    elif estado == FILA_ENTREGUE:
+        statement = statement.where(ExternalSpirometryReport.delivered_at.is_not(None))
+    rows = db.execute(statement.order_by(
+        ExternalSpirometryReport.delivered_at.is_not(None),
+        ExternalSpirometryReport.attached_at.desc(),
+        ExternalSpirometryReport.exam_id,
+    ).limit(300))
+    items = []
+    for report, exam, person in rows:
+        status = FILA_ENTREGUE if report.delivered_at else FILA_PRONTO_PARA_ENTREGA
+        items.append({
+            "patient": _patient_reference(person),
+            "exam_code": exam.public_code,
+            "exam_date": d(exam.data_exame),
+            "estado": status,
+            "estado_rotulo": FILA_ROTULOS[status],
+            "laudo_externo": _external_report_data(report),
+        })
+    return items
+
+
 @router.get("/assinatura-externa/fila")
 def list_delivery_queue(
     estado: str | None = None,
@@ -5263,7 +5300,7 @@ def list_delivery_queue(
     # que responde isso passou a vir do próprio SELECT, como quinta coluna:
     # é a mesma pergunta que agora decide a filtragem, e fazer as duas com
     # um único exists() evita tanto o N+1 quanto duas verdades divergentes.
-    itens = []
+    itens = _external_delivery_items(db, estado)
     for document, exam, person, assignment, superado in linhas:
         assinado = _assinado_mais_recente(db, document.id)
         atual = _estado_de_entrega(document, assinado)
