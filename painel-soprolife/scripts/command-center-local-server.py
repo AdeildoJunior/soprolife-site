@@ -164,6 +164,7 @@ _M15_LOTE_DOWNLOAD_PATHS = frozenset({
     "/laudos/assinatura-externa/baixar",
     "/laudos/lote/baixar",
 })
+_M15_EXTERNAL_REPORT_PDF_RE = re.compile(r"^/laudos/exames/ESP-[0-9]+/laudo-externo/pdf$")
 _M15_FISCAL_DOWNLOAD_RE = re.compile(rf"^/fiscal/documentos/{_UUID}/arquivos/{_UUID}/conteudo$")
 _M15_FISCAL_VISUAL_RE = re.compile(rf"/fiscal/documentos/{_UUID}/visualizacao")
 _M15_FISCAL_SEARCH_PATHS = {
@@ -255,6 +256,7 @@ def _is_report_upload(method: str, suffix: str, content_type: str | None) -> boo
         method == "POST"
         and (
             suffix in {"/laudos", "/laudos/assinatura-externa/enviar", "/eeg/documentos"}
+            or _M15_EXTERNAL_REPORT_PDF_RE.fullmatch(suffix)
             or re.fullmatch(rf"/eeg/exames/{_UUID}/(?:laudo|importar)", suffix)
         )
         and (content_type or "").lower().startswith("multipart/form-data;")
@@ -279,7 +281,7 @@ def _tipos_binarios_esperados(method: str, suffix: str) -> frozenset:
             return _M15_TIPOS_PDF
         if _M15_REPORT_CONTENT_RE.fullmatch(suffix):
             return _M15_TIPOS_PDF
-        if _M15_REPORT_DOWNLOAD_RE.fullmatch(suffix):
+        if _M15_REPORT_DOWNLOAD_RE.fullmatch(suffix) or _M15_EXTERNAL_REPORT_PDF_RE.fullmatch(suffix):
             return _M15_TIPOS_PDF
     elif method == "POST" and suffix in _M15_LOTE_DOWNLOAD_PATHS:
         return _M15_TIPOS_PDF_OU_ZIP

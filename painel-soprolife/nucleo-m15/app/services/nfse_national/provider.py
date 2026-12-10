@@ -14,12 +14,12 @@ this foundation.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from ..nfse_providers import Outcome, ProviderRequest, ProviderResult
 from .config import NationalDpsConfiguration, tp_amb_for_environment
-from .dps_builder import DpsInput, Recipient, build_dps_element, serialize_dps
+from .dps_builder import EMISSION_TIMEZONE, DpsInput, Recipient, build_dps_element, serialize_dps
 from .error_sanitizer import sanitize_sefin_errors
 from .identifiers import DpsIdComponents, build_dps_id
 from .response_diagnostics import (classify_erros_array, decode_documented_error_fields,
@@ -39,6 +39,17 @@ from .xsd_validation import XsdValidationError, validate_dps_xml
 # as if it might also be an error envelope, and a timeout/connection error
 # has no body to parse in the first place.
 _ERROR_BODY_OUTCOMES = (TransportOutcome.HTTP_CLIENT_ERROR, TransportOutcome.HTTP_SERVER_ERROR)
+
+
+# SEFIN may stamp processing a few seconds behind a synchronized issuer.
+# Keep the signed emission time within the same civil day and worker freshness window.
+PRODUCTION_EMISSION_MARGIN = timedelta(seconds=15)
+
+
+def production_emission_time(now: datetime) -> datetime:
+    local = now.astimezone(EMISSION_TIMEZONE)
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(midnight, local - PRODUCTION_EMISSION_MARGIN)
 
 
 class NationalProviderError(RuntimeError):
@@ -127,6 +138,7 @@ class NationalNfseProvider:
 
     def _build_signed_dps(self, request: ProviderRequest) -> bytes:
         ctx = self._context
+        now = datetime.now(timezone.utc)
         data = DpsInput(
             config=ctx.config,
             # M59 — the provider's OWN binding decides tpAmb. A provider bound
@@ -135,7 +147,7 @@ class NationalNfseProvider:
             # disagrees with either.
             environment=self.environment,
             dps_id=ctx.dps_id,
-            dh_emi=datetime.now(timezone.utc),
+            dh_emi=production_emission_time(now) if self.environment == "production" else now,
             ver_aplic=ctx.ver_aplic,
             numero_dps_display=ctx.numero_dps_display,
             serie_dps_display=ctx.serie_dps_display,

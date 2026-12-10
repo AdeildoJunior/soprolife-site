@@ -40,7 +40,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import Settings
-from ..models import (FiscalAttempt, FiscalDocument, FiscalIssuanceRequest, Person,
+from ..models import (AuditLog, FiscalAttempt, FiscalDocument, FiscalIssuanceRequest, Person,
                       SpirometryExam, utcnow)
 from . import nfse, nfse_documents
 from .idempotency import payload_fingerprint
@@ -550,6 +550,16 @@ def get_request(db: Session, request_id: str) -> dict:
         nfse.fail('issuance_request_not_found', 404)
     data = serialize_request(row)
     doc = db.get(FiscalDocument, row.document_id)
+    if row.kind == 'issue' and row.status == 'rejected':
+        completed = db.scalar(select(AuditLog).where(
+            AuditLog.request_id == f'm66:{row.id}',
+            AuditLog.entidade_id == row.document_id,
+            AuditLog.acao == 'fiscal.issue_completed',
+        ).order_by(AuditLog.id.desc()).limit(1))
+        codes = (completed.detalhes or {}).get('sefin_erro_codigos', []) if completed else []
+        data['sefin_error_codes'] = [
+            code for code in codes if isinstance(code, str) and re.fullmatch(r'[EA][0-9]{4}', code)
+        ] if isinstance(codes, list) else []
     data['document_state'] = doc.state if doc else None
     data['fiscal_validity'] = fiscal_validity(db, doc) if doc else False
     return data

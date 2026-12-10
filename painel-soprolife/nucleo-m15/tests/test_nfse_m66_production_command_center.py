@@ -870,3 +870,82 @@ def test_m69_the_self_check_reports_what_the_real_run_would_refuse(worker, engin
     assert report["certificate_permissions_ok"] is False
     assert report["network_used"] is False
     assert worker["sefin"]["requests"] == []
+
+
+def test_sefin_clock_rejection_displays_only_safe_code_and_never_retries(worker):
+    requested = worker["confirm"]()
+    worker["sefin"]["queue"] = [(400, json.dumps({"erros": [{
+        "Codigo": "E0008",
+        "Descricao": "DPS no futuro para identificação 123.456.789-00",
+    }]}).encode())]
+    result = worker["run"](requested["id"])
+    with worker["maker"]() as db:
+        displayed = production.get_request(db, requested["id"])
+    assert result["status"] == "rejected"
+    assert displayed["sefin_error_codes"] == ["E0008"]
+    assert "123.456.789-00" not in str(displayed)
+    assert _methods(worker["sefin"]) == ["POST"]
+
+
+def test_production_dps_margin_on_the_civil_day():
+    from datetime import datetime
+    from app.services.nfse_national.provider import production_emission_time
+
+    stamp = datetime.fromisoformat("2026-12-09T22:55:13-03:00")
+    processed = datetime.fromisoformat("2026-12-09T22:55:09.339601-03:00")
+    assert production_emission_time(stamp) < processed < stamp
+    midnight = datetime.fromisoformat("2026-12-10T00:00:03-03:00")
+    assert production_emission_time(midnight).isoformat() == "2026-12-10T00:00:00-03:00"
+
+
+def test_manual_xml_after_rejection_preserves_attempts_and_receipt(worker, client, auth):
+    from lxml import etree
+    from app.models import FiscalAttempt
+    from app.services import nfse_documents
+
+    request = worker["confirm"]()
+    doc_id = request["document_id"]
+    base = f"/api/v1/fiscal/producao/documentos/{doc_id}"
+    worker["sefin"]["queue"] = [(400, b'{"erros":[{"Codigo":"E0008"}]}')]
+    assert worker["run"](request["id"])["status"] == "rejected"
+    response = client.post(f"{base}/solicitar-reconciliacao", headers=auth("gestor"),
+                           json={"idempotency_key": "manual-after-rejection-lookup"})
+    assert response.status_code == 202
+    worker["sefin"]["queue"] = [(404, b"{}")]
+    assert worker["run"](response.json()["id"], "reconcile")["provider_post_count"] == 0
+
+    dps = etree.fromstring((worker["runtime"] / request["id"] / "submitted-dps-signed.xml").read_bytes())
+    ns = nfse_documents.NS
+    tag = lambda name: "{"+ns["n"]+"}"+name
+    info = dps.find("n:infDPS", ns)
+    info.set("Id", info.get("Id")[:-1]+"8")
+    root = etree.Element(tag("NFSe"), nsmap={None: ns["n"]})
+    note = etree.SubElement(root, tag("infNFSe"), Id=ACCESS_KEY)
+    etree.SubElement(note, tag("cStat")).text = "100"
+    issuer = etree.SubElement(etree.SubElement(note, tag("emit")), tag("CNPJ"))
+    issuer.text = nfse_documents.xml_text(info, "prest/CNPJ")
+    note.append(dps)
+    amount = info.find("n:valores/n:vServPrest/n:vServ", ns)
+    expected_amount = amount.text
+
+    def upload():
+        return client.post(f"{base}/importar-nota-manual", headers=auth("admin"),
+                           files={"file": ("nota.xml", etree.tostring(root), "application/xml")},
+                           data={"portal_confirmado": "true"})
+
+    amount.text = "1.00"
+    assert upload().status_code == 422
+    amount.text = expected_amount
+    linked = upload()
+    assert linked.status_code == 200, linked.text
+    assert upload().status_code == 200
+    with worker["maker"]() as db:
+        attempts = db.scalars(select(FiscalAttempt).where(
+            FiscalAttempt.document_id == doc_id, FiscalAttempt.phase == "completed")
+            .order_by(FiscalAttempt.number)).all()
+        assert [(a.operation, a.outcome) for a in attempts] == [
+            ("issue", "rejected"), ("reconcile", "uncertain"), ("import", "issued"),
+        ]
+        assert attempts[-1].preparation_id == attempts[0].preparation_id
+        assert len(nfse_documents.xml_rows(db, doc_id)) == 1
+    assert _methods(worker["sefin"]) == ["POST", "GET"]

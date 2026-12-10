@@ -396,7 +396,7 @@ def test_downgrade_cannot_remove_persisted_channel_shutdown(pg_engine):
         command.downgrade(config(url), "c271127llm")
     with pg_engine.connect() as conn:
         assert control.mode(conn, ACCOUNT) == "paused"
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "m261207fin"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "x261209ext"
 
 
 def test_graph_uncertainty_holds_manual_retry_without_provider_confirmation(test_stage):

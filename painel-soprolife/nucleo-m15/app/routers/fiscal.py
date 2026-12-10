@@ -1,7 +1,7 @@
 """Administrative fiscal API. Independent flag, existing authentication/CSRF/RBAC."""
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -13,6 +13,8 @@ from ..fiscal_schemas import (PolicyCreate, PrepareRequest, OperationRequest, Ba
                               ProductionIssueConfirmation, AccessKeyLookup, DocumentSearch, PortalObservation)
 from ..models import FiscalPolicy, FiscalDocument, FiscalAttempt, FiscalPreparation, FiscalArtifact, User
 from ..pagination import PageParams, paginate
+from ..services.nfse_external_issuance import import_manual_after_rejection
+from ..services.nfse_national.identifiers import MAX_XML_BYTES
 from ..security import ROLE_ADMIN, ROLE_GESTOR, ROLE_LEITURA, require_role, user_has_explicit_role
 from ..services import nfse, nfse_documents as fiscal_documents
 from ..services import nfse_grouped as grouped
@@ -452,6 +454,23 @@ def observe_portal(document_id: str, payload: PortalObservation, request: Reques
     nfse.record(db, 'portal_observed', 'fiscal_document', doc.id, user.id,
                 request.state.request_id, status=payload.status)
     db.commit()
+    response.headers.update(PRIVATE_HEADERS)
+    return fiscal_documents.status(db, doc)
+
+
+@router.post('/producao/documentos/{document_id}/importar-nota-manual')
+async def import_rejected_manual_note(
+    document_id: str, request: Request, response: Response,
+    file: UploadFile = File(...), portal_confirmado: bool = Form(...),
+    db: Session = Depends(get_db), user: User = Depends(require_role(ROLE_ADMIN)),
+):
+    doc = _production_document(db, document_id, user)
+    if not portal_confirmado:
+        nfse.fail('manual_import_portal_confirmation_required', 422)
+    raw = await file.read(MAX_XML_BYTES + 1)
+    if len(raw) > MAX_XML_BYTES:
+        nfse.fail('fiscal_xml_too_large', 422)
+    doc = import_manual_after_rejection(db, doc, raw, user.id, request.state.request_id)
     response.headers.update(PRIVATE_HEADERS)
     return fiscal_documents.status(db, doc)
 

@@ -9,7 +9,28 @@
 > Sem PII, senhas, tokens, IPs de tailnet ou identificadores privados. Use
 > placeholders (`<VPS_TAILSCALE_IP>`, `<TOKEN>`).
 
-Última atualização em 2026-12-07 (LIFE-FINAL-CONSOLIDATION-01).
+Última atualização em 2026-12-09 (LIFE-OPERATIONAL-HOTFIX-20261209).
+
+## Laudo externo e NFS-e rejeitada — 09/12/2026 (LIFE-OPERATIONAL-HOTFIX-20261209)
+
+- Laudos de Espirometria registra o encaminhamento com fornecedor e motivo. O
+  encerramento operacional retira o exame das filas internas. Em Históricos
+  encerrados, registre a conclusão com médico e data. Administradores podem
+  anexar os bytes originais após verificar identidade, autoria e assinatura,
+  baixar o PDF privado e registrar a entrega confirmada separadamente. A revisão
+  aditiva x261209ext guarda o original com hash e mantém os eventos auditados.
+- Uma DPS rejeitada com E0008 chegou à SEFIN com horário 3,66 segundos à frente
+  do processamento informado pelo órgão. O emissor nacional de produção aplica
+  margem de 15 segundos no mesmo dia civil, com as guardas de XSD, XMLDSig,
+  sincronização e envio único. O painel mostra o código fiscal da tentativa e
+  explica E0008 sem repassar o corpo da resposta.
+- Depois de uma rejeição HTTP 400 seguida de consulta GET 404 da DPS original,
+  os detalhes fiscais permitem a um administrador vincular o XML original de
+  uma nota manual já autorizada no portal. O fluxo confere ambiente, emitente,
+  tomador, competência, local, código do serviço e valor. O vínculo usa o
+  mesmo documento e a preparação ligada à receita. A tentativa rejeitada e
+  a consulta permanecem no histórico. A operação é local e usa zero POSTs
+  fiscais.
 
 ## Consolidação final — 07/12/2026 (LIFE-FINAL-CONSOLIDATION-01)
 

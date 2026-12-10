@@ -75,6 +75,8 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -83,10 +85,11 @@ from sqlalchemy.orm import Session
 
 from ..audit import audit
 from ..ids import new_uuid
-from ..models import (DpsNumberAllocation, FiscalArtifact, FiscalAttempt, FiscalDocument,
-                      FiscalIssuanceRequest, FiscalPreparation, SpirometryExam, utcnow)
+from ..models import (DpsNumberAllocation, FinancialEntry, FiscalArtifact, FiscalAttempt, FiscalDocument,
+                      FiscalIssuanceRequest, FiscalPreparation, Person, SpirometryExam, utcnow)
 from .idempotency import payload_fingerprint
-from . import nfse
+from . import nfse, nfse_documents
+from .nfse_national import fiscal_config
 from .nfse_national.identifiers import NFSE_ACCESS_KEY_PATTERN
 
 # The operation and provider names that say "this came from outside". Neither
@@ -329,3 +332,92 @@ def register_external_issuance(db: Session, issuance: ExternalIssuance, actor: s
           })
     db.commit()
     return document
+
+
+def import_manual_after_rejection(db: Session, doc: FiscalDocument, raw: bytes,
+                                  actor: str, request_id: str | None = None) -> FiscalDocument:
+    """Bind a portal-confirmed original to an already occupied fiscal fact."""
+    doc = db.scalars(select(FiscalDocument).where(
+        FiscalDocument.id == doc.id).with_for_update()).one()
+    try:
+        note, key = nfse_documents.parse_xml(raw)
+        nfse_documents.authorized_xml(raw, key, require_environment=True)
+    except nfse_documents.DocumentError as exc:
+        fail(str(exc), 422)
+    existing = nfse_documents.authorized_attempt(db, doc.id)
+    if existing is not None:
+        if (existing.operation == IMPORT_OPERATION and existing.external_id == key
+                and any(row.sha256 == sha256(raw).hexdigest() for row in nfse_documents.xml_rows(db, doc.id))):
+            return doc
+        fail("production_document_already_authorized")
+    if doc.kind != "single" or doc.environment != PRODUCTION_ENVIRONMENT or doc.state != "failed":
+        fail("manual_import_requires_rejected_single_document")
+    attempts = db.scalars(nfse_documents.attempts(doc.id).where(FiscalAttempt.phase == "completed")
+                          .order_by(FiscalAttempt.number.desc())).all()
+    issue = next((a for a in attempts if a.operation == "issue"), None)
+    if (issue is None or issue.outcome != "rejected" or issue.error_code != "provider_rejected:http_400"
+            or attempts[0].operation != "reconcile" or attempts[0].error_code != "provider_lookup:http_404"
+            or attempts[0].reconciles_operation_id != issue.operation_id
+            or any(a.external_id is not None for a in attempts)):
+        fail("manual_import_requires_rejection_and_negative_lookup")
+    if db.scalar(select(FiscalIssuanceRequest.id).where(FiscalIssuanceRequest.document_id == doc.id,
+                 FiscalIssuanceRequest.status.in_(("authorized", "running"))).limit(1)):
+        fail("manual_import_active_request")
+    if db.scalar(select(FiscalAttempt.id).where(FiscalAttempt.external_id.in_(
+                 (key, key.removeprefix("NFS")))).limit(1)):
+        fail("external_access_key_already_imported_for_another_document")
+    preparation = db.get(FiscalPreparation, issue.preparation_id)
+    receipt = db.get(FinancialEntry, preparation.financial_entry_id) if preparation.financial_entry_id else None
+    if (receipt is None or receipt.spirometry_exam_id != doc.spirometry_exam_id
+            or preparation.competence is None or preparation.amount_snapshot is None):
+        fail("manual_import_financial_source_missing")
+    from .nfse_production_issuance import recipient_fingerprint
+
+    original_request = db.scalar(select(FiscalIssuanceRequest).where(
+        FiscalIssuanceRequest.document_id == doc.id, FiscalIssuanceRequest.operation_id == issue.operation_id,
+        FiscalIssuanceRequest.kind == "issue", FiscalIssuanceRequest.status == "rejected",
+        FiscalIssuanceRequest.provider_post_count == 1))
+    exam = db.get(SpirometryExam, doc.spirometry_exam_id)
+    recipient = db.get(Person, exam.person_id)
+    allocation = db.get(DpsNumberAllocation, doc.id)
+    config = fiscal_config.resolve_document_configuration(db, doc, preparation)
+    if (original_request is None or recipient is None or allocation is None or config is None
+            or original_request.recipient_fingerprint != recipient_fingerprint(recipient)):
+        fail("manual_import_original_confirmation_unavailable")
+    issuer_municipality, issuer_type, issuer, series = allocation.scope_key.split(":")
+    original_dps_id = f"DPS{issuer_municipality}{issuer_type}{issuer}{series}{allocation.dps_number:015d}"
+    received = note.find("n:DPS/n:infDPS", nfse_documents.NS)
+    xml_text = nfse_documents.xml_text
+    try:
+        amount = Decimal(xml_text(received, "valores/vServPrest/vServ"))
+    except InvalidOperation:
+        fail("manual_import_invalid_xml", 422)
+    if (xml_text(note, "cStat") != "100" or received is None
+            or not received.get("Id") or received.get("Id") == original_dps_id
+            or xml_text(note, "emit/CNPJ") != issuer
+            or not recipient.cpf or xml_text(received, "toma/CPF") != recipient.cpf
+            or xml_text(received, "serv/cServ/cTribNac") != config.codigo_tributacao_nacional
+            or xml_text(received, "serv/locPrest/cLocPrestacao") != preparation.service_municipio_ibge
+            or xml_text(received, "dCompet") != preparation.competence.isoformat()
+            or amount != preparation.amount_snapshot):
+        fail("manual_import_xml_does_not_match_fiscal_fact", 422)
+    now = utcnow()
+    attempt = FiscalAttempt(
+        id=new_uuid(), document_id=doc.id, preparation_id=preparation.id,
+        operation_id=new_uuid(), operation=IMPORT_OPERATION, phase="completed",
+        number=max(a.number for a in attempts) + 1, provider=EXTERNAL_PROVIDER,
+        environment=PRODUCTION_ENVIRONMENT, outcome="issued", external_id=key,
+        reconciliation_required=False, actor_id=actor, started_at=now, completed_at=now,
+        idempotency_key=payload_fingerprint({"import_attempt": key}),
+        idempotency_fingerprint=payload_fingerprint({"document": doc.id, "manual_xml": key}),
+    )
+    db.add(attempt)
+    db.flush()
+    nfse_documents.store_original(db, doc, attempt, raw, key, actor)
+    doc.state = "issued"
+    audit(db, "fiscal.external_issuance_imported", "fiscal_document", doc.id,
+          user_id=actor, request_id=request_id,
+          detalhes={"provider": EXTERNAL_PROVIDER, "operation": IMPORT_OPERATION,
+                    "nfse_xml_present": True, "fiscal_validity_claimed": False})
+    db.commit()
+    return doc

@@ -572,6 +572,24 @@ class SpirometryExam(Base, TimestampMixin, LegacyMixin):
     )
 
 
+
+class ExternalSpirometryReport(Base):
+    """Externally authored report evidence. No internal signature or portal release."""
+
+    __tablename__ = "external_spirometry_reports"
+
+    exam_id: Mapped[str] = mapped_column(ForeignKey("spirometry_exams.id"), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(120), nullable=False)
+    reason: Mapped[str] = mapped_column(String(200), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    recorded_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    physician: Mapped[str | None] = mapped_column(String(120))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    pdf: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    pdf_sha256: Mapped[str | None] = mapped_column(String(64))
+    attached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
 class Consultation(Base, TimestampMixin, LegacyMixin):
     __tablename__ = "consultations"
     id: Mapped[str] = mapped_column(String(UUID_LEN), primary_key=True, default=new_uuid)

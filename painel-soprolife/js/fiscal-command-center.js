@@ -367,6 +367,9 @@
     refused: "Recusado antes do envio — nada foi enviado", expired: "Confirmação expirada — nada foi enviado",
     interrupted: "Executor interrompido — reconciliar (só consulta)",
   };
+  const SEFIN_ERROR_MESSAGES = {
+    E0008: "A data de emissão da DPS ficou posterior à data de processamento da SEFIN.",
+  };
   const FINAL_REQUEST = new Set(["issued", "reconciled", "rejected", "uncertain", "refused", "expired", "interrupted"]);
 
   function isProduction() { return !!(state.status && state.status.environment === "production"); }
@@ -565,6 +568,15 @@
         ${detail.noteLoading ? '<p role="status">Carregando a visualização da nota…</p>' : ""}
         ${detail.note ? noteHtml(detail.note) : ""}
         ${detail.preview !== undefined ? `<pre class="fiscal-xml-preview" tabindex="0">${esc(detail.preview)}</pre>` : ""}
+        ${m15().can("admin") && item.state === "failed" && item.last_error === "provider_lookup:http_404" ? `
+          <form class="fiscal-document-controls fiscal-document-form" data-nfse-manual-import>
+            <label>XML original da nota manual
+              <input name="file" type="file" accept=".xml,application/xml,text/xml" required>
+            </label>
+            <label><input type="checkbox" name="portal_confirmado" value="true" required>
+              Confirmei no portal que esta nota foi autorizada e corresponde ao atendimento</label>
+            <button type="submit" class="m15-btn m15-btn-sec">Vincular nota manual</button>
+          </form>` : ""}
         <form class="fiscal-document-controls fiscal-document-form" data-nfse-observation>
           <label>Situação vista no portal <select name="status" required>
             <option value="">Selecionar</option>
@@ -944,7 +956,10 @@
           ${r.kind === "issue" ? `<div><dt>Valor confirmado</dt><dd>${brl(r.amount_confirmed)}</dd></div>` : ""}
           <div><dt>Envios à SEFIN</dt><dd>${esc(r.provider_post_count)}</dd></div>
           ${r.external_id ? `<div class="fiscal-wide"><dt>Chave de acesso</dt><dd><code>${esc(r.external_id)}</code></dd></div>` : ""}
-          ${r.result_code ? `<div><dt>Código</dt><dd><code>${esc(r.result_code)}</code></dd></div>` : ""}
+          ${r.sefin_error_codes?.length ? r.sefin_error_codes.map((code) =>
+            `<div class="fiscal-wide"><dt>Erro SEFIN</dt><dd><code>${esc(code)}</code>
+              ${esc(SEFIN_ERROR_MESSAGES[code] || "")}</dd></div>`).join("") : ""}
+          ${r.result_code && !r.sefin_error_codes?.length ? `<div><dt>Código</dt><dd><code>${esc(r.result_code)}</code></dd></div>` : ""}
           ${r.fiscal_validity ? `<div><dt>Validade fiscal</dt><dd>Sim</dd></div>` : ""}
         </dl>
         ${FINAL_REQUEST.has(r.status) ? "" : "<p class=\"fiscal-empty\">Aguarde: esta janela atualiza sozinha.</p>"}`;
@@ -1425,6 +1440,11 @@
       } else {
         searchArchive(filters);
       }
+    } else if (form.matches(`#${ROOT} [data-nfse-manual-import]`) && state.documentDetail?.item) {
+      event.preventDefault();
+      const id = encodeURIComponent(state.documentDetail.item.id);
+      openDocument(`/fiscal/producao/documentos/${id}/importar-nota-manual`,
+        {method: "POST", body: new FormData(form)}, false);
     } else if (form.matches(`#${ROOT} [data-nfse-observation]`) && state.documentDetail?.item) {
       event.preventDefault();
       const status = new FormData(form).get("status");

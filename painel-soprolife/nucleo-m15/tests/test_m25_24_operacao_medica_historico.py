@@ -1131,3 +1131,38 @@ def test_o_envelope_da_lista_de_encerrados_e_declarado():
     )[0]
     assert 'closedExams: "itens"' in envelopes
     assert 'closureReasons: "motivos"' in envelopes
+
+
+def test_external_report_stages_and_original_bytes(client, auth):
+    _, exam = _criar_exame(client, auth, nome="Paciente Sintético Fluxo Externo")
+    path = f"/api/v1/laudos/exames/{exam['public_code']}/laudo-externo"
+    admin = auth("admin")
+    operational = auth("operacional")
+    payload = {"fornecedor": "Fornecedor Teste", "motivo": "Prazo urgente."}
+    referred = client.post(f"{path}/encaminhar", json=payload, headers=operational)
+    assert referred.status_code == 200, referred.text
+    assert referred.json()["encaminhamento_registrado_em"]
+    assert referred.json()["concluido_em"] is None
+    pdf = _minimal_pdf()
+    files = {"file": ("laudo.pdf", pdf, "application/pdf")}
+    assert client.post(f"{path}/pdf", data={"autenticidade_conferida": "true"},
+                       files=files, headers=admin).status_code == 409
+    completed = client.post(f"{path}/concluir", headers=operational, json={
+        "medico": "Médico Teste", "concluido_em": "2026-07-15T12:30:00-03:00",
+    })
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["anexado_em"] is None
+    assert completed.json()["entregue_em"] is None
+    attached = client.post(f"{path}/pdf", data={"autenticidade_conferida": "true"},
+                           files=files, headers=admin)
+    assert attached.status_code == 200, attached.text
+    assert attached.json()["anexado_em"]
+    assert attached.json()["entregue_em"] is None
+    assert client.get(f"{path}/pdf", headers=operational).status_code == 403
+    original = client.get(f"{path}/pdf", headers=admin)
+    assert original.content == pdf
+    assert original.headers["cache-control"] == "private, no-store"
+    assert client.post(f"{path}/entrega", headers=admin, json={"confirmado": False}).status_code == 422
+    delivered = client.post(f"{path}/entrega", headers=admin, json={"confirmado": True})
+    assert delivered.status_code == 200
+    assert delivered.json()["entregue_em"]

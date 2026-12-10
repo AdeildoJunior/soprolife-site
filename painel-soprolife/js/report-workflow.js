@@ -2642,7 +2642,8 @@
       ? state.closureReasons : [];
     // Fail closed: sem catálogo carregado, nenhuma opção — em vez de uma
     // lista inventada no navegador que o servidor recusaria.
-    return lista.map((item) => [item.chave, item.rotulo]);
+    return lista.filter((item) => item.chave !== "laudado_externamente")
+      .map((item) => [item.chave, item.rotulo]);
   }
 
   function renderClosureForm(exam) {
@@ -2669,6 +2670,9 @@
             ${options(motivos, "")}
           </select>
         </label>
+        <label>Fornecedor, se for laudo externo
+          <input name="fornecedor" maxlength="120">
+        </label>
         <label for="reportClosureNote">Observação
           <input id="reportClosureNote" name="observacao" maxlength="200"
             required aria-describedby="reportClosureNoteHelp"
@@ -2683,6 +2687,65 @@
           <button type="button" class="m15-btn" data-closure-cancel>Cancelar</button>
         </div>
       </form>`;
+  }
+
+  function renderExternalReport(item) {
+    const externo = item.laudo_externo;
+    const codigo = esc(item.exam_code);
+    const form = (action, body) => `<form data-external-report="${action}" data-exam="${codigo}"
+      class="report-closure-form">${body}</form>`;
+    if (!externo) {
+      return item.encerramento?.motivo === "laudado_externamente" ? form("encaminhar", `
+        <label>Fornecedor <input name="fornecedor" maxlength="120" required></label>
+        <label>Motivo administrativo <input name="motivo" maxlength="200" required></label>
+        <button class="m15-btn" type="submit">Registrar encaminhamento</button>`) : "";
+    }
+    return `
+      <span class="report-help">Encaminhamento registrado em
+        ${fmtDate(externo.encaminhamento_registrado_em, true)} · ${esc(externo.fornecedor)}</span>
+      ${externo.concluido_em ? `<span class="report-help">Laudado externamente em
+        ${fmtDate(externo.concluido_em, true)} · ${esc(externo.medico)}</span>` : form("concluir", `
+        <label>Médico <input name="medico" maxlength="120" required></label>
+        <label>Data e hora de conclusão <input name="concluido_em" type="datetime-local" required></label>
+        <button class="m15-btn" type="submit">Registrar conclusão</button>`)}
+      ${externo.anexado_em ? `<span class="report-help">PDF original anexado em
+        ${fmtDate(externo.anexado_em, true)}</span>` : "<span class='report-help'>PDF original pendente</span>"}
+      ${can("admin") && externo.concluido_em && !externo.anexado_em ? form("pdf", `
+        <label>PDF original do médico <input name="file" type="file" accept="application/pdf" required></label>
+        <label><input name="autenticidade_conferida" type="checkbox" value="true" required>
+          Conferi a identidade, a autoria e a assinatura do original</label>
+        <button class="m15-btn" type="submit">Anexar PDF original</button>`) : ""}
+      ${can("admin") && externo.anexado_em ? `<button type="button" class="m15-btn"
+        data-external-download="${codigo}">Baixar PDF original</button>` : ""}
+      ${externo.entregue_em ? `<span class="report-help">Entrega confirmada em
+        ${fmtDate(externo.entregue_em, true)}</span>` : "<span class='report-help'>Entrega sem confirmação</span>"}
+      ${can("admin") && externo.anexado_em && !externo.entregue_em ? form("entrega", `
+        <label><input type="checkbox" required>Confirmo que o laudo foi entregue ao paciente</label>
+        <button class="m15-btn" type="submit">Registrar entrega confirmada</button>`) : ""}`;
+  }
+
+  async function submitExternalReport(form) {
+    if (state.closureBusy) return;
+    const action = form.dataset.externalReport;
+    const data = new FormData(form);
+    let body = data;
+    if (action !== "pdf") {
+      const payload = Object.fromEntries(data);
+      if (payload.concluido_em) payload.concluido_em = new Date(payload.concluido_em).toISOString();
+      body = JSON.stringify(action === "entrega" ? {confirmado: true} : payload);
+    }
+    state.closureBusy = true;
+    try {
+      await client().api(`/laudos/exames/${encodeURIComponent(form.dataset.exam)}/laudo-externo/${action}`,
+        {method: "POST", body});
+      announce("Registro do laudo externo atualizado.", "ok");
+      await loadAuthenticatedData();
+    } catch (error) {
+      announce(readableError(error), "erro");
+    } finally {
+      state.closureBusy = false;
+      render();
+    }
   }
 
   function renderClosedExams() {
@@ -2721,6 +2784,7 @@
                 <span class="report-closed-when">Encerrado em ${
                   fmtDate(enc.encerrado_em, true)
                 }</span>
+                ${renderExternalReport(item)}
               </div>
               ${/* Reabrir é ROLE_ADMIN no servidor; o botão só aparece para
                     quem de fato consegue executá-lo, para não oferecer uma
@@ -5016,9 +5080,13 @@
     state.closureBusy = true;
     render();
     try {
+      const base = `/laudos/exames/${encodeURIComponent(codigo)}`;
+      const externo = payload.motivo === "encaminhado_laudo_externo";
       const resposta = await client().api(
-        `/laudos/exames/${encodeURIComponent(codigo)}/encerramento`,
-        { method: "POST", body: JSON.stringify(payload) }
+        externo ? `${base}/laudo-externo/encaminhar` : `${base}/encerramento`,
+        { method: "POST", body: JSON.stringify(externo
+          ? {fornecedor: form.elements.fornecedor.value.trim(), motivo: payload.observacao}
+          : payload) }
       );
       // `alterado: false` é sucesso, não erro: alguém já havia encerrado
       // este exame. Dizer isso é melhor do que fingir que a ação aconteceu
@@ -5336,6 +5404,11 @@
       return;
     }
     // ---------------------------------------------------------- M25.24
+    if (button.matches("[data-external-download]")) {
+      client().apiBlob(`/laudos/exames/${encodeURIComponent(button.dataset.externalDownload)}/laudo-externo/pdf`)
+        .then(saveBlob).catch((error) => announce(readableError(error), "erro"));
+      return;
+    }
     if (button.matches("[data-closure-open]")) {
       const codigo = button.getAttribute("data-closure-open");
       // O mesmo botão alterna: reabrir o formulário do exame já escolhido
@@ -5773,6 +5846,8 @@
       openCorrection(event.target);
     } else if (event.target.id === "reportSignatureAssetForm") {
       uploadSignatureAsset(event.target);
+    } else if (event.target.matches("[data-external-report]")) {
+      submitExternalReport(event.target);
     } else if (event.target.id === "reportClosureForm") {
       closeExamAsHistorical(event.target);
     } else if (event.target.matches("[data-report-return-correction-form]")) {

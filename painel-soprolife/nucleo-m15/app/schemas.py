@@ -10,7 +10,7 @@ import re
 import unicodedata
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .finance_categories import CATEGORIA_CONSULTA as _CATEGORIA_CONSULTA
 from .finance_categories import CATEGORIA_ESPIROMETRIA as _CATEGORIA_ESPIROMETRIA
@@ -1137,6 +1137,7 @@ ReportCorrectionReason = Literal[
 # coisa. Precisa ficar igual a `services/exam_closure.CLOSURE_REASONS` — há
 # teste que falha se as duas listas divergirem.
 ExamClosureReason = Literal[
+    "encaminhado_laudo_externo",
     "laudado_externamente",
     "laudo_externo_ja_entregue",
     "laudo_externo_e_teste_do_fluxo",
@@ -1214,6 +1215,20 @@ class ReportReassignment(StrictModel):
     physician_profile_id: str = Field(min_length=36, max_length=36)
     expected_assignment_id: str = Field(min_length=36, max_length=36)
     reason_code: ReportReassignmentReason
+
+
+class ExternalReportReferral(StrictModel):
+    fornecedor: str = Field(min_length=1, max_length=120)
+    motivo: str = Field(min_length=1, max_length=200)
+
+
+class ExternalReportCompletion(StrictModel):
+    medico: str = Field(min_length=1, max_length=120)
+    concluido_em: AwareDatetime
+
+
+class ExternalReportDelivery(StrictModel):
+    confirmado: Literal[True]
 
 
 class ExamOperationalClosure(StrictModel):
