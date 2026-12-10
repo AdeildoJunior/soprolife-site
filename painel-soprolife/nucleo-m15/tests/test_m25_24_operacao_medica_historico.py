@@ -1134,6 +1134,8 @@ def test_o_envelope_da_lista_de_encerrados_e_declarado():
 
 
 def test_external_report_stages_and_original_bytes(client, auth):
+    from app.services.report_pades import prepare_pades
+
     _, exam = _criar_exame(client, auth, nome="Paciente Sintético Fluxo Externo")
     path = f"/api/v1/laudos/exames/{exam['public_code']}/laudo-externo"
     admin = auth("admin")
@@ -1143,7 +1145,7 @@ def test_external_report_stages_and_original_bytes(client, auth):
     assert referred.status_code == 200, referred.text
     assert referred.json()["encaminhamento_registrado_em"]
     assert referred.json()["concluido_em"] is None
-    pdf = _minimal_pdf()
+    pdf = prepare_pades(_minimal_pdf(), reason="Teste", location="Teste").data
     files = {"file": ("laudo.pdf", pdf, "application/pdf")}
     assert client.post(f"{path}/pdf", data={"autenticidade_conferida": "true"},
                        files=files, headers=admin).status_code == 409

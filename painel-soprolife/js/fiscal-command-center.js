@@ -546,7 +546,9 @@
         </div>
         ${item.authorization_at ? `<p>Registro de autorização no painel em ${esc(documentTime(item.authorization_at))}.</p>` : ""}
         ${item.last_error ? `<p>Última tentativa fiscal: <code>${esc(item.last_error)}</code></p>` : ""}
-        ${item.issue_codes?.length ? `<p>Código da emissão: <code>${esc(item.issue_codes.join(", "))}</code></p>` : ""}
+        ${item.issue_codes?.length ? item.issue_codes.map((code) =>
+          `<p>Erro SEFIN <code>${esc(code)}</code> ${esc(SEFIN_ERROR_MESSAGES[code] || "")}</p>`
+        ).join("") : ""}
         ${item.lookup_result ? `<p>Última consulta SEFIN: <code>${esc(item.lookup_result)}</code></p>` : ""}
         ${item.sefin_event ? `<p>Evento vinculado confirmado pela SEFIN: <code>${esc(item.sefin_event)}</code>,
           conferido em ${esc(documentTime(item.sefin_event_at))}.</p>` : ""}

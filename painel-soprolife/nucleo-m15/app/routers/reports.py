@@ -2078,14 +2078,15 @@ async def attach_external_report(
     limit = get_settings().reports_max_upload_bytes
     raw = await _read_upload_bounded(file, max_size_bytes=limit)
     try:
-        validate_pdf_bytes(raw, max_size_bytes=limit)
-    except InvalidPdfError:
-        raise ReportDomainError(422, "pdf_externo_invalido", "O arquivo não é um PDF válido.") from None
+        validated = validate_pdf_bytes(raw, max_size_bytes=limit,
+                                       declared_content_type=file.content_type, allow_signature_form=True)
+    except InvalidPdfError as exc:
+        raise ReportDomainError(422, exc.codigo, exc.mensagem) from None
     exam = _external_exam(db, exam_code)
     row = _external_evidence(db, exam)
     if row.completed_at is None:
         raise ReportDomainError(409, "laudo_externo_pendente", "Registre a conclusão antes de anexar.")
-    digest = hashlib.sha256(raw).hexdigest()
+    digest = validated.sha256
     if row.pdf_sha256 is not None:
         if row.pdf_sha256 == digest:
             return _external_report_data(row)
