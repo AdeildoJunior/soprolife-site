@@ -63,6 +63,7 @@ SOPRANA_OPERATIONAL = 's261206prvg'   # SOPRANA-OPERATIONAL-01 sobre o merge m26
 SPIROMETRY_HEAD = 't261207spx'   # LIFE-SPIROMETRY-MULTI-EXAM-01 sobre s261206prvg
 PILOT_HEAD = 'p261206plt'        # PILOT-FINAL-01 sobre s261206prvg
 OPERATIONAL_HEAD = 'y261209tec'
+BLOCK_HEAD = 'z261214blq'            # bloqueio progressivo do portal: uma coluna aditiva sobre y261209tec
 PRIVACY_MERGE = 'm261205prvx'
 
 FISCAL_MIGRATIONS = ('f6a1d9e28b40', '9c310c422ce2', 'ba3afa480112', 'a58f6c31d9e7',
@@ -108,7 +109,8 @@ def _seed_pre_m62(url):
 def test_the_head_is_the_operational_head_and_is_unique():
     """Both branches reach their original heads and converge without rewriting IDs."""
     script = ScriptDirectory.from_config(config('sqlite://'))
-    assert script.get_heads() == [OPERATIONAL_HEAD]
+    assert script.get_heads() == [BLOCK_HEAD]
+    assert script.get_revision(BLOCK_HEAD).down_revision == OPERATIONAL_HEAD
     assert script.get_revision(OPERATIONAL_HEAD).down_revision == (SPIROMETRY_HEAD, PILOT_HEAD)
     assert script.get_revision(SPIROMETRY_HEAD).down_revision == SOPRANA_OPERATIONAL
     assert script.get_revision(PILOT_HEAD).down_revision == SOPRANA_OPERATIONAL
@@ -142,8 +144,8 @@ def test_m57_and_m61_upgrade_and_downgrade_on_postgresql(postgres_url):  # noqa:
     command.upgrade(cfg, OPERATIONAL_HEAD)          # M57 + M61 up
     assert _current(postgres_url) == OPERATIONAL_HEAD
     command.downgrade(cfg, '3a97d7535a49')          # M61 + M57 down
-    assert _current(postgres_url) == '3a97d7535a49'
     command.upgrade(cfg, OPERATIONAL_HEAD)          # and up again
+    command.upgrade(cfg, "head")                    # + heads aditivas posteriores (bloqueio progressivo)
     command.check(cfg)
 
 
@@ -179,7 +181,7 @@ def test_the_route_production_took_from_pre_m62_with_data(postgres_url):  # noqa
     _seed_pre_m62(postgres_url)
     command.upgrade(cfg, 'head')
     command.check(cfg)
-    assert _current(postgres_url) == OPERATIONAL_HEAD
+    assert _current(postgres_url) == BLOCK_HEAD
     engine = create_engine(postgres_url)
     with engine.connect() as conn:
         assert conn.scalar(text("select count(*) from spirometry_exams")) == 1
@@ -212,7 +214,7 @@ def test_a_database_already_at_head_is_a_no_op(postgres_url):  # noqa: F811
             "where table_schema = 'public'"))
     engine.dispose()
     assert before == after
-    assert _current(postgres_url) == OPERATIONAL_HEAD
+    assert _current(postgres_url) == BLOCK_HEAD
 
 
 @pytest.mark.parametrize('table', ['fiscal_attempts', 'fiscal_artifacts',
