@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..audit import audit
@@ -52,6 +52,8 @@ from ..models import (
     ASSINADO_VALIDADO_EXTERNAMENTE,
     RESULTADO_ACESSADO,
     RESULTADO_COOLDOWN_MINUTOS,
+    RESULTADO_COOLDOWNS_PROGRESSIVOS_MINUTOS,
+    RESULTADO_NIVEL_TRAVA,
     RESULTADO_DISPONIVEL,
     RESULTADO_ENVIADO,
     RESULTADO_MAX_TENTATIVAS,
@@ -312,6 +314,7 @@ def regenerate(
     acesso.sent_at = None
     acesso.failed_attempts = 0
     acesso.locked_until = None
+    acesso.lockout_level = 0
     acesso.expires_at = agora() + timedelta(
         days=settings.portal_access_ttl_days
     )
@@ -393,9 +396,24 @@ def is_expired(acesso: PatientResultAccess, *, referencia: datetime | None = Non
     return limite is None or limite <= (referencia or agora())
 
 
+def is_hard_locked(acesso: PatientResultAccess) -> bool:
+    """Travado até nova emissão do link pela equipe."""
+
+    return (acesso.lockout_level or 0) >= RESULTADO_NIVEL_TRAVA
+
+
 def is_locked(acesso: PatientResultAccess, *, referencia: datetime | None = None) -> bool:
+    if is_hard_locked(acesso):
+        return True
     ate = _como_utc(acesso.locked_until)
     return ate is not None and ate > (referencia or agora())
+
+
+def cooldown_minutes(nivel: int) -> int:
+    """Resfriamento do nível (1, 2, 3...). Nível >= trava: sem prazo."""
+
+    tabela = RESULTADO_COOLDOWNS_PROGRESSIVOS_MINUTOS or (RESULTADO_COOLDOWN_MINUTOS,)
+    return tabela[min(max(nivel, 1), len(tabela)) - 1]
 
 
 def find_by_token(db: Session, token: str) -> PatientResultAccess | None:
@@ -422,25 +440,65 @@ def check_birthdate(pessoa: "PacientePortal", valor: date) -> bool:
     return pessoa.data_nascimento == valor
 
 
-def register_failure(acesso: PatientResultAccess) -> None:
-    """Conta a tentativa errada e aplica o resfriamento quando estoura.
+def reserve_attempt(db: Session, acesso: PatientResultAccess) -> bool:
+    """Reserva UMA tentativa no banco ANTES de comparar a data.
 
-    O contador vive no BANCO, e não em memória: reiniciar o processo público
-    não pode ser a forma de zerar o bloqueio.
+    É um UPDATE condicional e atômico: só passa se o link não está em
+    resfriamento, não está travado e ainda tem tentativas na janela. Duas
+    requisições simultâneas no mesmo link disputam a mesma linha — no
+    PostgreSQL a segunda espera a primeira e reavalia o WHERE —, então
+    nenhuma corrida permite mais de RESULTADO_MAX_TENTATIVAS comparações
+    por janela, nem tentativas distribuídas por muitos IPs, nem um restart
+    do processo. Devolve False quando a tentativa não pode acontecer.
     """
 
-    acesso.failed_attempts += 1
-    if acesso.failed_attempts >= RESULTADO_MAX_TENTATIVAS:
-        acesso.locked_until = agora() + timedelta(
-            minutes=RESULTADO_COOLDOWN_MINUTOS
-        )
-        acesso.failed_attempts = 0
+    model = type(acesso)
+    momento = agora()
+    resultado = db.execute(
+        update(model)
+        .where(model.id == acesso.id)
+        .where(model.failed_attempts < RESULTADO_MAX_TENTATIVAS)
+        .where(model.lockout_level < RESULTADO_NIVEL_TRAVA)
+        .where((model.locked_until.is_(None)) | (model.locked_until <= momento))
+        .values(failed_attempts=model.failed_attempts + 1)
+        .execution_options(synchronize_session=False)
+    )
+    db.refresh(acesso)
+    return resultado.rowcount == 1
+
+
+def register_failure(db: Session, acesso: PatientResultAccess) -> bool:
+    """A tentativa reservada falhou. Fecha a janela quando ela se esgota.
+
+    O contador já subiu em `reserve_attempt`. Aqui só se decide o bloqueio:
+    esgotada a janela, o nível sobe um degrau e o resfriamento cresce; no
+    nível de trava, o link para até a equipe emitir outro. O nível NÃO
+    zera com o fim do resfriamento — é isso que impede ciclos infinitos.
+    Devolve True quando esta falha aplicou um bloqueio.
+    """
+
+    model = type(acesso)
+    nivel_novo = (acesso.lockout_level or 0) + 1
+    if nivel_novo >= RESULTADO_NIVEL_TRAVA:
+        ate = None
+    else:
+        ate = agora() + timedelta(minutes=cooldown_minutes(nivel_novo))
+    resultado = db.execute(
+        update(model)
+        .where(model.id == acesso.id)
+        .where(model.failed_attempts >= RESULTADO_MAX_TENTATIVAS)
+        .values(failed_attempts=0, lockout_level=model.lockout_level + 1, locked_until=ate)
+        .execution_options(synchronize_session=False)
+    )
+    db.refresh(acesso)
+    return resultado.rowcount == 1
 
 
 def register_success(acesso: PatientResultAccess) -> None:
     momento = agora()
     acesso.failed_attempts = 0
     acesso.locked_until = None
+    acesso.lockout_level = 0
     if acesso.first_access_at is None:
         acesso.first_access_at = momento
     acesso.last_access_at = momento

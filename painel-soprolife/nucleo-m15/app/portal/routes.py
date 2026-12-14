@@ -83,8 +83,12 @@ MSG_INVALIDO = (
     "Não foi possível abrir este resultado. Confira o link recebido e a data "
     "de nascimento informada."
 )
+# Uma só mensagem para resfriamento curto, longo e trava: quem tem o link
+# não descobre em que degrau está, e o paciente legítimo sempre recebe a
+# saída que funciona em qualquer caso (pedir um novo link).
 MSG_TENTATIVAS = (
-    "Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente."
+    "Muitas tentativas seguidas. Aguarde e tente novamente mais tarde. Se "
+    "não conseguir, fale com a SoproLife para receber um novo link."
 )
 MSG_EXPIRADO = (
     "Este acesso expirou. Entre em contato com a SoproLife para gerar um "
@@ -212,8 +216,14 @@ def abrir_acesso(
     if pessoa is None or pessoa.arquivado:
         raise _invalido()
 
+    # A tentativa é reservada no banco ANTES da comparação (atômico): corrida,
+    # restart e IPs distribuídos não abrem tentativas extras.
+    if not prs.reserve_attempt(db, acesso):
+        db.rollback()
+        raise _tentativas()
+
     if not prs.check_birthdate(pessoa, payload.nascimento):
-        prs.register_failure(acesso)
+        bloqueou = prs.register_failure(db, acesso)
         limitador.registrar_falha(origem)
         audit(
             db,
@@ -222,6 +232,17 @@ def abrir_acesso(
             entidade_id=acesso.id,
             detalhes={"motivo": "segundo_fator", "status": acesso.status},
         )
+        if bloqueou:
+            audit(
+                db,
+                "resultado_portal_bloqueio_progressivo",
+                entidade=acesso.__tablename__,
+                entidade_id=acesso.id,
+                detalhes={
+                    "nivel": acesso.lockout_level,
+                    "travado": prs.is_hard_locked(acesso),
+                },
+            )
         db.commit()
         raise _invalido()
 

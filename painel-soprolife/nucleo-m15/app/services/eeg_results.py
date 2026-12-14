@@ -87,6 +87,7 @@ def issue(db: Session, document_id: str, user_id: str, *, regenerate=False):
         access.revoked_at = access.revoked_motivo = access.revoked_by_user_id = None
         access.failed_attempts = 0
         access.locked_until = None
+        access.lockout_level = 0
         access.expires_at = prs.agora() + timedelta(days=settings.portal_access_ttl_days)
         audit(db, "eeg.resultado_acesso_gerado", "eeg_result_accesses", access.id,
               user_id=user_id, detalhes={"version": access.generation, "status": access.status})

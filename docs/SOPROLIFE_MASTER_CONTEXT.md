@@ -1072,6 +1072,10 @@ e auditoria; reagendar continua pelo serviço de contato, sem emissão fiscal.
   aceite automático com guardas documentais (`signature_acceptance.py`).
 - **Portal de resultados:** token HMAC no fragmento da URL; banco guarda só
   `sha256(token)`; papel PostgreSQL `soprolife_portal` com GRANT por coluna.
+  Bloqueio progressivo por link (z261214blq): tentativa reservada por UPDATE
+  atômico antes da comparação; 5 erros por janela; resfriamentos 15/60/240 min;
+  4º degrau trava até nova emissão (regenerate, auditado); nível só zera em
+  acesso bem-sucedido ou reemissão; resposta 429 única para todos os degraus.
 - **QR/verificação pública** do laudo e nomes de download determinísticos.
 
 **Reteste de controle (M26.36).** `spirometry_exams.reteste_sem_cobranca`

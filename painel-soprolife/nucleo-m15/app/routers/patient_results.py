@@ -122,6 +122,10 @@ def resumo_do_acesso(acesso: PatientResultAccess | None) -> dict:
         "revogado_em": _iso(acesso.revoked_at),
         "expira_em": _iso(acesso.expires_at),
         "expirado": prs.is_expired(acesso),
+        # Para a equipe: o link está em resfriamento ou travado por
+        # tentativas erradas? A saída legítima é "Gerar novo link".
+        "bloqueado": prs.is_locked(acesso),
+        "travado": prs.is_hard_locked(acesso),
         "downloads": acesso.download_count,
     }
 

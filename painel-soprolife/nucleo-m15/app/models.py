@@ -2895,6 +2895,14 @@ RESULTADO_STATUS_VALUES = (
 # restart do processo público.
 RESULTADO_MAX_TENTATIVAS = 5
 RESULTADO_COOLDOWN_MINUTOS = 15
+# Bloqueio PROGRESSIVO (por link). Cada janela de RESULTADO_MAX_TENTATIVAS
+# erros sobe um nível; o resfriamento cresce com o nível e, no nível
+# RESULTADO_NIVEL_TRAVA, o link só volta a funcionar com nova emissão pela
+# equipe (regenerate, auditado). Quem erra uma ou duas vezes nunca percebe
+# nada; o teto absoluto por link fica em MAX × TRAVA tentativas erradas.
+# O nível só zera num acesso bem-sucedido ou na reemissão do link.
+RESULTADO_COOLDOWNS_PROGRESSIVOS_MINUTOS = (15, 60, 240)
+RESULTADO_NIVEL_TRAVA = 4
 # Prazo do acesso externo. Resultado de exame é consultado depois — 90 dias é
 # o meio-termo entre "o paciente perdeu o laudo na véspera da consulta" e
 # "um link de documento médico vivo para sempre". Renovável pelo admin.
@@ -3000,6 +3008,9 @@ class PatientResultAccess(Base):
     locked_until: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
+    lockout_level: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     __table_args__ = (
         CheckConstraint(
             f"status IN {RESULTADO_STATUS_VALUES!r}",
@@ -3007,6 +3018,7 @@ class PatientResultAccess(Base):
         ),
         CheckConstraint("generation >= 1", name="resultado_generation_positiva"),
         CheckConstraint("failed_attempts >= 0", name="resultado_tentativas"),
+        CheckConstraint("lockout_level >= 0", name="resultado_nivel_bloqueio"),
         CheckConstraint("download_count >= 0", name="resultado_downloads"),
         # Revogado é tudo-ou-nada: quando e por quê andam juntos. Meia
         # evidência de revogação não explica nada meses depois.
@@ -3754,6 +3766,9 @@ class EegResultAccess(Base):
     locked_until: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
+    lockout_level: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     __table_args__ = (
         CheckConstraint(
             f"status IN {RESULTADO_STATUS_VALUES!r}",
@@ -3761,6 +3776,7 @@ class EegResultAccess(Base):
         ),
         CheckConstraint("generation >= 1", name="resultado_generation_positiva"),
         CheckConstraint("failed_attempts >= 0", name="resultado_tentativas"),
+        CheckConstraint("lockout_level >= 0", name="resultado_nivel_bloqueio"),
         CheckConstraint("download_count >= 0", name="resultado_downloads"),
         # Revogado é tudo-ou-nada: quando e por quê andam juntos. Meia
         # evidência de revogação não explica nada meses depois.

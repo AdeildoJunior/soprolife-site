@@ -69,7 +69,8 @@ GRANT SELECT (id, report_document_id, kind, version_number, storage_path,
 -- Tabelas do próprio portal.
 GRANT SELECT ON patient_result_accesses TO soprolife_portal;
 GRANT UPDATE (status, sent_at, first_access_at, last_access_at,
-              last_download_at, download_count, failed_attempts, locked_until)
+              last_download_at, download_count, failed_attempts, locked_until,
+              lockout_level)
   ON patient_result_accesses TO soprolife_portal;
 GRANT SELECT, INSERT ON patient_result_sessions TO soprolife_portal;
 GRANT UPDATE (revoked_at) ON patient_result_sessions TO soprolife_portal;
@@ -127,7 +128,8 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 \set ON_ERROR_STOP on
 GRANT SELECT ON eeg_result_accesses TO soprolife_portal;
 GRANT UPDATE (status, sent_at, first_access_at, last_access_at,
-              last_download_at, download_count, failed_attempts, locked_until)
+              last_download_at, download_count, failed_attempts, locked_until,
+              lockout_level)
   ON eeg_result_accesses TO soprolife_portal;
 GRANT SELECT, INSERT ON eeg_result_sessions TO soprolife_portal;
 GRANT UPDATE (revoked_at) ON eeg_result_sessions TO soprolife_portal;
