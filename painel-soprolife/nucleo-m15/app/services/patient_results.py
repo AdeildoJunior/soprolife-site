@@ -388,6 +388,56 @@ def mark_sent(
     return acesso
 
 
+# ------------------------------------------------- restauração de backup
+
+# Um backup antigo devolve o hash de links já revogados ou trocados. E como o
+# token deriva de (id, generation), reemitir a partir da geração restaurada
+# recriaria um link que já circulou. O salto afasta as duas coisas.
+SALTO_GERACAO_RESTAURACAO = 1000
+MOTIVO_RESTAURACAO = "restauracao_de_backup"
+
+
+def invalidate_after_restore(
+    db: Session, *, user_id: str, executar: bool = False
+) -> dict[str, int]:
+    """Depois de restaurar um backup, e ANTES de religar o portal.
+
+    O banco restaurado não sabe o que foi revogado depois dele, então a
+    única leitura segura é não confiar em link nenhum: todos os acessos
+    vigentes são revogados, todas as sessões caem e a geração salta. A
+    equipe reemite por paciente, com auditoria. Sem `executar`, só conta.
+    Rodar de novo mais tarde derruba também o que a equipe já reemitiu.
+    """
+
+    total = {"acessos": 0, "revogados": 0, "sessoes": 0}
+    for model, modelo_sessao in (
+        (PatientResultAccess, PatientResultSession),
+        (EegResultAccess, EegResultSession),
+    ):
+        consulta = select(model)
+        if executar:
+            consulta = consulta.with_for_update()
+        for acesso in db.execute(consulta).scalars().all():
+            total["acessos"] += 1
+            vigente = acesso.status != RESULTADO_REVOGADO
+            total["revogados"] += vigente
+            if not executar:
+                total["sessoes"] += len(db.execute(
+                    select(modelo_sessao.id).where(
+                        modelo_sessao.access_id == acesso.id,
+                        modelo_sessao.revoked_at.is_(None),
+                    )
+                ).all())
+                continue
+            # Também nos já revogados: reemiti-los derivaria a geração
+            # seguinte, que pode ter circulado depois do backup.
+            acesso.generation += SALTO_GERACAO_RESTAURACAO
+            total["sessoes"] += revoke_sessions(db, acesso)
+            if vigente:
+                revoke(db, acesso, user_id=user_id, motivo=MOTIVO_RESTAURACAO)
+    return total
+
+
 # ----------------------------------------------------- validade e fatores
 
 

@@ -1076,6 +1076,8 @@ e auditoria; reagendar continua pelo serviço de contato, sem emissão fiscal.
   atômico antes da comparação; 5 erros por janela; resfriamentos 15/60/240 min;
   4º degrau trava até nova emissão (regenerate, auditado); nível só zera em
   acesso bem-sucedido ou reemissão; resposta 429 única para todos os degraus.
+  Após restaurar backup, antes de religar o portal: `app.cli
+  portal-invalidar-restauracao` (o dump traz de volta links já revogados).
 - **QR/verificação pública** do laudo e nomes de download determinísticos.
 
 **Reteste de controle (M26.36).** `spirometry_exams.reteste_sem_cobranca`

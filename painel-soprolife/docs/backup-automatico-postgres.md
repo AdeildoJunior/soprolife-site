@@ -52,6 +52,21 @@ systemctl list-timers | grep soprolife-backup-postgres        # próxima = 02:00
 **Não fazer restore em produção.** A validação do dump é apenas estrutural
 (`pg_restore --list`), sem carregar dados.
 
+## Depois de restaurar: links de resultado
+
+Um backup restaurado devolve como válidos links de resultado que foram
+revogados ou trocados depois dele, e zera bloqueios. Com o portal público
+**parado**, depois do restore e de `alembic upgrade head`:
+
+```bash
+python -m app.cli portal-invalidar-restauracao --usuario EMAIL             # só conta
+python -m app.cli portal-invalidar-restauracao --usuario EMAIL --executar  # revoga
+```
+
+Só então religar o portal. Todos os links vigentes deixam de abrir; a equipe
+reemite por paciente. Executar uma única vez por restauração: repetir derruba
+também o que já foi reemitido.
+
 ## Observação sobre fuso
 
 `OnCalendar=*-*-* 02:00:00 America/Sao_Paulo` exige systemd ≥ 252. Em systemd

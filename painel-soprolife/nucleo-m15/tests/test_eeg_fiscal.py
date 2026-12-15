@@ -178,6 +178,6 @@ def test_arquivos_fiscais_privados_integridade_e_autorizacao(client, auth, db, u
     response = client.get(base + '/' + aid + '/conteudo', headers=auth())
     assert response.status_code == 200 and response.content == content
     assert response.headers['content-type'].startswith('application/xml')
-    assert response.headers['cache-control'] == 'no-store'
+    assert response.headers['cache-control'] == 'private, no-store'
     (root / stored.relative_path).write_bytes(b'changed')
     assert client.get(base + '/' + aid + '/conteudo', headers=auth()).status_code == 409

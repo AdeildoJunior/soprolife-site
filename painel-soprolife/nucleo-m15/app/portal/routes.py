@@ -87,8 +87,9 @@ MSG_INVALIDO = (
 # não descobre em que degrau está, e o paciente legítimo sempre recebe a
 # saída que funciona em qualquer caso (pedir um novo link).
 MSG_TENTATIVAS = (
-    "Muitas tentativas seguidas. Aguarde e tente novamente mais tarde. Se "
-    "não conseguir, fale com a SoproLife para receber um novo link."
+    "Para proteger seus dados, o acesso foi suspenso após tentativas "
+    "incorretas. Aguarde e tente mais tarde ou fale com a SoproLife para "
+    "receber um novo link. Não envie fotos de documentos pelo Instagram."
 )
 MSG_EXPIRADO = (
     "Este acesso expirou. Entre em contato com a SoproLife para gerar um "

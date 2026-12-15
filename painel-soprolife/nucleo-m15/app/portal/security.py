@@ -204,15 +204,17 @@ def origem_da_requisicao(request: Request) -> str:
     """Endereço de rede para fins de limite, nunca persistido.
 
     O processo escuta só em loopback e recebe tráfego exclusivamente do
-    nginx local, então o primeiro salto de `X-Forwarded-For` é confiável
-    aqui — e sem ele todo mundo viraria "127.0.0.1" e o limite não valeria
-    nada.
+    nginx local, que ACRESCENTA o endereço real ao FIM de `X-Forwarded-For`
+    (`$proxy_add_x_forwarded_for`). Só o último salto é dele; os anteriores
+    vieram do cliente e podem ser inventados — confiar no primeiro deixaria
+    alguém escapar do limite trocando de valor, ou gastar o limite em nome
+    do endereço de outro paciente.
     """
 
     encaminhado = request.headers.get("X-Forwarded-For", "")
     if encaminhado:
-        primeiro = encaminhado.split(",")[0].strip()
-        if primeiro:
-            return primeiro[:64]
+        ultimo = encaminhado.split(",")[-1].strip()
+        if ultimo:
+            return ultimo[:64]
     cliente = request.client
     return cliente.host if cliente else "desconhecido"

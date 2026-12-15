@@ -1363,6 +1363,29 @@ def cmd_reabrir_exame(args) -> int:
         db.close()
 
 
+def cmd_portal_invalidar_restauracao(args) -> int:
+    """Após restaurar backup, antes de religar o portal. Dry-run por padrão."""
+
+    from .services.patient_results import invalidate_after_restore
+
+    db = _session()
+    try:
+        usuario = _usuario_por_email(db, args.usuario)
+        if usuario is None:
+            print(json.dumps({"ok": False, "code": "usuario_nao_encontrado"}),
+                  file=sys.stderr)
+            return 1
+        total = invalidate_after_restore(
+            db, user_id=usuario.id, executar=args.executar
+        )
+        if args.executar:
+            db.commit()
+        print(json.dumps({"ok": True, "dry_run": not args.executar, **total}))
+        return 0
+    finally:
+        db.close()
+
+
 def cmd_corrigir_broncodilatador(args) -> int:
     """M25.24 — corrige `broncodilatador` a partir de evidência documental.
 
@@ -1965,6 +1988,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--executar", action="store_true",
                    help="Grava de verdade (sem isso é dry-run)")
     p.set_defaults(func=cmd_corrigir_broncodilatador)
+
+    p = sub.add_parser(
+        "portal-invalidar-restauracao",
+        help="Após restaurar backup: revoga todos os links de resultado e derruba as sessões",
+    )
+    p.add_argument("--usuario", required=True, help="E-mail de quem executa")
+    p.add_argument("--executar", action="store_true",
+                   help="Grava de verdade (sem isso é dry-run)")
+    p.set_defaults(func=cmd_portal_invalidar_restauracao)
 
     p = sub.add_parser("connect", help="CONNECT-02-A — manutenção da persistência do Connect (não-prod)")
     csub = p.add_subparsers(dest="connect_cmd", required=True)
