@@ -52,20 +52,29 @@ systemctl list-timers | grep soprolife-backup-postgres        # próxima = 02:00
 **Não fazer restore em produção.** A validação do dump é apenas estrutural
 (`pg_restore --list`), sem carregar dados.
 
-## Depois de restaurar: links de resultado
+## Restauração: trava obrigatória do portal de resultados
 
 Um backup restaurado devolve como válidos links de resultado que foram
-revogados ou trocados depois dele, e zera bloqueios. Com o portal público
-**parado**, depois do restore e de `alembic upgrade head`:
+revogados ou trocados depois dele, e zera bloqueios. Toda restauração do banco
+que guarda esses acessos passa por esta sequência, sem exceção:
 
 ```bash
-python -m app.cli portal-invalidar-restauracao --usuario EMAIL             # só conta
-python -m app.cli portal-invalidar-restauracao --usuario EMAIL --executar  # revoga
+cd /opt/soprolife/soprolife-site/painel-soprolife/nucleo-m15/scripts
+sudo ./recuperacao-portal-resultados.sh bloquear        # ANTES de restaurar
+# ... restauração humana (m15-2-proxy-seguro-deploy-vps.md, seção Rollback) ...
+sudo ./recuperacao-portal-resultados.sh liberar EMAIL   # só depois de validar
 ```
 
-Só então religar o portal. Todos os links vigentes deixam de abrir; a equipe
-reemite por paciente. Executar uma única vez por restauração: repetir derruba
-também o que já foi reemitido.
+- `bloquear` para o portal e impede que o systemd o ligue, inclusive após
+  reboot, `restart` ou outro deploy.
+- `liberar` aplica as migrações, revoga **todos** os links e sessões anteriores
+  (`portal-invalidar-restauracao`, auditado) e confere, com o papel e o banco
+  que o portal realmente usa, que não sobrou link nem sessão. Só então remove a
+  trava. Qualquer falha mantém o portal fora do ar.
+- A equipe reemite os links por paciente **depois** de `liberar`. Repetir
+  `liberar` derruba também o que já foi reemitido.
+- A trava depende de `bloquear` ter sido executado: o sistema não detecta
+  sozinho um banco restaurado por fora deste roteiro.
 
 ## Observação sobre fuso
 

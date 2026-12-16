@@ -62,7 +62,9 @@ Regras que valem em todo o documento:
    `createdb <nome>_restore && pg_restore -d <nome>_restore --exit-on-error <dump>`,
    depois comparar contagem de todas as tabelas e `alembic_version`
    (ensaiado na CONNECT-INTEGRATION-04 com os dois bancos da demo: idênticos).
-5. Restauração real (só no rollback de dados, HUMANO): restaurar, e **antes de
+5. Restauração real (só no rollback de dados, HUMANO): travar o portal de
+   resultados (`recuperacao-portal-resultados.sh bloquear`; volta só por
+   `liberar`, ver `backup-automatico-postgres.md`), restaurar, e **antes de
    reabrir acesso** reaplicar eliminações:
    `python -m app.cli connect reaplicar-eliminacoes <arquivo>`.
 

@@ -194,6 +194,12 @@ realmente necessário, pare a API, crie outro dump, restaure o dump verificado
 em banco novo e troque a conexão apenas após validação. Não use downgrade ou
 drop improvisado em produção.
 
+**Obrigatório:** antes de restaurar, rode `recuperacao-portal-resultados.sh
+bloquear`; o portal de resultados só volta por `recuperacao-portal-resultados.sh
+liberar EMAIL`, que revoga os links e sessões anteriores e confere o resultado.
+Sem isso, links já revogados voltariam a abrir. Ao trocar a conexão, troque nos
+dois ambientes (API e portal). Detalhes em `backup-automatico-postgres.md`.
+
 Em falha, o deploy para a API nova, preserva banco/backups, captura o journal e
 indica este runbook. A investigação e o rollback são manuais para evitar perda.
 
