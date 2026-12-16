@@ -193,3 +193,50 @@ def test_links_preexistentes_upgrade_e_rollback(postgres_url):
         command.upgrade(cfg, "head")  # reaplicável depois do rollback
     finally:
         eng.dispose()
+
+
+# ------------------------------------------------------------ espirometria
+
+from .test_m26_4_portal_resultados import _entrar, _token, caso_a, caso_b, portal_ligado  # noqa: E402
+
+
+@pytest.fixture()
+def papel_completo(engine):
+    """O SQL de produção INTEIRO (não só o trecho EEG), num papel descartável."""
+    role = "blq_portal_" + uuid4().hex[:8]
+    sql = (Path(__file__).parents[1] / "scripts/sql/m26-4-portal-db-role.sql").read_text()
+    sql = "\n".join(l for l in sql.splitlines() if not l.startswith("\\") and not l.lstrip().startswith("--"))
+    sql = (sql.replace("DATABASE soprolife_m15", f"DATABASE {engine.url.database}")
+           .replace("soprolife_portal", role).replace(":senha", "'synthetic-restricted-test'"))
+    with engine.begin() as conn:
+        conn.exec_driver_sql(sql)
+    restrito = create_engine(engine.url.set(username=role, password="synthetic-restricted-test"))
+    yield restrito
+    restrito.dispose()
+    with engine.begin() as conn:
+        conn.exec_driver_sql(f"DROP OWNED BY {role}; DROP ROLE {role}")
+
+
+@pytest.mark.usefixtures("portal_ligado")
+def test_espirometria_com_papel_restrito_real(client, auth, db, engine, caso_a, caso_b, papel_completo):  # noqa: F811
+    doc = caso_a["document_id"]
+    token, outro = _token(db, doc), _token(db, caso_b["document_id"])
+    db.commit()
+    with TestClient(_portal(papel_completo), base_url="https://resultados-api.teste.local") as portal:
+        for nivel in range(1, RESULTADO_NIVEL_TRAVA + 1):
+            for _ in range(RESULTADO_MAX_TENTATIVAS):
+                _limpar_ip()
+                assert _entrar(portal, token, nascimento="1980-01-01").status_code == 401
+            _limpar_ip()
+            assert _entrar(portal, token).status_code == 429
+            with engine.begin() as conn:
+                linha = conn.execute(text(
+                    "SELECT lockout_level, round(extract(epoch FROM locked_until - now()) / 60) "
+                    "FROM patient_result_accesses WHERE report_document_id=:d"), {"d": doc}).one()
+                assert linha[0] == nivel
+                assert linha[1] == {1: 15, 2: 60, 3: 240, 4: None}[nivel]
+                conn.execute(text("UPDATE patient_result_accesses SET locked_until = now() - interval '1 second' "
+                                  "WHERE report_document_id=:d"), {"d": doc})
+        _limpar_ip()
+        assert _entrar(portal, token).status_code == 429  # travado até nova emissão
+        assert _entrar(portal, outro, nascimento="1965-11-23").status_code == 200  # outro paciente intacto
