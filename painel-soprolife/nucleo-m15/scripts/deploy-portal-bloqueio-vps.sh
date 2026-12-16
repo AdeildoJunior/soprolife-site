@@ -74,7 +74,11 @@ preflight() {
       *) falhar "arquivo fora do escopo desta release: $arquivo" ;;
     esac
   done < <(git_as diff --name-only "$ANTERIOR" "$ALVO")
-  [[ "$(sql 'SELECT version_num FROM alembic_version')" == "$SCHEMA_ANTERIOR" ]] || falhar "esquema inesperado"
+  case "$(sql 'SELECT version_num FROM alembic_version')" in
+    "$SCHEMA_ANTERIOR") ;;
+    "$SCHEMA_NOVO") echo "ok  coluna já existe (reimplantação após rollback de código)" ;;
+    *) falhar "esquema inesperado" ;;
+  esac
   [[ ! -e "$UNIT_DIR/$PORTAL.d/99-restauracao-pendente.conf" ]] || falhar "há restauração pendente"
   local u
   for u in soprolife-nfse-production-worker soprolife-update-data soprolife-backup-postgres; do
@@ -127,7 +131,7 @@ implantar)
   pg_restore --file=/dev/null "$dump"
   git_as bundle create - "$BRANCH" >"$CHECKPOINT/repository.bundle"
   printf '%s\n' "$ANTERIOR" >"$CHECKPOINT/HEAD.before"
-  printf '%s\n' "$SCHEMA_ANTERIOR" >"$CHECKPOINT/schema.before"
+  sql 'SELECT version_num FROM alembic_version' >"$CHECKPOINT/schema.before"
   sql "SELECT table_name||'.'||column_name FROM information_schema.column_privileges WHERE grantee='soprolife_portal' AND privilege_type='UPDATE' ORDER BY 1" >"$CHECKPOINT/grants.before"
   install -m 0700 "$0" "$CHECKPOINT/rollback.sh"
   ( cd "$CHECKPOINT" && sha256sum -- *.dump repository.bundle >SHA256SUMS && sha256sum --quiet -c SHA256SUMS )
