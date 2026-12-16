@@ -47,6 +47,11 @@ esperar() { # url rótulo
   echo "FALHOU  $2" >&2; return 1
 }
 links() { sql "SELECT (SELECT count(*) FROM patient_result_accesses WHERE status<>'revogado')||'/'||(SELECT count(*) FROM eeg_result_accesses WHERE status<>'revogado')"; }
+permissoes() { # colunas que o papel do portal pode atualizar
+  sql "SELECT table_name||'.'||column_name FROM information_schema.column_privileges WHERE grantee='soprolife_portal' AND privilege_type='UPDATE'" | LC_ALL=C sort -u; }
+comandos_da_coluna() { # só os dois comandos da coluna nova, lidos do SQL oficial do papel
+  awk 'BEGIN { RS=";" } /GRANT UPDATE \(/ && /lockout_level/ { sub(/^[ \t\n]+/, ""); print $0 ";"; n++ } END { exit n != 2 }' \
+    "$CORE/scripts/sql/m26-4-portal-db-role.sql"; }
 tentativa_invalida() { # base -> código de um link inexistente (não toca paciente)
   codigo_http -X POST -H 'Content-Type: application/json' \
     -d '{"token":"verificacao-de-deploy-inexistente","nascimento":"1900-01-01"}' "$1/p/v1/acesso"; }
@@ -132,7 +137,7 @@ implantar)
   git_as bundle create - "$BRANCH" >"$CHECKPOINT/repository.bundle"
   printf '%s\n' "$ANTERIOR" >"$CHECKPOINT/HEAD.before"
   sql 'SELECT version_num FROM alembic_version' >"$CHECKPOINT/schema.before"
-  sql "SELECT table_name||'.'||column_name FROM information_schema.column_privileges WHERE grantee='soprolife_portal' AND privilege_type='UPDATE' ORDER BY 1" >"$CHECKPOINT/grants.before"
+  permissoes >"$CHECKPOINT/grants.before"
   install -m 0700 "$0" "$CHECKPOINT/rollback.sh"
   ( cd "$CHECKPOINT" && sha256sum -- *.dump repository.bundle >SHA256SUMS && sha256sum --quiet -c SHA256SUMS )
   echo "ok  checkpoint: $CHECKPOINT"
@@ -144,10 +149,14 @@ implantar)
   alembic_ upgrade "$SCHEMA_NOVO"
   [[ "$(sql 'SELECT version_num FROM alembic_version')" == "$SCHEMA_NOVO" ]]
   alembic_ check
-  for t in patient_result_accesses eeg_result_accesses; do
-    sql "GRANT UPDATE (lockout_level) ON $t TO soprolife_portal"
-    [[ "$(sql "SELECT has_column_privilege('soprolife_portal','$t','lockout_level','UPDATE')")" == t ]]
-  done
+  comandos="$(comandos_da_coluna)"
+  sql "$comandos"
+  # Só a coluna nova pode ter mudado nas permissões do portal.
+  { cat "$CHECKPOINT/grants.before"
+    printf '%s\n' patient_result_accesses.lockout_level eeg_result_accesses.lockout_level
+  } | LC_ALL=C sort -u >"$CHECKPOINT/grants.esperado"
+  permissoes >"$CHECKPOINT/grants.after"
+  cmp "$CHECKPOINT/grants.esperado" "$CHECKPOINT/grants.after"
   reiniciar
   [[ "$(links)" == "$antes" ]]
   [[ "$(tentativa_invalida "$PORTAL_URL")" == 401 ]]
