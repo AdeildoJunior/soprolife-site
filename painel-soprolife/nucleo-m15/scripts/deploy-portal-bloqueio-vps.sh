@@ -109,7 +109,7 @@ voltar_codigo() {
 desfazer() {
   (( BASH_SUBSHELL == 0 )) || exit 1   # subshell só propaga; quem desfaz é o principal
   trap - ERR
-  echo "FALHA: voltando ao código anterior" >&2
+  echo "FALHA na linha ${1:-?}: voltando ao código anterior" >&2
   voltar_codigo; reiniciar
   echo "Versão anterior no ar. Checkpoint: $CHECKPOINT" >&2
   exit 1
@@ -137,7 +137,7 @@ implantar)
   ( cd "$CHECKPOINT" && sha256sum -- *.dump repository.bundle >SHA256SUMS && sha256sum --quiet -c SHA256SUMS )
   echo "ok  checkpoint: $CHECKPOINT"
 
-  trap desfazer ERR
+  trap 'desfazer "$LINENO"' ERR
   systemctl stop "$PORTAL"
   (umask 022; git_as merge --quiet --ff-only "$ALVO")
   [[ "$(git_as rev-parse HEAD)" == "$ALVO" ]]
