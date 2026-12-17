@@ -138,7 +138,7 @@ window.SITE_ANALYTICS.rememberAttribution = function () {
       setConsent("granted"); removeBanner(); boot();
     });
     box.querySelector(".sl-no").addEventListener("click", function () {
-      setConsent("denied"); removeBanner();
+      setConsent("denied"); removeBanner(); revoke();
     });
   }
 
@@ -148,6 +148,30 @@ window.SITE_ANALYTICS.rememberAttribution = function () {
     if (b) b.remove();
     if (s) s.remove();
   }
+
+  /* Recusa/revogação: desliga o GA nesta página e apaga cookies de análise já gravados
+     (_ga, _ga_<id>, _gid, _gat, _fbp) no domínio atual e no domínio-pai. */
+  function revoke() {
+    if (hasRealGA()) window["ga-disable-" + c.GA4_ID] = true;
+    var host = location.hostname, parts = host.split("."), domains = ["", host];
+    if (parts.length > 2) domains.push("." + parts.slice(-3).join("."));
+    domains.push("." + parts.slice(-2).join("."));
+    document.cookie.split(";").forEach(function (kv) {
+      var name = kv.split("=")[0].trim();
+      if (!/^(_ga|_ga_.*|_gid|_gat.*|_fbp)$/.test(name)) return;
+      domains.forEach(function (d) {
+        document.cookie = name + "=; Max-Age=0; path=/" + (d ? "; domain=" + d : "");
+      });
+    });
+  }
+
+  /* Qualquer elemento [data-cookie-prefs] reabre a escolha (link do rodapé, política). */
+  document.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target.closest("[data-cookie-prefs]") : null;
+    if (!t) return;
+    e.preventDefault();
+    window.SITE_ANALYTICS.openConsent();
+  });
 
   /* Permite reabrir o banner depois (ex.: link "Gerenciar cookies" no rodapé) */
   window.SITE_ANALYTICS.openConsent = function () {
@@ -162,7 +186,7 @@ window.SITE_ANALYTICS.rememberAttribution = function () {
   if (consent === "granted") {
     boot();
   } else if (consent === "denied") {
-    /* respeitado: não carrega nada */
+    revoke(); /* respeitado: não carrega nada e limpa resíduos */
   } else {
     if (document.body) showBanner();
     else document.addEventListener("DOMContentLoaded", showBanner);
