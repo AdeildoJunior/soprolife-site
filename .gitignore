@@ -1,0 +1,16 @@
+# Este repositório é público e publica tudo o que contém em soprolife.com.br.
+# Só entra aqui o que faz parte do site.
+painel-soprolife/
+nucleo-m15/
+data-private/
+docs/
+artifacts/
+.claude/
+CLAUDE.md
+AGENTS.md
+*.md
+.env*
+*.zip
+*.tgz
+*.bak*
+*.report.html

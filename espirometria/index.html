@@ -1,0 +1,1924 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head> <meta charset="UTF-8" /> <title>O que é Espirometria? Como funciona | Sopro Life</title> <meta name="viewport" content="width=device-width, initial-scale=1" /> <link rel="canonical" href="https://soprolife.com.br/espirometria/" /> <meta name="description" content="Entenda o que é a espirometria, para que serve, como é feita, quando pode ser indicada e a diferença entre o exame simples e com broncodilatador.">
+<style>
+/* WhatsApp brand */
+:root{ --wa-green:#25D366; --wa-dark:#075E54; }
+.sl-whatsapp-pill[data-sl="wa"]{ display:inline-flex; align-items:center; gap:10px; padding:6px 12px; border-radius:999px; background: var(--wa-green) !important; color:#fff !important; box-shadow:none;
+}
+.sl-whatsapp-pill[data-sl="wa"] .sl-dot{ background:#fff !important }
+.sl-whatsapp-pill[data-sl="wa"]::after{ content:""; width:18px; height:18px; margin-left:10px; flex:0 0 auto; background-repeat:no-repeat; background-size:contain; background-position:center; /* telefone branco em SVG inline */ background-image:url("data:image/svg+xml;utf8,<svg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><path fill='%23FFFFFF' d='M6.62 10.79a15.05 15.05 0 006.59 6.59l2.2-2.2a1 1 0 011.05-.24c1.15.38 2.39.59 3.54.59a1 1 0 011 1V20a1 1 0 01-1 1C10.29 21 3 13.71 3 4a1 1 0 011-1h3.47a1 1 0 011 1c0 1.15.2 2.39.59 3.54a1 1 0 01-.25 1.05l-2.19 2.2z'/></svg>");
+}
+.sl-whatsapp-pill[data-sl="wa"]:hover{ filter:brightness(0.96); }
+@media (max-width:720px){ .sl-whatsapp-pill[data-sl="wa"]::after{ width:16px; height:16px; margin-left:8px; }
+} /* Links úteis: permitir <a.sl-card> como card */
+.sl-card a, a.sl-card{display:block;color:inherit;text-decoration:none}
+</style>
+<style id="soprolife-espirometria-base-v1">
+/* Base de componentes Sopro Life — mesma paleta/tipografia/componentes já usados
+   em /espirometria-rio-de-janeiro/. Camada BASE (sem !important): as camadas
+   "clean-visual" seguintes continuam prevalecendo onde já ajustam o visual. */
+:root{
+  --sl-primary:#0b2239;
+  --sl-primary-dark:#081829;
+  --sl-accent:#1eb5ab;
+  --sl-accent-deep:#0f8f86;
+  --sl-bg-soft:#f2fbfb;
+  --sl-bg-strong:#e3f6f6;
+  --sl-text-dark:#0b2239;
+  --sl-text-soft:#5f7485;
+  --sl-radius-lg:18px;
+  --sl-radius-sm:10px;
+  --sl-shadow-soft:0 14px 35px rgba(0,0,0,.08);
+  --sl-shadow-light:0 8px 20px rgba(0,0,0,.05);
+}
+
+*{box-sizing:border-box}
+a{color:inherit;text-decoration:none}
+img,svg{max-width:100%}
+
+/* Reserva o espaço da barra fixa de WhatsApp (antes ela cobria o rodapé) */
+body{padding-bottom:64px}
+
+.sl-wrap,
+.sl-container{max-width:1280px;margin:0 auto;padding:0 16px}
+
+/* ===== Seções ===== */
+.sl-section{padding:26px 0}
+.sl-section-header{margin-bottom:18px}
+.sl-section-kicker{
+  display:block;
+  font-size:.78rem;
+  text-transform:uppercase;
+  letter-spacing:.15em;
+  color:var(--sl-accent-deep);
+  font-weight:700;
+  margin-bottom:6px;
+}
+.sl-section-title{font-size:1.5rem;line-height:1.15;margin:0 0 8px;color:var(--sl-text-dark)}
+.sl-section-subtitle{margin:0;color:var(--sl-text-soft);font-size:.98rem;line-height:1.6;max-width:660px}
+
+.sl-two-column{
+  display:grid;
+  grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);
+  gap:28px;
+  align-items:start;
+}
+.sl-two-column > *{min-width:0}
+.sl-text-block p{margin:0 0 12px;font-size:.98rem;line-height:1.65;color:var(--sl-text-soft)}
+.sl-text-block p:last-child{margin-bottom:0}
+
+.sl-highlight-box{
+  background:var(--sl-bg-soft);
+  border-radius:var(--sl-radius-lg);
+  padding:20px 22px;
+  font-size:.95rem;
+  line-height:1.6;
+  color:var(--sl-text-soft);
+}
+.sl-highlight-box strong{
+  display:block;
+  margin-bottom:8px;
+  color:var(--sl-text-dark);
+  font-size:1.02rem;
+}
+.sl-highlight-box p{margin:0 0 10px}
+.sl-highlight-box p:last-child{margin-bottom:0}
+
+/* ===== Abas (tipos de espirometria) ===== */
+.sl-tabs{
+  background:#fff;
+  border-radius:22px;
+  box-shadow:var(--sl-shadow-soft);
+  padding:22px;
+}
+.sl-tab-list{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.sl-tab-button{
+  border-radius:999px;
+  border:1px solid transparent;
+  padding:10px 16px;
+  font:inherit;
+  font-size:.86rem;
+  line-height:1.2;
+  cursor:pointer;
+  background:#f2f7f8;
+  color:var(--sl-text-soft);
+  transition:background-color .15s,color .15s,box-shadow .15s;
+}
+.sl-tab-button:hover{color:var(--sl-text-dark)}
+.sl-tab-button[aria-selected="true"]{
+  background:linear-gradient(135deg,var(--sl-accent),#18a197);
+  color:#fff;
+  box-shadow:0 10px 20px rgba(30,181,171,.20);
+}
+.sl-tab-button:focus-visible{outline:2px solid var(--sl-accent-deep);outline-offset:2px}
+.sl-tab-panel{display:none;font-size:.95rem;color:var(--sl-text-soft)}
+.sl-tab-panel.is-active{display:block}
+.sl-tab-panel h3{margin:6px 0 8px;font-size:1.08rem;color:var(--sl-text-dark);letter-spacing:-.015em}
+.sl-tab-panel p{margin:0;line-height:1.65}
+.sl-tagline,
+.sl-pill-label{
+  display:inline-block;
+  font-size:.74rem;
+  text-transform:uppercase;
+  letter-spacing:.14em;
+  font-weight:700;
+  color:var(--sl-accent-deep);
+  margin-bottom:6px;
+}
+
+/* ===== Cartões ===== */
+.sl-card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.sl-card-grid > *{min-width:0}
+.sl-card{
+  background:#fff;
+  border-radius:var(--sl-radius-lg);
+  padding:22px;
+  box-shadow:var(--sl-shadow-light);
+  font-size:.95rem;
+  color:var(--sl-text-soft);
+}
+.sl-card h3{margin:0 0 8px;font-size:1.05rem;line-height:1.3;color:var(--sl-text-dark);letter-spacing:-.015em}
+.sl-card p{margin:0;line-height:1.6}
+
+/* ===== CTA final ===== */
+.sl-cta-section{padding:26px 0}
+.sl-cta-box{
+  border-radius:24px;
+  background:linear-gradient(120deg,var(--sl-primary-dark),#0f8f86);
+  color:#fff;
+  padding:30px;
+  box-shadow:var(--sl-shadow-soft);
+  display:grid;
+  grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);
+  gap:24px;
+  align-items:center;
+}
+.sl-cta-box > *{min-width:0}
+.sl-cta-title{margin:0 0 8px;font-size:1.5rem;line-height:1.15}
+.sl-cta-sub{margin:0 0 16px;font-size:.96rem;line-height:1.6;opacity:.86}
+.sl-cta-contacts{font-size:.95rem;line-height:1.75;opacity:.94}
+.sl-cta-contacts strong{font-weight:700}
+.sl-cta-actions{display:flex;flex-direction:column;align-items:flex-end;gap:10px;text-align:right}
+.sl-cta-small{font-size:.84rem;line-height:1.5;opacity:.8;max-width:280px}
+
+/* ===== Botões ===== */
+.sl-btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  border:none;
+  border-radius:999px;
+  cursor:pointer;
+  font-weight:800;
+  font-size:.95rem;
+  text-align:center;
+  transition:transform .15s,box-shadow .15s,filter .15s;
+}
+/* Mesmo verde do botão do hero e do topo: um único CTA visual na página */
+.sl-btn-primary{
+  padding:13px 24px;
+  background:#25D366;
+  color:#fff;
+  box-shadow:0 12px 24px rgba(37,211,102,.22);
+}
+.sl-btn-primary:hover{transform:translateY(-1px);box-shadow:0 16px 30px rgba(37,211,102,.28)}
+.sl-btn:focus-visible{outline:2px solid #fff;outline-offset:3px}
+
+/* ===== Rodapé: Links úteis + redes sociais ===== */
+.sl-links-footer{
+  padding:28px;
+  border-radius:24px;
+  border:1px solid rgba(11,34,57,.06);
+  background:linear-gradient(135deg,var(--sl-bg-soft),var(--sl-bg-strong));
+  font-size:.92rem;
+  color:var(--sl-text-soft);
+}
+.sl-links-footer-grid{
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:16px;
+}
+.sl-links-footer-grid > *{min-width:0}
+.sl-links-footer h3{
+  margin:0 0 12px;
+  font-size:.78rem;
+  text-transform:uppercase;
+  letter-spacing:.14em;
+  font-weight:700;
+  color:var(--sl-accent-deep);
+}
+.sl-social-list{list-style:none;padding-left:0;margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px}
+.sl-social-list a{display:inline-flex;align-items:center;gap:10px;color:inherit;text-decoration:none;line-height:1.45}
+.sl-social-list a:hover{color:var(--sl-primary)}
+.sl-social-list a:focus-visible{outline:2px solid var(--sl-accent-deep);outline-offset:3px;border-radius:6px}
+.sl-social-icon{
+  width:26px;
+  height:26px;
+  flex:0 0 auto;
+  border-radius:999px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  font-size:.72rem;
+  font-weight:700;
+  background:#eef4f5;
+}
+.sl-social-icon--ig{background:radial-gradient(circle at 30% 30%,#ffdd55,#ff543e 45%,#c837ab 70%);color:#fff}
+.sl-social-icon--li{background:#0a66c2;color:#fff}
+.sl-social-icon--yt{background:#ff0000;color:#fff}
+
+/* ===== Barra fixa de WhatsApp ===== */
+.sl-whatsapp-bar{
+  position:fixed;
+  left:0;
+  right:0;
+  bottom:0;
+  background:#25D366;
+  color:#fff;
+  font-size:.92rem;
+  z-index:999;
+}
+.sl-whatsapp-bar a{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:10px;
+  padding:10px 14px;
+  color:#fff;
+  text-align:center;
+}
+.sl-whatsapp-bar strong{font-weight:700}
+
+/* ===== Responsivo ===== */
+@media (max-width:900px){
+  .sl-two-column,
+  .sl-card-grid,
+  .sl-cta-box,
+  .sl-links-footer-grid{grid-template-columns:minmax(0,1fr)}
+  .sl-cta-actions{align-items:flex-start;text-align:left}
+  .sl-cta-small{max-width:none}
+  .sl-cta-box{padding:24px}
+  .sl-links-footer{padding:24px}
+}
+
+@media (max-width:720px){
+  body{padding-bottom:72px}
+  .sl-cta-title{font-size:1.3rem}
+  .sl-btn-primary{width:100%;padding:14px 20px}
+  .sl-tab-button{flex:1 1 100%}
+}
+</style> <script type="application/ld+json">
+{ "@context": "https://schema.org", "@type": "MedicalBusiness", "name": "Sopro Life", "url": "https://soprolife.com.br", "sameAs": ["https://www.instagram.com/soprolife/", "https://www.facebook.com/soprolife.br", "https://www.youtube.com/@SoproLife", "https://www.tiktok.com/@soprolife.br"], "areaServed": [ { "@type": "City", "name": "Rio de Janeiro" }, { "@type": "AdministrativeArea", "name": "Rio de Janeiro - RJ" } ], "telephone": "+55 21 99890-1775", "availableService": [ { "@type": "MedicalProcedure", "name": "Espirometria (Prova de Função Respiratória)" } ], "serviceArea": { "@type": "AdministrativeArea", "name": "Rio de Janeiro - RJ" }, "mainEntityOfPage": "https://soprolife.com.br/espirometria/"
+}
+</script> 
+<!-- SOPRO:TESTIMONIALS_CSS_START -->
+<style>
+  .sl-testimonials{padding:48px 0}
+  .sl-tframe{
+    border:2px solid rgba(0,128,128,.35);
+    border-radius:18px;
+    background:#fff;
+    box-shadow:0 14px 34px rgba(0,0,0,.10);
+    padding:18px 16px 16px;
+  }
+  .sl-thead{text-align:center;margin:6px 0 14px}
+  .sl-tkicker{font-weight:700;letter-spacing:.12em;font-size:.78rem;opacity:.75}
+  .sl-ttitle{font-size:clamp(1.35rem,2.2vw,1.9rem);margin:.35rem 0 .25rem}
+  .sl-tsub{margin:0 auto;max-width:56ch;opacity:.75}
+
+  .sl-tcarousel{position:relative}
+  /* Em vez de absolute+min-height: sobrepõe as páginas via grid */
+  .sl-ttrack{
+    display:grid;
+    padding:6px 4px;
+    overflow:hidden;
+  }
+
+  .sl-tpage{
+    grid-row:1; grid-column:1;   /* todas no mesmo “slot” */
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    gap:12px;
+    opacity:0;
+    pointer-events:none;
+    animation: slCycle 25s infinite;
+    align-items:start; /* evita “esticar” os cards */
+  }
+  .sl-tpage[data-page="1"]{animation-delay:0s}
+  .sl-tpage[data-page="2"]{animation-delay:5s}
+  .sl-tpage[data-page="3"]{animation-delay:10s}
+  .sl-tpage[data-page="4"]{animation-delay:15s}
+  .sl-tpage[data-page="5"]{animation-delay:20s}
+
+  @keyframes slCycle{
+    0%{opacity:1;transform:none}
+    18%{opacity:1;transform:none}
+    20%{opacity:0;transform:translateY(2px)}
+    100%{opacity:0;transform:translateY(2px)}
+  }
+
+  .sl-tcard{
+    border:1px solid rgba(0,128,128,.25);
+    border-radius:14px;
+    padding:12px 12px 10px;
+    background:#fff;
+    box-shadow:0 10px 22px rgba(0,0,0,.06);
+  }
+  .sl-tcard__head{display:flex;gap:10px;align-items:center;margin-bottom:10px}
+  .sl-tcard__avatar{
+    width:34px;height:34px;border-radius:10px;
+    display:grid;place-items:center;
+    background:rgba(0,0,0,.06);font-size:16px
+  }
+  .sl-tcard__name{font-weight:700;line-height:1.1}
+  .sl-tcard__stars{font-size:.95rem;letter-spacing:.08em;opacity:.9}
+  .sl-tcard__text{margin:0;opacity:.9}
+
+  .sl-tdots{display:flex;justify-content:center;gap:8px;margin-top:12px}
+  .sl-tdot{width:7px;height:7px;border-radius:999px;background:rgba(0,0,0,.20);opacity:.35}
+  .sl-tdot--1{animation: slDot 25s infinite; animation-delay:0s}
+  .sl-tdot--2{animation: slDot 25s infinite; animation-delay:5s}
+  .sl-tdot--3{animation: slDot 25s infinite; animation-delay:10s}
+  .sl-tdot--4{animation: slDot 25s infinite; animation-delay:15s}
+  .sl-tdot--5{animation: slDot 25s infinite; animation-delay:20s}
+
+  @keyframes slDot{
+    0%{opacity:1;background:rgba(0,0,0,.55)}
+    18%{opacity:1;background:rgba(0,0,0,.55)}
+    20%{opacity:.35;background:rgba(0,0,0,.20)}
+    100%{opacity:.35;background:rgba(0,0,0,.20)}
+  }
+
+  @media (max-width:980px){
+    .sl-testimonials{padding:32px 0}
+    .sl-ttrack{padding:4px 2px}
+    .sl-tpage{grid-template-columns:1fr;gap:10px}
+    .sl-tcard{padding:10px 10px 8px;border-radius:12px}
+    .sl-tcard__head{margin-bottom:8px}
+    .sl-tcard__avatar{width:32px;height:32px;border-radius:10px;font-size:15px}
+    .sl-tcard__name{font-size:1.05rem}
+    .sl-tcard__text{font-size:.95rem;line-height:1.25}
+  }
+</style>
+
+<style>
+/* SOPRO:ARROWS_FORCE_START */
+/* Cria "corredor" para as setas não ficarem em cima dos cards */
+#depoimentos .sl-tcarousel{ padding:0 56px !important; }
+
+/* Setas nas bordas do frame (fora dos cards) */
+#depoimentos .sl-tarrow--left{ left:16px !important; }
+#depoimentos .sl-tarrow--right{ right:16px !important; }
+
+/* No mobile: esconde as setas (swipe + dots já resolvem) */
+@media (max-width:980px){
+  #depoimentos .sl-tarrow{ display:none !important; }
+}
+/* SOPRO:ARROWS_FORCE_END */
+</style>
+
+<style id="soprolife-clean-visual-v1">
+/* SoproLife Clean Visual v1 — camada visual não destrutiva */
+:root{
+  --sl-clean-max: 1120px;
+  --sl-clean-text: #102a43;
+  --sl-clean-muted: #5f7485;
+  --sl-clean-line: rgba(11,34,57,.08);
+  --sl-clean-soft: #f7fbfc;
+}
+
+/* Base mais limpa */
+body{
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif !important;
+  color: var(--sl-clean-text) !important;
+  background: #fff !important;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Containers menos largos para leitura melhor */
+.sl-wrap,
+.sl-container,
+.sl-container--wide{
+  max-width: var(--sl-clean-max) !important;
+  padding-left: 24px !important;
+  padding-right: 24px !important;
+}
+
+/* Header mais leve */
+.sl-header{
+  background: rgba(255,255,255,.94) !important;
+  border-bottom: 1px solid var(--sl-clean-line) !important;
+  box-shadow: 0 8px 24px rgba(15,35,52,.035) !important;
+}
+
+.sl-header-in{
+  min-height: 76px !important;
+  gap: 22px !important;
+}
+
+.sl-brand img{
+  max-height: 58px !important;
+  width: auto !important;
+}
+
+.sl-main-nav{
+  gap: 18px !important;
+  font-size: .95rem !important;
+}
+
+.sl-nav-link{
+  color: var(--sl-clean-muted) !important;
+  font-weight: 500 !important;
+}
+
+.sl-nav-cta{
+  box-shadow: 0 8px 18px rgba(37,211,102,.18) !important;
+  font-weight: 700 !important;
+  padding: 9px 18px !important;
+}
+
+/* Hero mais premium e com menos cara de bloco cheio */
+.sl-page{
+  background:
+    radial-gradient(circle at 12% 0%, rgba(30,181,171,.10), transparent 34%),
+    linear-gradient(180deg,#ffffff 0%,#f8fcfd 42%,#ffffff 100%) !important;
+}
+
+.sl-hero{
+  padding-top: 54px !important;
+  padding-bottom: 54px !important;
+}
+
+.sl-hero-grid{
+  gap: 52px !important;
+  align-items: center !important;
+}
+
+.sl-hero-kicker,
+.sl-section-kicker,
+.sl-tagline,
+.sl-pill-label,
+.sl-tkicker{
+  letter-spacing: .14em !important;
+  font-size: .74rem !important;
+  color: #0f8f86 !important;
+  font-weight: 800 !important;
+}
+
+.sl-hero-title{
+  max-width: 760px !important;
+  font-size: clamp(2.15rem, 4.6vw, 4rem) !important;
+  line-height: 1.04 !important;
+  letter-spacing: -.045em !important;
+  margin-bottom: 18px !important;
+}
+
+.sl-hero-subtitle{
+  max-width: 660px !important;
+  font-size: clamp(1rem, 1.4vw, 1.16rem) !important;
+  line-height: 1.65 !important;
+  color: var(--sl-clean-muted) !important;
+  margin-bottom: 24px !important;
+}
+
+/* Menos sensação de lista jogada */
+.sl-hero-list{
+  max-width: 640px !important;
+  gap: 10px 18px !important;
+  line-height: 1.45 !important;
+  margin-bottom: 26px !important;
+}
+
+.sl-hero-list li{
+  background: rgba(255,255,255,.72) !important;
+  border: 1px solid rgba(30,181,171,.10) !important;
+  border-radius: 999px !important;
+  padding: 7px 12px !important;
+}
+
+/* Cards mais elegantes */
+.sl-hero-card,
+.sl-card,
+.sl-highlight-box,
+.sl-tabs,
+.sl-cta-box,
+.sl-tcard{
+  border: 1px solid rgba(11,34,57,.07) !important;
+  box-shadow: 0 18px 45px rgba(15,35,52,.07) !important;
+}
+
+.sl-hero-card{
+  border-radius: 30px !important;
+  padding: 28px !important;
+}
+
+.sl-card,
+.sl-highlight-box{
+  border-radius: 22px !important;
+  padding: 22px !important;
+}
+
+.sl-card h3,
+.sl-hero-card-title{
+  letter-spacing: -.015em !important;
+}
+
+/* Seções com mais respiro */
+.sl-section{
+  padding-top: 58px !important;
+  padding-bottom: 58px !important;
+}
+
+.sl-section-header{
+  max-width: 780px !important;
+  margin-bottom: 28px !important;
+}
+
+.sl-section-title,
+.sl-ttitle{
+  font-size: clamp(1.65rem, 2.4vw, 2.35rem) !important;
+  line-height: 1.12 !important;
+  letter-spacing: -.035em !important;
+}
+
+.sl-section-subtitle,
+.sl-tsub,
+.sl-text-block p,
+.sl-card,
+.sl-bullet-list,
+.sl-tab-panel,
+.sl-hero-card-badge,
+.sl-hero-card-footer{
+  color: var(--sl-clean-muted) !important;
+  line-height: 1.65 !important;
+}
+
+/* Grades mais limpas */
+.sl-card-grid,
+.sl-grid,
+.sl-two-column{
+  gap: 24px !important;
+}
+
+/* Abas com menos ruído visual */
+.sl-tabs{
+  border-radius: 26px !important;
+  padding: 22px !important;
+}
+
+.sl-tab-list{
+  gap: 10px !important;
+  margin-bottom: 20px !important;
+}
+
+.sl-tab-button{
+  font-weight: 700 !important;
+  padding: 10px 16px !important;
+}
+
+/* CTA final mais limpo */
+.sl-cta-box{
+  border-radius: 30px !important;
+  padding: 30px !important;
+}
+
+/* Depoimentos menos pesados */
+.sl-testimonials{
+  padding-top: 54px !important;
+  padding-bottom: 54px !important;
+}
+
+.sl-tcard{
+  border-radius: 20px !important;
+  padding: 18px !important;
+}
+
+/* Barra fixa mais discreta */
+.sl-whatsapp-bar{
+  box-shadow: 0 -8px 24px rgba(0,0,0,.12) !important;
+}
+
+.sl-whatsapp-bar a{
+  font-size: .92rem !important;
+}
+
+/* Responsivo */
+@media (max-width: 900px){
+  .sl-wrap,
+  .sl-container,
+  .sl-container--wide{
+    padding-left: 18px !important;
+    padding-right: 18px !important;
+  }
+
+  .sl-hero{
+    padding-top: 34px !important;
+    padding-bottom: 38px !important;
+  }
+
+  .sl-section{
+    padding-top: 42px !important;
+    padding-bottom: 42px !important;
+  }
+
+  .sl-hero-title{
+    font-size: clamp(2rem, 8vw, 2.8rem) !important;
+  }
+
+  .sl-hero-card{
+    padding: 22px !important;
+  }
+
+  .sl-card,
+  .sl-highlight-box,
+  .sl-tabs{
+    padding: 18px !important;
+  }
+}
+
+@media (max-width: 720px){
+  .sl-brand img{
+    max-height: 52px !important;
+  }
+
+  .sl-hero-list li{
+    border-radius: 16px !important;
+  }
+
+  .sl-nav-cta{
+    padding: 8px 14px !important;
+    font-size: .86rem !important;
+  }
+}
+</style>
+
+
+<style id="soprolife-clean-visual-v2">
+/* SoproLife Clean Visual v2 — ajustes finos */
+
+/* Corrige header/menu também nas páginas que não tinham CSS completo do topo */
+header,
+.sl-header{
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 40 !important;
+  background: rgba(255,255,255,.96) !important;
+  border-bottom: 1px solid rgba(11,34,57,.08) !important;
+  box-shadow: 0 8px 24px rgba(15,35,52,.035) !important;
+}
+
+.sl-header-in{
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 22px !important;
+  min-height: 76px !important;
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+}
+
+.sl-brand{
+  display: inline-flex !important;
+  align-items: center !important;
+  text-decoration: none !important;
+}
+
+.sl-brand img{
+  max-height: 58px !important;
+  width: auto !important;
+  display: block !important;
+}
+
+.sl-main-nav{
+  display: flex !important;
+  align-items: center !important;
+  gap: 18px !important;
+  margin-left: 24px !important;
+  flex: 1 !important;
+  font-size: .95rem !important;
+}
+
+.sl-nav-link{
+  display: inline-flex !important;
+  align-items: center !important;
+  position: relative !important;
+  color: #5f7485 !important;
+  text-decoration: none !important;
+  font-weight: 600 !important;
+  white-space: nowrap !important;
+  padding: 7px 0 !important;
+}
+
+.sl-nav-link:hover{
+  color: #0b2239 !important;
+}
+
+.sl-nav-link::after{
+  content: "" !important;
+  position: absolute !important;
+  left: 0 !important;
+  bottom: 0 !important;
+  width: 0 !important;
+  height: 2px !important;
+  border-radius: 999px !important;
+  background: #1eb5ab !important;
+  transition: width .2s ease !important;
+}
+
+.sl-nav-link:hover::after{
+  width: 100% !important;
+}
+
+.sl-nav-cta{
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border-radius: 999px !important;
+  background: #25D366 !important;
+  color: #fff !important;
+  padding: 9px 18px !important;
+  font-size: .92rem !important;
+  font-weight: 800 !important;
+  text-decoration: none !important;
+  box-shadow: 0 8px 18px rgba(37,211,102,.18) !important;
+  white-space: nowrap !important;
+}
+
+/* Submenu contato */
+.sl-has-sub{
+  position: relative !important;
+}
+
+.sl-submenu{
+  position: absolute !important;
+  top: 100% !important;
+  left: 0 !important;
+  min-width: 260px !important;
+  background: #fff !important;
+  border: 1px solid rgba(11,34,57,.08) !important;
+  border-radius: 14px !important;
+  padding: 8px !important;
+  box-shadow: 0 16px 34px rgba(15,35,52,.10) !important;
+  opacity: 0 !important;
+  transform: translateY(8px) !important;
+  pointer-events: none !important;
+  transition: opacity .16s ease, transform .16s ease !important;
+}
+
+.sl-has-sub:hover .sl-submenu,
+.sl-has-sub:focus-within .sl-submenu{
+  opacity: 1 !important;
+  transform: translateY(0) !important;
+  pointer-events: auto !important;
+}
+
+.sl-submenu-link,
+.sl-submenu a{
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 10px 12px !important;
+  border-radius: 10px !important;
+  color: #0b2239 !important;
+  text-decoration: none !important;
+}
+
+/* Home: título um pouco menor e mais equilibrado */
+.sl-hero-title{
+  font-size: clamp(2rem, 4vw, 3.45rem) !important;
+  max-width: 700px !important;
+}
+
+/* Card lateral da home menos pesado */
+.sl-hero-card{
+  max-width: 440px !important;
+  margin-left: auto !important;
+}
+
+.sl-mode-pill{
+  background: #17a99f !important;
+  color: #fff !important;
+  border: 0 !important;
+  box-shadow: 0 8px 18px rgba(30,181,171,.12) !important;
+}
+
+/* Barra inferior: menos gritante e mais premium */
+.sl-whatsapp-bar{
+  background: rgba(37,211,102,.94) !important;
+  font-size: .88rem !important;
+  box-shadow: 0 -8px 22px rgba(0,0,0,.10) !important;
+}
+
+.sl-whatsapp-bar a{
+  padding: 8px 14px !important;
+}
+
+/* Evita excesso de largura visual nas páginas internas */
+main.sl-container,
+.sl-container{
+  max-width: 1120px !important;
+}
+
+/* Mobile */
+@media (max-width: 960px){
+  .sl-main-nav{
+    display: none !important;
+  }
+
+  .sl-header-in{
+    min-height: 70px !important;
+  }
+
+  .sl-brand img{
+    max-height: 52px !important;
+  }
+
+  .sl-nav-cta{
+    margin-left: auto !important;
+    padding: 8px 14px !important;
+    font-size: .86rem !important;
+  }
+}
+</style>
+
+
+<style id="soprolife-clean-visual-v4">
+/* SoproLife Clean Visual v4 — padronização de listas, cards e alinhamento */
+
+/* Mantém eixo visual igual nas páginas internas */
+main.sl-container,
+.sl-container,
+.sl-wrap,
+.sl-container--wide{
+  max-width: 1120px !important;
+}
+
+/* Padroniza cards e caixas informativas */
+.sl-card,
+.sl-highlight,
+.sl-highlight-box,
+.sl-tabs,
+.sl-cta,
+.sl-cta-box{
+  border-radius: 24px !important;
+  border: 1px solid rgba(11,34,57,.07) !important;
+  box-shadow: 0 18px 45px rgba(15,35,52,.065) !important;
+}
+
+/* Padroniza listas internas sem mexer nas pílulas da home */
+.sl-bullets,
+.sl-bullet-list,
+.sl-card ul,
+.sl-highlight ul,
+.sl-highlight-box ul,
+.sl-tab-panel ul{
+  list-style: none !important;
+  padding-left: 0 !important;
+  margin: 12px 0 0 !important;
+  display: grid !important;
+  gap: 9px !important;
+}
+
+/* Marcador teal único para listas técnicas */
+.sl-bullets li,
+.sl-bullet-list li,
+.sl-card ul li,
+.sl-highlight ul li,
+.sl-highlight-box ul li,
+.sl-tab-panel ul li{
+  position: relative !important;
+  padding-left: 22px !important;
+  margin: 0 !important;
+  color: #5f7485 !important;
+  line-height: 1.55 !important;
+}
+
+/* Bolinha discreta e padronizada */
+.sl-bullets li::before,
+.sl-bullet-list li::before,
+.sl-card ul li::before,
+.sl-highlight ul li::before,
+.sl-highlight-box ul li::before,
+.sl-tab-panel ul li::before{
+  content: "" !important;
+  position: absolute !important;
+  left: 0 !important;
+  top: .72em !important;
+  width: 7px !important;
+  height: 7px !important;
+  border-radius: 999px !important;
+  background: #1eb5ab !important;
+  box-shadow: 0 0 0 4px rgba(30,181,171,.10) !important;
+}
+
+/* A home mantém pílulas no hero, mas com marcador mais limpo */
+.sl-hero-list{
+  list-style: none !important;
+}
+
+.sl-hero-list li::before{
+  content: "" !important;
+  display: inline-block !important;
+  width: 6px !important;
+  height: 6px !important;
+  border-radius: 999px !important;
+  background: #1eb5ab !important;
+  margin-right: 8px !important;
+  vertical-align: middle !important;
+}
+
+/* Alinha melhor grids internos entre páginas */
+.sl-two-col,
+.sl-two-column,
+.sl-card-grid,
+.sl-grid{
+  gap: 26px !important;
+}
+
+/* Títulos internos mais consistentes */
+.sl-section-title,
+.sl-ttitle,
+.sl-cta-title{
+  letter-spacing: -.03em !important;
+}
+
+.sl-section-header{
+  max-width: 760px !important;
+}
+
+/* Cards de serviços com CTA alinhado no fim */
+.sl-grid .sl-card,
+.sl-card-grid .sl-card{
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+.sl-grid .sl-card .sl-actions,
+.sl-card-grid .sl-card .sl-actions{
+  margin-top: auto !important;
+  padding-top: 16px !important;
+}
+
+/* Evita que listas fiquem visualmente coladas em parágrafos */
+.sl-text-block p + .sl-bullet-list,
+.sl-card p + ul,
+.sl-highlight p + ul,
+.sl-highlight-box p + ul{
+  margin-top: 14px !important;
+}
+
+/* Mobile */
+@media (max-width: 720px){
+  .sl-bullets,
+  .sl-bullet-list,
+  .sl-card ul,
+  .sl-highlight ul,
+  .sl-highlight-box ul,
+  .sl-tab-panel ul{
+    gap: 8px !important;
+  }
+
+  .sl-bullets li,
+  .sl-bullet-list li,
+  .sl-card ul li,
+  .sl-highlight ul li,
+  .sl-highlight-box ul li,
+  .sl-tab-panel ul li{
+    padding-left: 20px !important;
+  }
+}
+</style>
+
+
+<style id="soprolife-espirometria-hero-v1">
+/* Hero da página Espirometria — alinhado ao padrão visual das demais páginas */
+.sl-espiro-hero{
+  background:
+    radial-gradient(circle at 12% 0%, rgba(30,181,171,.12), transparent 34%),
+    linear-gradient(180deg,#ffffff 0%,#f8fcfd 58%,#ffffff 100%);
+  padding: 56px 0 48px;
+}
+
+.sl-espiro-hero .sl-container{
+  max-width: 1120px !important;
+}
+
+.sl-espiro-hero-grid{
+  display: grid;
+  grid-template-columns: minmax(0,1.35fr) minmax(320px,.85fr);
+  gap: 52px;
+  align-items: center;
+}
+
+.sl-espiro-kicker{
+  font-size: .74rem;
+  text-transform: uppercase;
+  letter-spacing: .14em;
+  color: #0f8f86;
+  font-weight: 800;
+  margin-bottom: 10px;
+}
+
+.sl-espiro-title{
+  max-width: 720px;
+  margin: 0 0 16px;
+  font-size: clamp(2rem, 4vw, 3.45rem);
+  line-height: 1.04;
+  letter-spacing: -.045em;
+  color: #0b2239;
+}
+
+.sl-espiro-title span{
+  color: #1eb5ab;
+}
+
+.sl-espiro-subtitle{
+  max-width: 660px;
+  margin: 0 0 22px;
+  color: #5f7485;
+  font-size: clamp(1rem,1.4vw,1.15rem);
+  line-height: 1.65;
+}
+
+.sl-espiro-actions{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.sl-espiro-btn{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 11px 20px;
+  background: #25D366;
+  color: #fff;
+  font-weight: 800;
+  text-decoration: none;
+  box-shadow: 0 12px 24px rgba(37,211,102,.20);
+}
+
+.sl-espiro-note{
+  color: #5f7485;
+  font-size: .9rem;
+}
+
+.sl-espiro-card{
+  border-radius: 30px;
+  background: #fff;
+  border: 1px solid rgba(11,34,57,.07);
+  box-shadow: 0 18px 45px rgba(15,35,52,.07);
+  padding: 26px;
+}
+
+.sl-espiro-card-title{
+  margin: 0 0 12px;
+  color: #0b2239;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.sl-espiro-card-list{
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.sl-espiro-card-list li{
+  position: relative;
+  padding-left: 22px;
+  color: #5f7485;
+  line-height: 1.5;
+}
+
+.sl-espiro-card-list li::before{
+  content: "";
+  position: absolute;
+  left: 0;
+  top: .65em;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #1eb5ab;
+  box-shadow: 0 0 0 4px rgba(30,181,171,.10);
+}
+
+@media (max-width: 900px){
+  .sl-espiro-hero{
+    padding: 38px 0 34px;
+  }
+
+  .sl-espiro-hero-grid{
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+
+  .sl-espiro-card{
+    padding: 22px;
+  }
+}
+</style>
+  <!-- SOPRO:FAVICON_START -->
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=20260522b">
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png?v=20260522b">
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=20260522b">
+  <link rel="shortcut icon" href="/favicon.ico?v=20260522b">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20260522b">
+  <link rel="manifest" href="/site.webmanifest?v=20260522b">
+  <meta name="theme-color" content="#0b3348">
+  <!-- SOPRO:FAVICON_END -->
+
+<!-- SOPRO:MENU_UNIFORME_FIX_START -->
+<style>
+  header nav a,
+  header nav a:visited,
+  .sl-nav a,
+  .sl-nav a:visited,
+  .sl-nav-link,
+  .sl-nav-link:visited {
+    color:#536a7d !important;
+    text-decoration:none !important;
+    font-weight:800 !important;
+  }
+
+  header nav a:hover,
+  .sl-nav a:hover,
+  .sl-nav-link:hover {
+    color:#07857d !important;
+  }
+
+  header nav a[href="/telemedicina/"],
+  header nav a[href="/telemedicina/"]:visited,
+  .sl-nav a[href="/telemedicina/"],
+  .sl-nav a[href="/telemedicina/"]:visited {
+    color:#536a7d !important;
+  }
+
+  header nav a[href="/telemedicina/"]:hover,
+  .sl-nav a[href="/telemedicina/"]:hover {
+    color:#07857d !important;
+  }
+</style>
+<!-- SOPRO:MENU_UNIFORME_FIX_END -->
+
+
+<!-- SOPRO:TELEMED_MOBILE_STRIP_START -->
+<style>
+  .sl-telemed-mobile-strip {
+    display:none;
+  }
+
+  @media (max-width:760px) {
+    .sl-telemed-mobile-strip {
+      display:block;
+      background:linear-gradient(90deg,#effdfb,#ffffff);
+      border-bottom:1px solid rgba(30,181,171,.18);
+      padding:10px 14px;
+    }
+
+    .sl-telemed-mobile-strip a {
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:10px;
+      width:100%;
+      border:1px solid rgba(30,181,171,.25);
+      background:#ffffff;
+      border-radius:16px;
+      padding:12px 14px;
+      color:#0b3348 !important;
+      text-decoration:none !important;
+      font-weight:900;
+      box-shadow:0 12px 24px rgba(8,24,41,.05);
+    }
+
+    .sl-telemed-mobile-strip span {
+      display:block;
+      color:#07857d;
+      font-size:.78rem;
+      font-weight:850;
+      margin-top:2px;
+    }
+
+    .sl-telemed-mobile-strip b {
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      min-width:34px;
+      height:34px;
+      border-radius:999px;
+      background:#eafffd;
+      color:#07857d;
+      border:1px solid rgba(30,181,171,.25);
+    }
+  }
+</style>
+<!-- SOPRO:TELEMED_MOBILE_STRIP_END -->
+
+  <link rel="stylesheet" href="/assets/sopro-visual-system-v3.css?v=visual-v3">
+
+
+<style id="sopro-desktop-menu-standard-v1">
+/* === SOPRO: menu superior desktop padronizado === */
+@media (min-width: 961px) {
+  header nav a,
+  .sl-header nav a,
+  .sl-nav a,
+  .sl-main-nav a,
+  .sl-nav-link {
+    color: #536a7d !important;
+    font-weight: 600 !important;
+    font-size: 0.95rem !important;
+    letter-spacing: 0 !important;
+    text-decoration: none !important;
+  }
+
+  header nav a:hover,
+  .sl-header nav a:hover,
+  .sl-nav a:hover,
+  .sl-main-nav a:hover,
+  .sl-nav-link:hover {
+    color: #0f8f87 !important;
+    font-weight: 600 !important;
+  }
+
+  header nav a[aria-current="page"],
+  header nav a.active,
+  .sl-header nav a[aria-current="page"],
+  .sl-header nav a.active,
+  .sl-nav a[aria-current="page"],
+  .sl-nav a.active,
+  .sl-main-nav a[aria-current="page"],
+  .sl-main-nav a.active {
+    color: #536a7d !important;
+    font-weight: 600 !important;
+  }
+
+  /* Mantém o botão verde do WhatsApp destacado, sem ser afetado pelo menu */
+  header a[href*="whatsapp"],
+  header a[href*="wa.me"],
+  header a[href*="api.whatsapp.com"],
+  .sl-whatsapp,
+  .sl-nav-cta {
+    color: #ffffff !important;
+    font-weight: 800 !important;
+  }
+
+  /* Mantém Instagram como ícone, sem herdar texto do menu */
+  header a[href*="instagram.com"] {
+    color: #c13584 !important;
+    font-weight: 600 !important;
+  }
+}
+</style>
+
+<style id="soprolife-espirometria-polish-v1">
+/* Ritmo, agrupamento e correções de overflow — camada final da página. */
+
+/* Agrupa "Links úteis" (cards) + rodapé de links/redes como um único bloco,
+   em vez de duas seções com 58px de respiro cada uma. */
+#links-uteis{padding-bottom:26px !important}
+
+.sl-links-footer.sl-section{
+  padding:28px !important;
+  margin-bottom:8px !important;
+}
+
+/* CTA final com respiro próprio, alinhado ao ritmo das seções */
+.sl-cta-section{
+  padding-top:26px !important;
+  padding-bottom:34px !important;
+}
+
+/* Cards de "Links úteis" clicáveis: destaque no hover/foco, sem borda extra */
+#links-uteis .sl-card{
+  transition:transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+#links-uteis .sl-card:hover{
+  transform:translateY(-2px);
+  border-color:rgba(30,181,171,.28) !important;
+  box-shadow:0 22px 50px rgba(15,35,52,.10) !important;
+}
+#links-uteis .sl-card:focus-visible{
+  outline:2px solid var(--sl-accent-deep);
+  outline-offset:3px;
+}
+
+/* Depoimentos: as setas ficam ocultas no mobile, então o "corredor" lateral
+   de 56px só espremia os cards. */
+@media (max-width:980px){
+  #depoimentos .sl-tcarousel{padding:0 !important}
+}
+
+/* Sem rolagem horizontal: nenhum filho de grid/flex pode estourar a coluna. */
+.sl-two-column > *,
+.sl-card-grid > *,
+.sl-cta-box > *,
+.sl-links-footer-grid > *,
+.sl-tpage > *{min-width:0}
+
+.sl-card h3,
+.sl-social-list a,
+.sl-tab-button{overflow-wrap:anywhere}
+
+@media (max-width:720px){
+  #links-uteis{padding-bottom:20px !important}
+  .sl-links-footer.sl-section{padding:22px !important}
+  .sl-cta-section{padding-top:20px !important;padding-bottom:28px !important}
+}
+</style>
+
+  <!-- SOPRO:ANALYTICS_START -->
+  <script src="/assets/analytics.js?v=privacidade-20261216"></script>
+  <!-- SOPRO:ANALYTICS_END -->
+</head>
+<body class="sl-editorial"> <header class="sl-header"><div class="sl-header-in"><a aria-label="SoproLife — início" class="sl-brand" href="/"><img alt="SoproLife" height="70" src="/img/logo-tight.png" width="150"/></a><nav aria-label="Navegação principal" class="sl-main-nav"><a href="/conheca/">A SoproLife</a><a href="/espirometria-rio-de-janeiro/">Espirometria</a><a href="/#onde-atendemos">Onde atendemos</a><a href="/resultados/">Resultados</a></nav><a class="sl-nav-cta" href="/#agendamento">Agendar exame ↗</a></div></header>
+<!-- SOPRO:TELEMED_MOBILE_STRIP_HTML_START -->
+<div class="sl-telemed-mobile-strip">
+  <a href="/telemedicina/">
+    <div>
+      Telemedicina
+      <span>Consulta médica online</span>
+    </div>
+    <b>→</b>
+  </a>
+</div>
+<!-- SOPRO:TELEMED_MOBILE_STRIP_HTML_END -->
+
+
+<section class="sl-espiro-hero" aria-label="Espirometria na Sopro Life">
+  <div class="sl-container">
+    <div class="sl-espiro-hero-grid">
+      <div>
+        <div class="sl-espiro-kicker">Entenda o exame</div>
+        <h1 class="sl-espiro-title">Espirometria: <span>o que é, para que serve</span> e como funciona.</h1>
+        <p class="sl-espiro-subtitle">
+          A espirometria, também chamada de prova de função respiratória, mede volumes e fluxos de ar dos pulmões e pode ajudar na investigação e no acompanhamento de sintomas e doenças respiratórias.
+        </p>
+        <p class="sl-espiro-subtitle" style="margin-top:10px">
+          Quer realizar o exame? Veja <a href="/espirometria-rio-de-janeiro/" style="color:#0f8f86;font-weight:700;text-decoration:underline">onde fazer espirometria no Rio de Janeiro</a>, com opções na Barra da Tijuca, Zona Norte, Zona Sul e atendimento domiciliar.
+        </p>
+        <div class="sl-espiro-actions">
+          <a class="sl-espiro-btn" target="_blank" rel="noopener"
+             href="https://api.whatsapp.com/send?phone=5521998901775&text=Ol%C3%A1%21%20Vim%20pelo%20site%20e%20quero%20agendar%20uma%20espirometria.%20Tipo%3A%20simples%2C%20com%20broncodilatador%2C%20ocupacional%2FPCMSO%20ou%20domiciliar.">
+            Agendar pelo WhatsApp
+          </a>
+          <span class="sl-espiro-note">Atendimento por agendamento.</span>
+        </div>
+      </div>
+
+      <aside class="sl-espiro-card" aria-label="Indicações comuns da espirometria">
+        <h2 class="sl-espiro-card-title">Quando o exame pode ser indicado?</h2>
+        <ul class="sl-espiro-card-list">
+          <li>Tosse persistente, falta de ar ou chiado no peito;</li>
+          <li>Acompanhamento de asma, DPOC e tabagismo;</li>
+          <li>Espirometria simples ou com broncodilatador;</li>
+          <li>Avaliação ocupacional, empresas e PCMSO.</li>
+        </ul>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<main class="sl-container">
+<section class="sl-section"> <div class="sl-section-header"> <div class="sl-section-kicker">Sobre o exame</div> <h2 class="sl-section-title">O que é a espirometria?</h2> <p class="sl-section-subtitle"> A espirometria (prova de função respiratória) avalia como o ar entra e sai dos pulmões. Essencial no diagnóstico e acompanhamento de asma, DPOC, tabagismo, ocupacional e pré-operatório. </p> </div> <div class="sl-two-column"> <div class="sl-text-block"> <p>Durante o exame, o paciente respira por um bocal conectado ao espirômetro. Fazemos manobras guiadas como inspirações profundas e sopros prolongados.</p> <p>As curvas e índices ajudam o médico a avaliar alterações ventilatórias e a resposta ao broncodilatador. A confirmação de restrição pulmonar pode exigir outros exames.</p> <ul class="sl-bullet-list"> <li>Diagnóstico e controle de asma e DPOC;</li> <li>Avaliação de tabagistas e ex-tabagistas;</li> <li>Ocupacional: poeiras/gases (PCMSO);</li> <li>Pré-operatório;</li> <li>Seguimento de doenças pulmonares.</li> </ul> </div> <div class="sl-highlight-box"> <strong>Quem pede o exame?</strong> <p>Pneumologistas, clínicos, cardiologistas, médicos do trabalho e cirurgiões, entre outros.</p> <p>Na Sopro Life, o laudo é objetivo e útil ao médico solicitante, com recomendações quando necessário.</p> </div> </div> </section> <!-- TIPOS --> <section class="sl-section"> <div class="sl-section-header"> <span class="sl-section-kicker">Modalidades</span> <h2 class="sl-section-title">Tipos de espirometria que realizamos</h2> </div> <div class="sl-tabs" id="tipos-espirometria"> <div class="sl-tab-list" role="tablist"> <button class="sl-tab-button" role="tab" aria-selected="true" data-tab="simples">Espirometria simples</button> <button class="sl-tab-button" role="tab" aria-selected="false" data-tab="bd">Espirometria com broncodilatador</button> <button class="sl-tab-button" role="tab" aria-selected="false" data-tab="ocupacional">Espirometria ocupacional / PCMSO</button> </div> <div class="sl-tab-panel is-active" data-panel="simples" role="tabpanel"> <div class="sl-tagline">Avaliação basal</div> <h3>Espirometria simples</h3> <p>Sem medicação durante o exame. Ótima para investigação inicial e acompanhamento periódico.</p> <ul class="sl-bullet-list"> <li>Mede CVF, VEF1, entre outros;</li> <li>Ajuda a avaliar alterações ventilatórias;</li> <li>Permite comparação em seguimentos.</li> </ul> </div> <div class="sl-tab-panel" data-panel="bd" role="tabpanel"> <div class="sl-tagline">Resposta a medicação</div> <h3>Espirometria com broncodilatador</h3> <p>Após a basal, aplica-se broncodilatador e repete-se o teste para avaliar melhora de parâmetros.</p> <ul class="sl-bullet-list"> <li>Chave no diagnóstico e controle da asma;</li> <li>Ajuda a diferenciar DPOC de outras obstruções;</li> <li>Orienta ajustes de bombinhas.</li> </ul> </div> <div class="sl-tab-panel" data-panel="ocupacional" role="tabpanel"> <div class="sl-tagline">Saúde do trabalhador</div> <h3>Espirometria ocupacional / PCMSO</h3> <p>Protocolos alinhados às normas para ambientes com poeiras/fumos/vapores. Admissional, periódico e demissional.</p> <ul class="sl-bullet-list"> <li>Registros adequados a auditorias;</li> <li>Campanhas in company mediante programação;</li> <li>Relatórios padronizados.</li> </ul> </div> </div> </section> <!-- PREPARO --> <section class="sl-section"> <div class="sl-section-header"> <span class="sl-section-kicker">Preparo</span> <h2 class="sl-section-title">Como se preparar</h2> <p class="sl-section-subtitle">Uma boa preparação melhora a qualidade do exame. Em dúvida, siga o médico solicitante.</p> </div> <div class="sl-card-grid"> <div class="sl-card"> <div class="sl-pill-label">No dia</div> <h3>Cuidados gerais</h3> <ul> <li>Evite refeições muito pesadas até 2 h antes;</li> <li>Roupas confortáveis (tórax livre);</li> <li>Chegue com alguns minutos de antecedência;</li> <li>Leve solicitação e documentos.</li> </ul> </div> <div class="sl-card"> <div class="sl-pill-label">Medicações/Tabaco</div> <h3>Quando suspender/manter</h3> <ul> <li>Não fume de 2 a 4 h antes;</li> <li>Suspensão de bombinhas depende do seu médico; na dúvida, não suspenda por conta.</li> <li>Leve suas medicações inalatórias.</li> </ul> </div> </div> </section> <!-- CTA --> <!-- SOPRO:TESTIMONIALS_START -->
+
+<!-- SOPRO:ARROWS_STYLE_START -->
+<style>
+  /* Setas dos depoimentos (injetado) */
+  #depoimentos .sl-tcarousel{position:relative}
+  #depoimentos .sl-tarrow{
+    position:absolute;
+    top:50%;
+    transform:translateY(-50%);
+    width:34px;height:34px;
+    border-radius:999px;
+    border:1px solid rgba(0,128,128,.25);
+    background:rgba(255,255,255,.92);
+    box-shadow:0 10px 22px rgba(0,0,0,.10);
+    display:grid;place-items:center;
+    cursor:pointer;
+    z-index:9999;
+    color:#0b2a3a;
+    font-size:22px;
+    line-height:1;
+  }
+  #depoimentos .sl-tarrow--left{left:8px}
+  #depoimentos .sl-tarrow--right{right:8px}
+  #depoimentos .sl-tarrow:active{transform:translateY(-50%) scale(.98)}
+  #depoimentos .sl-tarrow:focus{outline:2px solid rgba(0,128,128,.35); outline-offset:2px}
+
+  /* clique: trava a página escolhida sem quebrar o auto */
+  #depoimentos[data-manual] .sl-tpage{animation:none !important;opacity:0 !important;pointer-events:none !important;}
+  #depoimentos[data-manual="1"] .sl-tpage[data-page="1"],
+  #depoimentos[data-manual="2"] .sl-tpage[data-page="2"],
+  #depoimentos[data-manual="3"] .sl-tpage[data-page="3"],
+  #depoimentos[data-manual="4"] .sl-tpage[data-page="4"],
+  #depoimentos[data-manual="5"] .sl-tpage[data-page="5"]{opacity:1 !important;pointer-events:auto !important;}
+
+  #depoimentos[data-manual] .sl-tdot{animation:none !important;opacity:.35 !important;background:rgba(0,0,0,.20) !important;}
+  #depoimentos[data-manual="1"] .sl-tdot--1,
+  #depoimentos[data-manual="2"] .sl-tdot--2,
+  #depoimentos[data-manual="3"] .sl-tdot--3,
+  #depoimentos[data-manual="4"] .sl-tdot--4,
+  #depoimentos[data-manual="5"] .sl-tdot--5{opacity:1 !important;background:rgba(0,0,0,.55) !important;}
+
+  /* no mobile, setas um pouco menores */
+  @media (max-width: 980px){
+    #depoimentos .sl-tarrow{width:30px;height:30px;font-size:20px}
+    #depoimentos .sl-tarrow--left{left:6px}
+    #depoimentos .sl-tarrow{display:none}
+
+    #depoimentos .sl-tarrow--right{right:6px}
+  }
+</style>
+<!-- SOPRO:ARROWS_STYLE_END -->
+
+<!-- SOPRO:TESTIMONIALS_END -->
+
+<!-- SOPRO:BLOCO_RESTAURADO
+     CTA, links uteis, rodape e barra fixa de WhatsApp foram destruidos em
+     94049af (2026-02-08) por um sed guloso e restaurados literalmente a partir
+     de 94049af^ (7771377). Nada foi reescrito; apenas o link de WhatsApp foi
+     alinhado a mensagem personalizada ja usada nesta pagina (dd2d0c7). -->
+
+<section class="sl-cta-section" id="agendamento"> <div class="sl-cta-box"> <div> <h2 class="sl-cta-title">Agende sua espirometria</h2> <p class="sl-cta-sub">Atendimento por agendamento para garantir tempo adequado e higienização entre exames.</p> <div class="sl-cta-contacts"> <strong>WhatsApp:</strong> (21) 99890-1775<br> <strong>E-mail:</strong> contato@soprolife.com.br<br> <strong>Atendimento:</strong> a combinar conforme parceria e local. </div> </div> <div class="sl-cta-actions"> <a class="sl-btn sl-btn-primary" href="https://api.whatsapp.com/send?phone=5521998901775&text=Ol%C3%A1%21%20Vim%20pelo%20site%20e%20quero%20agendar%20uma%20espirometria.%20Tipo%3A%20simples%2C%20com%20broncodilatador%2C%20ocupacional%2FPCMSO%20ou%20domiciliar."> Agendar agora pelo WhatsApp </a> <div class="sl-cta-small">Prefere outro canal? Envie um e-mail e retornamos com as opções.</div> </div> </div> </section>
+<section class="sl-section" id="links-uteis"> <div class="sl-section-header"> <div class="sl-section-kicker">Referências</div> <h2 class="sl-section-title">Links úteis</h2> <p class="sl-section-subtitle"> Fontes confiáveis para quem deseja se aprofundar em Pneumologia e função pulmonar. </p> </div> <div class="sl-card-grid"> <a class="sl-card" href="https://sbpt.org.br/" target="_blank" rel="noopener"> <h3>SBPT — Sociedade Brasileira de Pneumologia e Tisiologia</h3> <p>Diretrizes, notas técnicas e cursos para profissionais e pacientes.</p> </a> <a class="sl-card" href="https://www.gov.br/saude" target="_blank" rel="noopener"> <h3>Ministério da Saúde (Brasil)</h3> <p>Protocolos, campanhas e informações oficiais sobre saúde respiratória.</p> </a> <a class="sl-card" href="https://ginasthma.org/" target="_blank" rel="noopener"> <h3>GINA — Global Initiative for Asthma</h3> <p>Relatórios anuais e recomendações atualizadas para asma.</p> </a> <a class="sl-card" href="https://goldcopd.org/" target="_blank" rel="noopener"> <h3>GOLD — Global Initiative for Chronic Obstructive Lung Disease</h3> <p>Estratégias e relatórios para diagnóstico e manejo da DPOC.</p> </a> </div>
+</section> <!-- Links úteis / rodapé --> <section class="sl-section sl-links-footer" id="links-rodape"> <div class="sl-links-footer-grid"> <div> <h3>Sopro Life nas redes</h3> <ul class="sl-social-list"> <li> <a href="https://www.instagram.com/soprolife/" target="_blank" rel="noopener"> <span class="sl-social-icon sl-social-icon--ig">IG</span> <span>Instagram da Sopro Life</span> </a> </li> <li> <a href="https://www.tiktok.com/@soprolife.br" target="_blank" rel="noopener"> <span class="sl-social-icon sl-social-icon--li">TT</span> <span>TikTok da Sopro Life</span> </a> </li> <li> <a href="https://www.youtube.com/@SoproLife" target="_blank" rel="noopener"> <span class="sl-social-icon sl-social-icon--yt">▶</span> <span>Canal da Sopro Life no YouTube</span> </a> </li> </ul> </div> </div> </section> <!-- Barra fixa WhatsApp -->  <script>
+// Tabs
+(function(){ var root=document.getElementById("tipos-espirometria"); if(!root) return; var buttons=root.querySelectorAll(".sl-tab-button"); var panels=root.querySelectorAll(".sl-tab-panel"); buttons.forEach(function(btn){ btn.addEventListener("click",function(){ var tab=btn.getAttribute("data-tab"); buttons.forEach(function(b){b.setAttribute("aria-selected",b===btn?"true":"false");}); panels.forEach(function(p){p.classList.toggle("is-active",p.getAttribute("data-panel")===tab);}); }); }); })(); </script> <script id="sl-hide-breadcrumb">
+document.addEventListener('DOMContentLoaded', function () { try { var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); var node; while ((node = walker.nextNode())) { var t = node.nodeValue; if (!t) continue; if (t.indexOf('Início') !== -1 && t.indexOf('Espirometria') !== -1) { var el = node.parentElement; if (el) { el.style.display = 'none'; } break; } } } catch (e) { console && console.warn && console.warn('sl-hide-breadcrumb:', e); }
+});
+</script> </main>
+<!-- SOPRO:TESTIMONIALS_JS_START -->
+<script>
+// Rotação feita 100% via CSS (25s = 5 páginas x 5s). JS não é necessário aqui.
+</script>
+<!-- SOPRO:TESTIMONIALS_JS_END -->
+<!-- SOPRO:ARROWS_SCRIPT_START -->
+<script>
+(function(){
+  var root = document.getElementById("depoimentos");
+  if(!root) return;
+
+  var pages = root.querySelectorAll(".sl-tpage");
+  if(!pages || !pages.length) return;
+
+  var total = pages.length;
+  var clearTimer = null;
+
+  function currentPage(){
+    var best = 1, bestOp = -1;
+    for(var i=0;i<pages.length;i++){
+      var o = parseFloat(getComputedStyle(pages[i]).opacity || "0");
+      if(o > bestOp){ bestOp = o; best = i+1; }
+    }
+    return best;
+  }
+
+  function setManual(n){
+    n = Math.max(1, Math.min(total, n));
+    root.setAttribute("data-manual", String(n));
+    if(clearTimer) clearTimeout(clearTimer);
+    clearTimer = setTimeout(function(){ root.removeAttribute("data-manual"); }, 12000);
+  }
+
+  function next(){ var c=currentPage(); setManual((c % total) + 1); }
+  function prev(){ var c=currentPage(); setManual(((c + total - 2) % total) + 1); }
+
+  var left  = root.querySelector(".sl-tarrow--left");
+  var right = root.querySelector(".sl-tarrow--right");
+  if(left)  left.addEventListener("click", prev);
+  if(right) right.addEventListener("click", next);
+
+  // swipe simples (combina com “Passe pro lado…”)
+  var sx=0, sy=0;
+  root.addEventListener("touchstart", function(e){
+    if(!e.touches || !e.touches[0]) return;
+    sx = e.touches[0].clientX;
+    sy = e.touches[0].clientY;
+  }, {passive:true});
+  root.addEventListener("touchend", function(e){
+    if(!e.changedTouches || !e.changedTouches[0]) return;
+    var dx = e.changedTouches[0].clientX - sx;
+    var dy = e.changedTouches[0].clientY - sy;
+    if(Math.abs(dx) > 35 && Math.abs(dx) > Math.abs(dy)){
+      if(dx < 0) next(); else prev();
+    }
+  }, {passive:true});
+})();
+</script>
+<!-- SOPRO:ARROWS_SCRIPT_END -->
+
+
+<!-- SOPRO:INSTAGRAM_HEADER_FINAL_START -->
+<style>
+/* Instagram header final: miolo branco, borda rosa e câmera colorida */
+.sl-header-instagram,
+a.sl-header-instagram,
+header .sl-header-instagram,
+.sl-header a.sl-header-instagram {
+  width: 42px !important;
+  height: 42px !important;
+  min-width: 42px !important;
+  min-height: 42px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border-radius: 999px !important;
+
+  /* Aqui é o ponto principal */
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  background-image: none !important;
+
+  border: 1.5px solid #f2a8c4 !important;
+  box-shadow: none !important;
+  color: #c13584 !important;
+  transform: none !important;
+}
+
+.sl-header-instagram::before,
+.sl-header-instagram::after,
+a.sl-header-instagram::before,
+a.sl-header-instagram::after {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+.sl-header-instagram svg,
+a.sl-header-instagram svg {
+  width: 20px !important;
+  height: 20px !important;
+  background: transparent !important;
+  fill: none !important;
+  stroke: currentColor !important;
+  color: #c13584 !important;
+}
+
+.sl-header-instagram svg *,
+a.sl-header-instagram svg * {
+  fill: none !important;
+  stroke: currentColor !important;
+  stroke-width: 2.1 !important;
+  stroke-linecap: round !important;
+  stroke-linejoin: round !important;
+}
+
+/* Hover simples, sem gradiente estranho */
+.sl-header-instagram:hover,
+a.sl-header-instagram:hover,
+header .sl-header-instagram:hover,
+.sl-header a.sl-header-instagram:hover {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  background-image: none !important;
+  border-color: #c13584 !important;
+  color: #c13584 !important;
+  box-shadow: 0 0 0 4px rgba(193, 53, 132, .10) !important;
+  transform: translateY(-1px) !important;
+}
+</style>
+<!-- SOPRO:INSTAGRAM_HEADER_FINAL_END -->
+
+
+<style id="soprolife-mobile-header-final-v5">
+/* === SOPRO:MOBILE_HEADER_FINAL_V5 === */
+/* Mobile: logo maior + Instagram + WhatsApp. Menu textual escondido. */
+@media (max-width: 960px) {
+
+  html body header nav,
+  html body header .sl-nav,
+  html body header .sl-main-nav,
+  html body .sl-header nav,
+  html body .sl-header .sl-nav,
+  html body .sl-header .sl-main-nav,
+  html body nav[aria-label="Menu principal"] {
+    display: none !important;
+    visibility: hidden !important;
+    height: 0 !important;
+    max-height: 0 !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  html body header,
+  html body .sl-header,
+  html body header.sl-header {
+    min-height: 98px !important;
+    height: 98px !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  html body header .sl-container,
+  html body .sl-header .sl-container,
+  html body .sl-header-in,
+  html body .sl-header-inner {
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 98px !important;
+    height: 98px !important;
+    padding: 8px 12px !important;
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 7px !important;
+  }
+
+  html body header .sl-logo,
+  html body header .sl-brand,
+  html body .sl-header .sl-logo,
+  html body .sl-header .sl-brand,
+  html body header a[aria-label*="Sopro"],
+  html body header a[href="/"] {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+  }
+
+  html body header .sl-logo img,
+  html body header .sl-brand img,
+  html body .sl-header .sl-logo img,
+  html body .sl-header .sl-brand img,
+  html body header img[src*="logo"] {
+    width: clamp(188px, 45vw, 238px) !important;
+    height: auto !important;
+    max-height: 82px !important;
+    object-fit: contain !important;
+    display: block !important;
+  }
+
+  /* Instagram visível e padronizado no mobile */
+  html body header a[href*="instagram.com"],
+  html body .sl-header a[href*="instagram.com"],
+  html body header .sl-header-instagram,
+  html body header .sl-social-link--instagram,
+  html body .sl-header .sl-header-instagram,
+  html body .sl-header .sl-social-link--instagram {
+    display: inline-flex !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    flex: 0 0 42px !important;
+    width: 42px !important;
+    min-width: 42px !important;
+    max-width: 42px !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    max-height: 42px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    background: #ffffff !important;
+    border: 1.5px solid #f4b3c7 !important;
+    box-shadow: 0 8px 18px rgba(11, 34, 57, .06) !important;
+    overflow: hidden !important;
+  }
+
+  html body header a[href*="instagram.com"] svg,
+  html body .sl-header a[href*="instagram.com"] svg,
+  html body header .sl-header-instagram svg,
+  html body .sl-header .sl-header-instagram svg {
+    width: 21px !important;
+    height: 21px !important;
+    display: block !important;
+  }
+
+  html body header a[href*="instagram.com"] svg rect,
+  html body header a[href*="instagram.com"] svg circle,
+  html body .sl-header a[href*="instagram.com"] svg rect,
+  html body .sl-header a[href*="instagram.com"] svg circle {
+    fill: none !important;
+    stroke: #c13584 !important;
+    stroke-width: 1.9 !important;
+  }
+
+  /* WhatsApp compacto para caber com logo e Instagram */
+  html body header .sl-whatsapp,
+  html body header .sl-nav-cta,
+  html body .sl-header .sl-whatsapp,
+  html body .sl-header .sl-nav-cta,
+  html body header a[href*="whatsapp"],
+  html body header a[href*="wa.me"],
+  html body header a[href*="api.whatsapp.com"] {
+    flex: 0 0 auto !important;
+    min-width: 126px !important;
+    max-width: 138px !important;
+    height: 46px !important;
+    padding: 0 14px !important;
+    border-radius: 999px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    font-size: 0 !important;
+  }
+
+  html body header .sl-whatsapp svg,
+  html body header .sl-nav-cta svg,
+  html body header a[href*="whatsapp"] svg,
+  html body header a[href*="wa.me"] svg,
+  html body header a[href*="api.whatsapp.com"] svg {
+    display: none !important;
+  }
+
+  html body header .sl-whatsapp::before,
+  html body header .sl-nav-cta::before,
+  html body header a[href*="whatsapp"]::before,
+  html body header a[href*="wa.me"]::before,
+  html body header a[href*="api.whatsapp.com"]::before {
+    content: "WhatsApp" !important;
+    font-size: 1rem !important;
+    line-height: 1 !important;
+    font-weight: 900 !important;
+    color: #ffffff !important;
+  }
+}
+
+@media (max-width: 390px) {
+  html body header,
+  html body .sl-header,
+  html body header.sl-header {
+    min-height: 92px !important;
+    height: 92px !important;
+  }
+
+  html body header .sl-container,
+  html body .sl-header .sl-container,
+  html body .sl-header-in,
+  html body .sl-header-inner {
+    min-height: 92px !important;
+    height: 92px !important;
+    padding: 7px 10px !important;
+    gap: 6px !important;
+  }
+
+  html body header .sl-logo img,
+  html body header .sl-brand img,
+  html body .sl-header .sl-logo img,
+  html body .sl-header .sl-brand img,
+  html body header img[src*="logo"] {
+    width: clamp(168px, 44vw, 206px) !important;
+    height: auto !important;
+    max-height: 76px !important;
+  }
+
+  html body header a[href*="instagram.com"],
+  html body .sl-header a[href*="instagram.com"],
+  html body header .sl-header-instagram,
+  html body .sl-header .sl-header-instagram {
+    flex-basis: 39px !important;
+    width: 39px !important;
+    min-width: 39px !important;
+    max-width: 39px !important;
+    height: 39px !important;
+    min-height: 39px !important;
+    max-height: 39px !important;
+  }
+
+  html body header .sl-whatsapp,
+  html body header .sl-nav-cta,
+  html body .sl-header .sl-whatsapp,
+  html body .sl-header .sl-nav-cta,
+  html body header a[href*="whatsapp"],
+  html body header a[href*="wa.me"],
+  html body header a[href*="api.whatsapp.com"] {
+    min-width: 112px !important;
+    max-width: 124px !important;
+    height: 42px !important;
+    padding: 0 11px !important;
+  }
+
+  html body header .sl-whatsapp::before,
+  html body header .sl-nav-cta::before,
+  html body header a[href*="whatsapp"]::before,
+  html body header a[href*="wa.me"]::before,
+  html body header a[href*="api.whatsapp.com"]::before {
+    font-size: .92rem !important;
+  }
+}
+
+/* Desktop: mantém submenu de contato com e-mail */
+@media (min-width: 961px) {
+  .sl-has-sub,
+  .sl-contact-wrap {
+    position: relative !important;
+    display: inline-flex !important;
+    align-items: center !important;
+  }
+
+  .sl-submenu {
+    display: none !important;
+    position: absolute !important;
+    top: calc(100% + 14px) !important;
+    right: 0 !important;
+    min-width: 245px !important;
+    padding: 10px !important;
+    border-radius: 14px !important;
+    background: #ffffff !important;
+    border: 1px solid rgba(11,34,57,.10) !important;
+    box-shadow: 0 18px 38px rgba(11,34,57,.12) !important;
+    z-index: 9999 !important;
+  }
+
+  .sl-submenu::before {
+    content: "" !important;
+    position: absolute !important;
+    top: -14px !important;
+    left: 0 !important;
+    right: 0 !important;
+    height: 14px !important;
+  }
+
+  .sl-has-sub:hover .sl-submenu,
+  .sl-has-sub:focus-within .sl-submenu,
+  .sl-contact-wrap:hover .sl-submenu,
+  .sl-contact-wrap:focus-within .sl-submenu {
+    display: block !important;
+  }
+
+  .sl-submenu a {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    padding: 10px 12px !important;
+    border-radius: 10px !important;
+    text-decoration: none !important;
+    color: #0b3348 !important;
+    font-weight: 750 !important;
+    font-size: .9rem !important;
+    white-space: nowrap !important;
+  }
+
+  .sl-submenu a:hover {
+    background: rgba(30,181,171,.10) !important;
+    color: #07857d !important;
+  }
+}
+</style>
+
+
+<script id="soprolife-contact-submenu-final-v5">
+(function(){
+  function ensureContactSubmenu(){
+    var links = document.querySelectorAll('header nav a, .sl-main-nav a, .sl-nav a');
+    links.forEach(function(a){
+      var text = (a.textContent || '').trim().toLowerCase();
+      if(text !== 'contato') return;
+
+      var parent = a.parentElement;
+      if(parent && (parent.classList.contains('sl-has-sub') || parent.classList.contains('sl-contact-wrap'))) return;
+      if(parent && parent.querySelector && parent.querySelector('.sl-submenu')) return;
+
+      var wrap = document.createElement('div');
+      wrap.className = 'sl-contact-wrap sl-has-sub';
+
+      a.classList.add('sl-nav-link');
+      a.setAttribute('href', '/#contato');
+      a.setAttribute('aria-haspopup', 'true');
+
+      var submenu = document.createElement('div');
+      submenu.className = 'sl-submenu';
+      submenu.setAttribute('role', 'menu');
+      submenu.setAttribute('aria-label', 'Contato');
+      submenu.innerHTML = '<a href="mailto:contato@soprolife.com.br" role="menuitem">✉ contato@soprolife.com.br</a>';
+
+      parent.insertBefore(wrap, a);
+      wrap.appendChild(a);
+      wrap.appendChild(submenu);
+    });
+  }
+
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', ensureContactSubmenu);
+  } else {
+    ensureContactSubmenu();
+  }
+})();
+</script>
+
+<link rel="stylesheet" href="/assets/sl-modern.css?v=m26-11">
+<script src="/assets/sl-modern.js?v=m26-11" defer></script>
+<link rel="stylesheet" href="/assets/sl-editorial.css?v=20260928-footer1">
+<aside class="ed-contact-bar" aria-label="Fale com a SoproLife"><div class="ed-contact-bar__inner"><p>Como podemos ajudar?</p><a href="https://api.whatsapp.com/send?phone=5521998901775&amp;text=Ol%C3%A1%21%20Vim%20pelo%20site%20e%20quero%20agendar%20uma%20espirometria.%20Tipo%3A%20simples%2C%20com%20broncodilatador%2C%20ocupacional%2FPCMSO%20ou%20domiciliar." target="_blank" rel="noopener">Falar no WhatsApp <span aria-hidden="true">↗</span></a></div></aside>
+<p class="sl-privacy-link" style="text-align:center;font-size:.85rem;margin:12px 16px 72px"><a href="/politica-de-privacidade/">Política de privacidade</a> · <a href="#" data-cookie-prefs>Preferências de cookies</a></p>
+</body>
+</html>

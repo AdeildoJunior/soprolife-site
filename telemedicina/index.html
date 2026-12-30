@@ -1,0 +1,1970 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Telemedicina médica respiratória | Sopro Life</title>
+  <meta name="description" content="Telemedicina médica respiratória com a Sopro Life. Consulta online para avaliação respiratória, orientação médica e solicitação de espirometria quando houver indicação clínica.">
+<!-- SOPRO:SCHEMA_MEDICAS_START -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Physician",
+  "name": "Dra. Carla Ferreira",
+  "medicalSpecialty": "Pulmonary",
+  "description": "Médica especialista em Clínica Médica (RQE 59839) e residente de Pneumologia (CRM-RJ 126883-0). Atende por telemedicina avaliação respiratória e orientação clínica.",
+  "image": "https://soprolife.com.br/img/dra-carla-ferreira.jpg",
+  "worksFor": { "@id": "https://soprolife.com.br/#clinica" },
+  "identifier": [
+    { "@type": "PropertyValue", "name": "CRM", "value": "CRM-RJ 126883-0" },
+    { "@type": "PropertyValue", "name": "RQE", "value": "RQE 59839" }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Physician",
+  "name": "Dra. Ana Cristina do Nascimento Cunha",
+  "medicalSpecialty": "Pulmonary",
+  "description": "Médica especialista em Pneumologia (RQE 58224, CRM 623075-RJ). Atende por telemedicina avaliação de sintomas respiratórios e orientação clínica.",
+  "worksFor": { "@id": "https://soprolife.com.br/#clinica" },
+  "identifier": [
+    { "@type": "PropertyValue", "name": "CRM", "value": "CRM 623075-RJ" },
+    { "@type": "PropertyValue", "name": "RQE", "value": "RQE 58224" }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Physician",
+  "name": "Dra. Vanessa Silva Vaz",
+  "medicalSpecialty": "Pulmonary",
+  "description": "Médica (CRM 1143557-RJ). Atende por telemedicina avaliação de sintomas respiratórios e orientação clínica.",
+  "image": "https://soprolife.com.br/img/dra-vanessa-silva-vaz.webp",
+  "worksFor": { "@id": "https://soprolife.com.br/#clinica" },
+  "identifier": [
+    { "@type": "PropertyValue", "name": "CRM", "value": "CRM 1143557-RJ" }
+  ]
+}
+</script>
+<!-- SOPRO:SCHEMA_MEDICAS_END -->
+  <link rel="canonical" href="https://soprolife.com.br/telemedicina/">
+
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=20260522b">
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=20260522b">
+  <link rel="shortcut icon" href="/favicon.ico?v=20260522b">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20260522b">
+  <meta name="theme-color" content="#0b3348">
+
+  <style>
+    :root{
+      --navy:#0b2239;
+      --navy-soft:#143852;
+      --teal:#1eb5ab;
+      --teal-dark:#07857d;
+      --green:#25D366;
+      --muted:#58748a;
+      --line:rgba(11,34,57,.11);
+      --soft:#effdfb;
+      --bg:#f7fcfd;
+    }
+
+    *{box-sizing:border-box}
+
+    body{
+      margin:0;
+      font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+      color:var(--navy);
+      background:linear-gradient(180deg,#f7fcfd 0%,#ffffff 56%,#f6fbfc 100%);
+    }
+
+    a,
+    a:visited{
+      color:inherit;
+      text-decoration:none;
+    }
+
+    .sl-container{
+      width:min(1180px,calc(100% - 40px));
+      margin:0 auto;
+    }
+
+    .sl-header{
+      position:sticky;
+      top:0;
+      z-index:50;
+      background:rgba(255,255,255,.96);
+      backdrop-filter:blur(14px);
+      border-bottom:1px solid rgba(11,34,57,.08);
+    }
+
+    .sl-header-inner{
+      min-height:78px;
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:22px;
+    }
+
+    .sl-logo img{
+      height:58px;
+      display:block;
+    }
+
+    .sl-nav{
+      display:flex;
+      align-items:center;
+      gap:20px;
+      font-size:.95rem;
+      font-weight:800;
+      color:#536a7d;
+    }
+
+    .sl-nav a,
+    .sl-nav a:visited{
+      color:#536a7d;
+      text-decoration:none;
+      white-space:nowrap;
+    }
+
+    .sl-nav a:hover{
+      color:var(--teal-dark);
+    }
+
+    .sl-whatsapp{
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      min-height:42px;
+      padding:0 22px;
+      border-radius:999px;
+      background:var(--green);
+      color:#fff !important;
+      font-weight:900;
+      text-decoration:none;
+      box-shadow:0 12px 24px rgba(37,211,102,.18);
+      white-space:nowrap;
+    }
+
+    .sl-hero{
+      padding:58px 0 24px;
+    }
+
+    .sl-hero-grid{
+      display:grid;
+      grid-template-columns:1.05fr .95fr;
+      gap:38px;
+      align-items:center;
+    }
+
+    .sl-kicker{
+      display:inline-flex;
+      padding:7px 12px;
+      border-radius:999px;
+      background:rgba(30,181,171,.12);
+      color:#087c76;
+      font-size:.78rem;
+      font-weight:950;
+      letter-spacing:.12em;
+      text-transform:uppercase;
+    }
+
+    h1{
+      margin:16px 0 16px;
+      font-size:clamp(2.45rem,5.4vw,5rem);
+      line-height:.96;
+      letter-spacing:-.055em;
+      color:var(--navy);
+    }
+
+    h1 span{
+      color:var(--teal);
+    }
+
+    .sl-lead{
+      max-width:720px;
+      margin:0;
+      color:#506f84;
+      font-size:1.08rem;
+      line-height:1.62;
+    }
+
+    .sl-hero-actions{
+      display:flex;
+      flex-wrap:wrap;
+      gap:12px;
+      margin-top:24px;
+    }
+
+    .sl-primary-btn,
+    .sl-secondary-btn{
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      min-height:46px;
+      border-radius:999px;
+      padding:0 20px;
+      font-weight:950;
+      text-decoration:none;
+    }
+
+    .sl-primary-btn{
+      background:var(--teal);
+      color:#fff !important;
+      box-shadow:0 14px 28px rgba(30,181,171,.18);
+    }
+
+    .sl-secondary-btn{
+      background:#fff;
+      color:#0b3348 !important;
+      border:1px solid rgba(30,181,171,.22);
+    }
+
+    .sl-side-card{
+      background:#fff;
+      border:1px solid var(--line);
+      border-radius:28px;
+      padding:28px;
+      box-shadow:0 24px 54px rgba(8,24,41,.08);
+    }
+
+    .sl-side-card h2{
+      margin:0 0 8px;
+      font-size:1.45rem;
+    }
+
+    .sl-side-card p{
+      margin:0 0 18px;
+      color:#5b7689;
+      line-height:1.55;
+    }
+
+    .sl-mode-grid{
+      display:grid;
+      grid-template-columns:repeat(3,1fr);
+      gap:12px;
+    }
+
+    .sl-mode{
+      min-height:86px;
+      border:1px solid rgba(30,181,171,.20);
+      border-radius:18px;
+      background:linear-gradient(180deg,#f4fffe,#ffffff);
+      padding:14px 12px;
+      font-weight:900;
+      color:#0b3348;
+      display:flex;
+      flex-direction:column;
+      justify-content:center;
+      gap:10px;
+    }
+
+    .sl-dot{
+      width:15px;
+      height:15px;
+      border-radius:50%;
+      background:var(--teal);
+      box-shadow:0 0 0 5px rgba(30,181,171,.12);
+    }
+
+    .sl-search-section{
+      padding:16px 0 70px;
+    }
+
+    .sl-search-box{
+      background:#fff;
+      border:1px solid var(--line);
+      border-radius:24px;
+      padding:22px;
+      box-shadow:0 18px 42px rgba(8,24,41,.06);
+      margin-bottom:18px;
+    }
+
+    .sl-filter-grid{
+      display:grid;
+      grid-template-columns:1.4fr 1fr auto;
+      gap:14px;
+      align-items:end;
+    }
+
+    .sl-field label{
+      display:block;
+      margin:0 0 7px;
+      color:#31516a;
+      font-size:.78rem;
+      font-weight:950;
+      letter-spacing:.09em;
+      text-transform:uppercase;
+    }
+
+    .sl-input,
+    .sl-select{
+      width:100%;
+      height:48px;
+      border-radius:10px;
+      border:1px solid rgba(11,34,57,.15);
+      background:#fff;
+      color:#0b3348;
+      padding:0 14px;
+      font-size:1rem;
+      outline:none;
+    }
+
+    .sl-search-btn{
+      height:48px;
+      border:0;
+      border-radius:10px;
+      padding:0 28px;
+      background:var(--teal);
+      color:#fff;
+      font-weight:950;
+      cursor:pointer;
+    }
+
+    .sl-list-title{
+      margin:26px 0 14px;
+      font-size:1.05rem;
+      font-weight:950;
+      color:#0b3348;
+    }
+
+    .sl-doctor-card{
+      display:grid;
+      grid-template-columns:1fr 320px;
+      gap:24px;
+      align-items:center;
+      background:#fff;
+      border:1px solid rgba(11,34,57,.10);
+      border-radius:18px;
+      padding:26px;
+      box-shadow:0 14px 34px rgba(8,24,41,.055);
+    }
+
+    .sl-doctor-main{
+      display:flex;
+      gap:20px;
+      align-items:center;
+    }
+
+    .sl-avatar{
+      width:168px;
+      height:224px;
+      min-width:168px;
+      border-radius:20px;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      background:linear-gradient(135deg,rgba(30,181,171,.16),rgba(11,34,57,.08));
+      border:1px solid rgba(30,181,171,.24);
+      box-shadow:0 16px 36px rgba(8,24,41,.12);
+      color:#0b6f68;
+      font-size:2.6rem;
+      font-weight:950;
+    }
+
+    .sl-doctor-name{
+      margin:0 0 5px;
+      font-size:1.42rem;
+      color:#243244;
+    }
+
+    .sl-doctor-meta{
+      color:#6b7f90;
+      font-weight:750;
+      margin-bottom:8px;
+      line-height:1.45;
+    }
+
+    .sl-badges{
+      display:flex;
+      flex-wrap:wrap;
+      gap:8px;
+      margin:10px 0 0;
+    }
+
+    .sl-badge{
+      display:inline-flex;
+      padding:6px 10px;
+      border-radius:999px;
+      background:rgba(30,181,171,.11);
+      color:#087c76;
+      font-size:.84rem;
+      font-weight:900;
+    }
+
+    .sl-doctor-note{
+      color:#597588;
+      line-height:1.5;
+      margin:10px 0 0;
+    }
+
+    .sl-schedule-panel{
+      display:grid;
+      gap:12px;
+    }
+
+    .sl-hours-box{
+      background:linear-gradient(180deg,#f4fffe,#fff);
+      border:1px solid rgba(30,181,171,.20);
+      border-radius:16px;
+      padding:14px;
+      color:#42657c;
+      line-height:1.55;
+      font-size:.94rem;
+    }
+
+    .sl-hours-box strong{
+      color:#0b3348;
+      display:block;
+      margin-bottom:4px;
+    }
+
+    .sl-request-btn{
+      width:100%;
+      height:48px;
+      border-radius:12px;
+      border:1px solid rgba(30,181,171,.35);
+      background:#f4fffe;
+      color:#07857d;
+      font-size:1rem;
+      font-weight:950;
+      cursor:pointer;
+    }
+
+    .sl-request-btn:hover{
+      background:var(--teal);
+      color:#fff;
+    }
+
+    .sl-small-note{
+      font-size:.88rem;
+      color:#718697;
+      line-height:1.45;
+    }
+
+    .sl-info-strip{
+      margin-top:22px;
+      padding:18px 20px;
+      border-radius:18px;
+      background:linear-gradient(90deg,rgba(30,181,171,.12),rgba(255,255,255,.9));
+      border:1px solid rgba(30,181,171,.18);
+      color:#42657c;
+      line-height:1.55;
+    }
+
+    .sl-modal-backdrop{
+      position:fixed;
+      inset:0;
+      background:rgba(11,34,57,.58);
+      z-index:100;
+      display:none;
+      align-items:center;
+      justify-content:center;
+      padding:22px;
+    }
+
+    .sl-modal-backdrop.is-open{
+      display:flex;
+    }
+
+    .sl-modal{
+      width:min(620px,100%);
+      background:#fff;
+      border-radius:24px;
+      box-shadow:0 28px 80px rgba(0,0,0,.26);
+      overflow:visible;
+    }
+
+    .sl-modal-head{
+      padding:18px 22px;
+      border-bottom:1px solid rgba(11,34,57,.08);
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:12px;
+    }
+
+    .sl-modal-head h2{
+      margin:0;
+      font-size:1.2rem;
+    }
+
+    .sl-close{
+      border:1px solid rgba(30,181,171,.28);
+      background:#fff;
+      color:#0b3348;
+      border-radius:999px;
+      padding:8px 13px;
+      font-weight:850;
+      cursor:pointer;
+    }
+
+    .sl-modal-body{
+      padding:22px;
+    }
+
+    .sl-date-row{
+      margin-bottom:18px;
+    }
+
+    .sl-date-row label{
+      display:block;
+      margin-bottom:8px;
+      color:#31516a;
+      font-size:.8rem;
+      font-weight:950;
+      letter-spacing:.09em;
+      text-transform:uppercase;
+    }
+
+    #sl-tele-date{
+      width:100%;
+      height:48px;
+      border:1px solid rgba(11,34,57,.15);
+      border-radius:12px;
+      padding:0 14px;
+      color:#0b3348;
+      font-size:1rem;
+    }
+
+    .sl-slots{
+      display:grid;
+      grid-template-columns:repeat(3,1fr);
+      gap:10px;
+      margin-top:12px;
+    }
+
+    .sl-slot{
+      height:44px;
+      border-radius:12px;
+      border:1px solid rgba(30,181,171,.38);
+      background:#eafffd;
+      color:#0b3348;
+      font-weight:950;
+      cursor:pointer;
+    }
+
+    .sl-slot:hover{
+      background:var(--teal);
+      color:#fff;
+    }
+
+    .sl-no-slots{
+      grid-column:1 / -1;
+      padding:15px;
+      border-radius:14px;
+      border:1px solid rgba(30,181,171,.22);
+      background:#f4fffe;
+      color:#42657c;
+      line-height:1.5;
+    }
+
+    .sl-modal-foot{
+      margin-top:16px;
+      color:#5e7688;
+      line-height:1.45;
+      font-size:.92rem;
+    }
+
+    footer{
+      padding:32px 0;
+      color:#5d7485;
+      border-top:1px solid rgba(11,34,57,.08);
+      background:#fff;
+      font-size:.92rem;
+    }
+
+    @media(max-width:760px){
+      html,
+      body{
+        overflow-x:hidden;
+      }
+
+      .sl-container{
+        width:calc(100% - 24px);
+      }
+
+      .sl-header-inner{
+        min-height:auto;
+        padding:10px 0 8px;
+        gap:10px;
+      }
+
+      .sl-logo img{
+        height:44px;
+      }
+
+      .sl-whatsapp{
+        min-height:36px;
+        padding:0 13px;
+        font-size:.78rem;
+      }
+
+      .sl-nav{
+        order:3;
+        width:100%;
+        display:flex;
+        gap:16px;
+        overflow-x:auto;
+        white-space:nowrap;
+        padding:6px 2px 2px;
+        scrollbar-width:none;
+        font-size:.88rem;
+      }
+
+      .sl-nav::-webkit-scrollbar{
+        display:none;
+      }
+
+      .sl-hero{
+        padding:28px 0 12px;
+      }
+
+      .sl-hero-grid{
+        grid-template-columns:1fr;
+        gap:18px;
+      }
+
+      .sl-kicker{
+        font-size:.68rem;
+        letter-spacing:.10em;
+        padding:6px 10px;
+      }
+
+      h1{
+        font-size:clamp(2rem,11.4vw,2.95rem);
+        line-height:1;
+        letter-spacing:-.045em;
+        margin:14px 0 12px;
+      }
+
+      .sl-lead{
+        font-size:.98rem;
+        line-height:1.52;
+      }
+
+      .sl-hero-actions{
+        margin-top:18px;
+      }
+
+      .sl-primary-btn,
+      .sl-secondary-btn{
+        width:100%;
+        min-height:44px;
+      }
+
+      .sl-side-card{
+        padding:18px;
+        border-radius:22px;
+        box-shadow:0 16px 36px rgba(8,24,41,.07);
+      }
+
+      .sl-side-card h2{
+        font-size:1.18rem;
+      }
+
+      .sl-side-card p{
+        font-size:.94rem;
+      }
+
+      .sl-mode-grid{
+        grid-template-columns:1fr 1fr 1fr;
+        gap:8px;
+      }
+
+      .sl-mode{
+        min-height:70px;
+        padding:10px 8px;
+        border-radius:15px;
+        font-size:.82rem;
+        line-height:1.1;
+      }
+
+      .sl-dot{
+        width:12px;
+        height:12px;
+        box-shadow:0 0 0 4px rgba(30,181,171,.12);
+      }
+
+      .sl-search-section{
+        padding:12px 0 44px;
+      }
+
+      .sl-search-box{
+        padding:16px;
+        border-radius:20px;
+        margin-bottom:16px;
+      }
+
+      .sl-filter-grid{
+        grid-template-columns:1fr;
+        gap:12px;
+      }
+
+      .sl-search-btn{
+        width:100%;
+      }
+
+      .sl-list-title{
+        margin:18px 0 10px;
+      }
+
+      .sl-doctor-card{
+        grid-template-columns:1fr;
+        gap:18px;
+        padding:18px;
+        border-radius:20px;
+      }
+
+      .sl-doctor-main{
+        align-items:flex-start;
+        gap:14px;
+      }
+
+      .sl-avatar{
+        width:68px;
+        height:68px;
+        min-width:68px;
+        font-size:1.2rem;
+      }
+
+      .sl-doctor-name{
+        font-size:1.12rem;
+        line-height:1.18;
+      }
+
+      .sl-doctor-meta{
+        font-size:.9rem;
+        line-height:1.35;
+      }
+
+      .sl-badge{
+        font-size:.76rem;
+        padding:5px 8px;
+      }
+
+      .sl-doctor-note{
+        font-size:.92rem;
+      }
+
+      .sl-request-btn{
+        height:46px;
+      }
+
+      .sl-info-strip{
+        margin-top:16px;
+        padding:14px 16px;
+        font-size:.92rem;
+      }
+
+      .sl-modal-backdrop{
+        align-items:flex-end;
+        padding:10px;
+      }
+
+      .sl-modal{
+        width:100%;
+        max-height:92vh;
+        border-radius:22px 22px 18px 18px;
+        overflow-y:auto;
+      }
+
+      .sl-modal-head{
+        padding:14px 16px;
+      }
+
+      .sl-modal-head h2{
+        font-size:1.02rem;
+      }
+
+      .sl-modal-body{
+        padding:16px;
+      }
+
+      .sl-slots{
+        grid-template-columns:repeat(2,1fr);
+        gap:9px;
+      }
+
+      .sl-slot{
+        height:42px;
+        border-radius:11px;
+        font-size:.92rem;
+      }
+
+      footer{
+        padding:24px 0;
+        font-size:.84rem;
+      }
+    }
+
+    @media(max-width:420px){
+      .sl-container{
+        width:calc(100% - 20px);
+      }
+
+      .sl-logo img{
+        height:40px;
+      }
+
+      .sl-whatsapp{
+        padding:0 11px;
+        font-size:.74rem;
+      }
+
+      .sl-mode-grid{
+        grid-template-columns:1fr;
+      }
+    }
+
+/* === SOPRO:CLINICAL_PHOTO_AND_SECOND_DOCTOR_FIX === */
+.sl-photo {
+  width:168px;
+  height:224px;
+  min-width:168px;
+  border-radius:20px;
+  overflow:hidden;
+  border:1px solid rgba(30,181,171,.24);
+  background:linear-gradient(135deg,rgba(30,181,171,.16),rgba(11,34,57,.08));
+  box-shadow:0 16px 36px rgba(8,24,41,.12);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+
+.sl-photo img {
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  object-position:center top;
+  display:block;
+}
+
+.sl-doctor-card + .sl-doctor-card {
+  margin-top:18px;
+}
+
+.sl-request-btn.is-disabled,
+.sl-request-btn:disabled {
+  cursor:not-allowed;
+  background:#f7fafb;
+  color:#60788a;
+  border-color:rgba(11,34,57,.12);
+}
+
+.sl-request-btn.is-disabled:hover,
+.sl-request-btn:disabled:hover {
+  background:#f7fafb;
+  color:#60788a;
+}
+
+@media(max-width:760px) {
+  .sl-photo,
+  .sl-avatar {
+    width:120px;
+    height:160px;
+    min-width:120px;
+    border-radius:16px;
+  }
+  .sl-avatar {
+    font-size:2rem;
+  }
+}
+
+
+/* === SOPRO:TELEMED_NO_SEARCH_FIX === */
+.telemedicina-no-search-marker {
+  display:none;
+}
+
+.sl-search-section {
+  padding-top: 6px;
+}
+
+.sl-list-title {
+  margin-top: 0;
+}
+
+</style>
+  <link rel="stylesheet" href="/assets/sopro-visual-system-v3.css?v=visual-v3">
+<style>
+
+/* === SOPRO:GOOGLE_MEET_DOWNLOAD_LINK === */
+.sl-google-meet-download {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+  min-height: 46px !important;
+  max-width: 330px !important;
+  padding: 8px 14px !important;
+  border-radius: 999px !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(30,181,171,.24) !important;
+  color: #0b2239 !important;
+  text-decoration: none !important;
+  box-shadow: 0 8px 20px rgba(8,24,41,.055) !important;
+}
+
+.sl-google-meet-download:hover {
+  border-color: rgba(30,181,171,.48) !important;
+  transform: translateY(-1px) !important;
+}
+
+.sl-google-meet-icon {
+  width: 34px !important;
+  height: 34px !important;
+  min-width: 34px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border-radius: 12px !important;
+  background: #f6fbfc !important;
+}
+
+.sl-google-meet-icon svg {
+  width: 27px !important;
+  height: 27px !important;
+  display: block !important;
+}
+
+.sl-google-meet-text {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 1px !important;
+  min-width: 0 !important;
+}
+
+.sl-google-meet-text strong {
+  font-size: .96rem !important;
+  line-height: 1.1 !important;
+  font-weight: 900 !important;
+  color: #0b2239 !important;
+}
+
+.sl-google-meet-text small {
+  font-size: .78rem !important;
+  line-height: 1.2 !important;
+  font-weight: 650 !important;
+  color: #58748a !important;
+}
+
+@media (max-width: 760px) {
+  .sl-google-meet-download {
+    width: 100% !important;
+    max-width: 100% !important;
+    justify-content: flex-start !important;
+  }
+
+  .sl-google-meet-text small {
+    font-size: .76rem !important;
+  }
+}
+
+</style>
+
+
+<style id="sopro-desktop-menu-standard-v1">
+/* === SOPRO: menu superior desktop padronizado === */
+@media (min-width: 961px) {
+  header nav a,
+  .sl-header nav a,
+  .sl-nav a,
+  .sl-main-nav a,
+  .sl-nav-link {
+    color: #536a7d !important;
+    font-weight: 600 !important;
+    font-size: 0.95rem !important;
+    letter-spacing: 0 !important;
+    text-decoration: none !important;
+  }
+
+  header nav a:hover,
+  .sl-header nav a:hover,
+  .sl-nav a:hover,
+  .sl-main-nav a:hover,
+  .sl-nav-link:hover {
+    color: #0f8f87 !important;
+    font-weight: 600 !important;
+  }
+
+  header nav a[aria-current="page"],
+  header nav a.active,
+  .sl-header nav a[aria-current="page"],
+  .sl-header nav a.active,
+  .sl-nav a[aria-current="page"],
+  .sl-nav a.active,
+  .sl-main-nav a[aria-current="page"],
+  .sl-main-nav a.active {
+    color: #536a7d !important;
+    font-weight: 600 !important;
+  }
+
+  /* Mantém o botão verde do WhatsApp destacado, sem ser afetado pelo menu */
+  header a[href*="whatsapp"],
+  header a[href*="wa.me"],
+  header a[href*="api.whatsapp.com"],
+  .sl-whatsapp,
+  .sl-nav-cta {
+    color: #ffffff !important;
+    font-weight: 800 !important;
+  }
+
+  /* Mantém Instagram como ícone, sem herdar texto do menu */
+  header a[href*="instagram.com"] {
+    color: #c13584 !important;
+    font-weight: 600 !important;
+  }
+}
+</style>
+
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css" integrity="sha384-RkASv+6KfBMW9eknReJIJ6b3UnjKOKC5bOUaNgIY778NFbQ8MtWq9Lr/khUgqtTt" crossorigin="anonymous" referrerpolicy="no-referrer">
+
+  <!-- SOPRO:ANALYTICS_START -->
+  <script src="/assets/analytics.js?v=privacidade-20261216"></script>
+  <!-- SOPRO:ANALYTICS_END -->
+</head>
+
+<body class="sl-editorial">
+  <header class="sl-header"><div class="sl-header-in"><a aria-label="SoproLife — início" class="sl-brand" href="/"><img alt="SoproLife" height="70" src="/img/logo-tight.png" width="150"/></a><nav aria-label="Navegação principal" class="sl-main-nav"><a href="/conheca/">A SoproLife</a><a href="/espirometria-rio-de-janeiro/">Espirometria</a><a href="/#onde-atendemos">Onde atendemos</a><a href="/resultados/">Resultados</a></nav><a class="sl-nav-cta" href="/#agendamento">Agendar exame ↗</a></div></header>
+
+  <main>
+    <section class="sl-hero">
+      <div class="sl-container sl-hero-grid">
+        <div>
+          <span class="sl-kicker">Telemedicina respiratória</span>
+          <h1>Consulta médica online para <span>avaliar sua respiração</span></h1>
+          <p class="sl-lead">
+            Atendimento por telemedicina para orientação médica, avaliação de sintomas respiratórios e solicitação de espirometria quando houver indicação clínica.
+          </p>
+          <div class="sl-hero-actions">
+            <a class="sl-primary-btn" href="#profissional">Ver profissional</a>
+            <a class="sl-google-meet-download" href="https://support.google.com/meet/answer/12387350?hl=pt-BR" target="_blank" rel="noopener noreferrer" aria-label="Baixar Google Meet para a consulta online">
+  <span class="sl-google-meet-icon" aria-hidden="true">
+    <svg viewBox="0 0 64 64" focusable="false">
+      <rect x="10" y="16" width="32" height="32" rx="8" fill="#ffffff"/>
+      <path d="M18 16h16a8 8 0 0 1 8 8v8H18z" fill="#00AC47"/>
+      <path d="M18 32h24v8a8 8 0 0 1-8 8H18z" fill="#00832D"/>
+      <path d="M10 24a8 8 0 0 1 8-8v32a8 8 0 0 1-8-8z" fill="#FFBA00"/>
+      <path d="M42 26l12-7c2-1.2 4 .2 4 2.5v21c0 2.3-2 3.7-4 2.5l-12-7z" fill="#00AC47"/>
+      <path d="M18 16h16a8 8 0 0 1 8 8v4H18z" fill="#EA4335"/>
+      <path d="M18 36h24v4a8 8 0 0 1-8 8H18z" fill="#4285F4"/>
+    </svg>
+  </span>
+  <span class="sl-google-meet-text">
+    <strong>Google Meet</strong>
+    <small>Baixe o app para a consulta online.</small>
+  </span>
+</a>
+          </div>
+        </div>
+
+        <aside class="sl-side-card">
+          <h2>Como funciona</h2>
+          <p>
+            O paciente agenda um horário, realiza a teleconsulta e recebe orientação médica. Caso seja necessário, a médica pode solicitar espirometria simples ou com broncodilatador.
+          </p>
+          <div class="sl-mode-grid">
+            <div class="sl-mode"><span class="sl-dot"></span> Avaliação</div>
+            <div class="sl-mode"><span class="sl-dot"></span> Orientação</div>
+            <div class="sl-mode"><span class="sl-dot"></span> Exame se indicado</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="sl-search-section" id="profissional">
+      <div class="sl-container">
+        <h2 class="sl-list-title"><span id="profissionais"></span>Profissionais disponíveis</h2>
+
+        <article class="sl-doctor-card">
+          <div class="sl-doctor-main">
+            <div class="sl-photo">
+                <img src="/img/dra-carla-ferreira.jpg?v=20260528" alt="Dra. Carla Ferreira">
+              </div>
+            <div>
+              <h3 class="sl-doctor-name">Dra. Carla Ferreira</h3>
+              <div class="sl-doctor-meta">
+                Médica especialista em Clínica Médica — RQE 59839<br>
+                Residente de Pneumologia • CRM-RJ 126883-0
+              </div>
+              <div class="sl-badges">
+                <span class="sl-badge">Telemedicina</span>
+                <span class="sl-badge">Clínica médica</span>
+                <span class="sl-badge">Avaliação respiratória</span>
+              </div>
+              <p class="sl-doctor-note">
+                Consulta online para avaliação de sintomas respiratórios, orientação clínica e solicitação de espirometria quando houver indicação.
+              </p>
+            </div>
+          </div>
+
+          <div class="sl-schedule-panel">
+            <div class="sl-hours-box">
+              <strong>Horários de atendimento</strong>
+              Segunda a quinta: 16:00 às 20:00<br>
+              Sábado: 09:00 às 18:00<br>
+              Sexta e domingo: fechado
+            </div>
+            <button class="sl-request-btn" type="button" data-open-telemed data-doctor="carla">
+              Solicitar horário
+            </button>
+            <div class="sl-small-note">
+              A confirmação do horário é feita pelo WhatsApp da Sopro Life.
+            </div>
+          </div>
+        </article>
+
+
+        <article class="sl-doctor-card">
+          <div class="sl-doctor-main">
+            <div class="sl-photo">
+                <img src="/img/dra-vanessa-silva-vaz.webp?v=20260610" alt="Dra. Vanessa Silva Vaz">
+              </div>
+            <div>
+              <h3 class="sl-doctor-name">Dra. Vanessa Silva Vaz</h3>
+              <div class="sl-doctor-meta">
+                Médica • CRM 1143557-RJ
+              </div>
+              <div class="sl-badges">
+                <span class="sl-badge">Telemedicina</span>
+                <span class="sl-badge">Avaliação respiratória</span>
+              </div>
+              <p class="sl-doctor-note">
+                Consulta online para avaliação de sintomas respiratórios, orientação clínica e solicitação de espirometria quando houver indicação.
+              </p>
+            </div>
+          </div>
+
+          <div class="sl-schedule-panel">
+            <div class="sl-hours-box">
+              <strong>Horários de atendimento</strong>
+              Segunda, terça, quarta e sexta: 16:00 às 20:00<br>
+              Quinta-feira: 08:00 às 20:00<br>
+              Sábado e domingo: fechado
+            </div>
+            <button class="sl-request-btn" type="button" data-open-telemed data-doctor="vanessa">
+              Solicitar horário
+            </button>
+            <div class="sl-small-note">
+              A confirmação do horário é feita pelo WhatsApp da Sopro Life.
+            </div>
+          </div>
+        </article>
+
+
+        <article class="sl-doctor-card">
+          <div class="sl-doctor-main">
+            <div class="sl-avatar" aria-hidden="true">AC</div>
+            <div>
+              <h3 class="sl-doctor-name">Dra. Ana Cristina do Nascimento Cunha</h3>
+              <div class="sl-doctor-meta">
+                Médica Especialista em Pneumologia — RQE 58224<br>
+                Médica • CRM 623075-RJ
+              </div>
+              <div class="sl-badges">
+                <span class="sl-badge">Telemedicina</span>
+                <span class="sl-badge">Pneumologia</span>
+                <span class="sl-badge">Avaliação respiratória</span>
+              </div>
+              <p class="sl-doctor-note">
+                Consulta online para avaliação de sintomas respiratórios, orientação clínica e solicitação de espirometria quando houver indicação.
+              </p>
+            </div>
+          </div>
+
+          <div class="sl-schedule-panel">
+            <div class="sl-hours-box">
+              <strong>Agenda online</strong>
+              Sem horários disponíveis no momento.
+            </div>
+            <button class="sl-request-btn is-disabled" type="button" disabled>
+              Sem horários disponíveis
+            </button>
+            <div class="sl-small-note">
+              A agenda online da Dra. Ana ainda não está liberada.
+            </div>
+          </div>
+        </article>
+
+
+        <div class="sl-info-strip">
+          <strong>Importante:</strong> a teleconsulta não substitui atendimento de urgência. Em falta de ar intensa, dor no peito, lábios arroxeados, confusão mental ou piora rápida, procure emergência.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="sl-modal-backdrop" id="sl-tele-modal" aria-hidden="true">
+    <div class="sl-modal" role="dialog" aria-modal="true" aria-labelledby="sl-tele-title">
+      <div class="sl-modal-head">
+        <h2 id="sl-tele-title">Solicitar horário de telemedicina</h2>
+        <button class="sl-close" type="button" data-close-telemed>Fechar</button>
+      </div>
+      <div class="sl-modal-body">
+        <div class="sl-date-row">
+          <label for="sl-tele-date">Data</label>
+          <input id="sl-tele-date" name="data" type="text" inputmode="none" autocomplete="off" placeholder="dd/mm/aaaa">
+        </div>
+
+        <strong>Horários disponíveis</strong>
+        <div class="sl-slots" id="sl-tele-slots"></div>
+
+        <p class="sl-modal-foot" id="sl-tele-hint">
+          Selecione uma data. Segunda a quinta há horários entre 16:00 e 20:00. Aos sábados, entre 09:00 e 18:00.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <div class="sl-container">
+      Sopro Life Diagnósticos e Soluções em Saúde • Telemedicina médica respiratória • Rio de Janeiro
+    </div>
+  </footer>
+
+  <script>
+    (function(){
+      var phone = "5521998901775";
+      var modal = document.getElementById("sl-tele-modal");
+      var dateEl = document.getElementById("sl-tele-date");
+      var slotsEl = document.getElementById("sl-tele-slots");
+      var titleEl = document.getElementById("sl-tele-title");
+      var hintEl = document.getElementById("sl-tele-hint");
+
+      function halfHourSlots(startH, endH){
+        var out = [];
+        for(var h = startH; h <= endH; h++){
+          out.push((h < 10 ? "0" : "") + h + ":00");
+          if(h < endH) out.push((h < 10 ? "0" : "") + h + ":30");
+        }
+        return out;
+      }
+
+      var DOCTORS = {
+        carla: {
+          name: "Dra. Carla Ferreira",
+          hint: "Selecione uma data. Segunda a quinta há horários entre 16:00 e 20:00. Aos sábados, entre 09:00 e 18:00.",
+          noSlots: "Escolha segunda a quinta ou sábado.",
+          slots: function(day){
+            if(day >= 1 && day <= 4) return halfHourSlots(16, 20);
+            if(day === 6) return halfHourSlots(9, 18);
+            return [];
+          }
+        },
+        vanessa: {
+          name: "Dra. Vanessa Silva Vaz",
+          hint: "Selecione uma data. Às quintas-feiras há horários entre 08:00 e 20:00. Segunda, terça, quarta e sexta: 16:00 às 20:00.",
+          noSlots: "Escolha um dia útil (segunda a sexta).",
+          slots: function(day){
+            if(day === 4) return halfHourSlots(8, 20);
+            if(day === 1 || day === 2 || day === 3 || day === 5) return halfHourSlots(16, 20);
+            return [];
+          }
+        }
+      };
+
+      var currentDoctor = DOCTORS.carla;
+
+      function ensureDatePicker(){
+        if(!window.flatpickr || dateEl._flatpickr) return;
+        flatpickr(dateEl, {
+          locale: {
+            ...flatpickr.l10ns.pt,
+            firstDayOfWeek: 0
+          },
+          dateFormat: "Y-m-d",
+          altInput: true,
+          altFormat: "d/m/Y",
+          minDate: isoToday(0),
+          maxDate: isoToday(45),
+          disableMobile: true,
+          allowInput: false,
+          monthSelectorType: "dropdown",
+          static: true,
+          appendTo: modal.querySelector(".sl-modal-body") || modal,
+          onChange: function(){ renderSlots(); },
+          onReady: function(selectedDates, dateStr, instance){
+            if(instance.altInput){
+              instance.altInput.setAttribute('placeholder', 'dd/mm/aaaa');
+              instance.altInput.setAttribute('aria-label', 'Data no formato dia, mês e ano');
+            }
+          }
+        });
+      }
+
+      function isoToday(offsetDays){
+        var d = new Date();
+        d.setDate(d.getDate() + (offsetDays || 0));
+        return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+      }
+
+      function parseLocalDate(iso){
+        if(!iso) return null;
+        var parts = iso.split("-");
+        if(parts.length !== 3) return null;
+        return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      }
+
+      function formatBR(iso){
+        if(!iso) return "";
+        var parts = iso.split("-");
+        if(parts.length !== 3) return iso;
+        return parts[2] + "/" + parts[1] + "/" + parts[0];
+      }
+
+      function slotsForDate(iso){
+        var d = parseLocalDate(iso);
+        if(!d) return [];
+        return currentDoctor.slots(d.getDay());
+      }
+
+      function renderSlots(){
+        var slots = slotsForDate(dateEl.value);
+        slotsEl.innerHTML = "";
+
+        if(!slots.length){
+          var box = document.createElement("div");
+          box.className = "sl-no-slots";
+          box.innerHTML = "<strong>Sem horários disponíveis nesta data.</strong><br>" + currentDoctor.noSlots;
+          slotsEl.appendChild(box);
+          return;
+        }
+
+        slots.forEach(function(time){
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sl-slot";
+          btn.textContent = time;
+          btn.addEventListener("click", function(){
+            var msg = "Olá! Gostaria de agendar uma teleconsulta médica respiratória pela Sopro Life.\n\n"
+              + "Profissional: " + currentDoctor.name + "\n"
+              + "Data: " + formatBR(dateEl.value) + "\n"
+              + "Horário: " + time + "\n\n"
+              + "Motivo: avaliação respiratória e orientação médica.";
+            window.open("https://api.whatsapp.com/send?phone=" + phone + "&text=" + encodeURIComponent(msg), "_blank", "noopener");
+          });
+          slotsEl.appendChild(btn);
+        });
+      }
+
+      function openModal(e){
+        var key = e && e.currentTarget && e.currentTarget.getAttribute("data-doctor");
+        currentDoctor = DOCTORS[key] || DOCTORS.carla;
+        if(titleEl) titleEl.textContent = "Solicitar horário — " + currentDoctor.name;
+        if(hintEl) hintEl.textContent = currentDoctor.hint;
+        modal.classList.add("is-open");
+        modal.setAttribute("aria-hidden", "false");
+        ensureDatePicker();
+        if(dateEl._flatpickr){
+          if(!dateEl.value) dateEl._flatpickr.setDate(isoToday(0), false);
+        } else if(!dateEl.value){
+          dateEl.value = isoToday(0);
+        }
+        renderSlots();
+      }
+
+      function closeModal(){
+        modal.classList.remove("is-open");
+        modal.setAttribute("aria-hidden", "true");
+      }
+
+      document.querySelectorAll("[data-open-telemed]").forEach(function(btn){
+        btn.addEventListener("click", openModal);
+      });
+
+      document.querySelectorAll("[data-close-telemed]").forEach(function(btn){
+        btn.addEventListener("click", closeModal);
+      });
+
+      dateEl.addEventListener("change", renderSlots);
+
+      modal.addEventListener("click", function(e){
+        if(e.target === modal) closeModal();
+      });
+
+      document.addEventListener("keydown", function(e){
+        if(e.key === "Escape") closeModal();
+      });
+    })();
+  </script>
+
+
+<style id="sopro-flatpickr-ptbr-style">
+/* SOPRO:FLATPICKR_PTBR_STYLE */
+.flatpickr-calendar{
+  border-radius:18px !important;
+  border:1px solid rgba(30,181,171,.26) !important;
+  box-shadow:0 18px 42px rgba(8,24,41,.16) !important;
+  font-family:inherit !important;
+  overflow:hidden !important;
+}
+.flatpickr-months{
+  background:#ffffff !important;
+}
+.flatpickr-current-month.flatpickr-current-month .flatpickr-monthDropdown-months.flatpickr-current-month input.cur-year{
+  color:#0b2239 !important;
+  font-weight:800 !important;
+}
+.flatpickr-weekday{
+  color:#0b8f86 !important;
+  font-weight:800 !important;
+}
+.flatpickr-day{
+  border-radius:10px !important;
+  color:#16384f !important;
+}
+.flatpickr-day.today{
+  border-color:#1eb5ab !important;
+}
+.flatpickr-day.selected.flatpickr-day.startRange.flatpickr-day.endRange{
+  background:#1eb5ab !important;
+  border-color:#1eb5ab !important;
+  color:white !important;
+}
+.flatpickr-day:hover{
+  background:rgba(30,181,171,.13) !important;
+  border-color:rgba(30,181,171,.28) !important;
+}
+.flatpickr-day.disabled.flatpickr-day.disabled:hover{
+  color:#b6c4ce !important;
+  background:#f1f5f7 !important;
+}
+.flatpickr-calendar .flatpickr-prev-month.flatpickr-calendar .flatpickr-next-month{
+  color:#0b2239 !important;
+  fill:#0b2239 !important;
+}
+</style>
+
+
+<script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js" integrity="sha384-5JqMv4L/Xa0hfvtF06qboNdhvuYXUku9ZrhZh3bSk8VXF0A/RuSLHpLsSV9Zqhl6" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/pt.js" integrity="sha384-agbVpcY312cNMSL1b3CUo060bj9FmbwUX8HUCNSE17+jOU/en4yz3w9ro9IWVusF" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+
+<style id="soprolife-mobile-header-final-v5">
+/* === SOPRO:MOBILE_HEADER_FINAL_V5 === */
+/* Mobile: logo maior + Instagram + WhatsApp. Menu textual escondido. */
+@media (max-width: 960px) {
+
+  html body header nav,
+  html body header .sl-nav,
+  html body header .sl-main-nav,
+  html body .sl-header nav,
+  html body .sl-header .sl-nav,
+  html body .sl-header .sl-main-nav,
+  html body nav[aria-label="Menu principal"] {
+    display: none !important;
+    visibility: hidden !important;
+    height: 0 !important;
+    max-height: 0 !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  html body header,
+  html body .sl-header,
+  html body header.sl-header {
+    min-height: 98px !important;
+    height: 98px !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  html body header .sl-container,
+  html body .sl-header .sl-container,
+  html body .sl-header-in,
+  html body .sl-header-inner {
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 98px !important;
+    height: 98px !important;
+    padding: 8px 12px !important;
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 7px !important;
+  }
+
+  html body header .sl-logo,
+  html body header .sl-brand,
+  html body .sl-header .sl-logo,
+  html body .sl-header .sl-brand,
+  html body header a[aria-label*="Sopro"],
+  html body header a[href="/"] {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+  }
+
+  html body header .sl-logo img,
+  html body header .sl-brand img,
+  html body .sl-header .sl-logo img,
+  html body .sl-header .sl-brand img,
+  html body header img[src*="logo"] {
+    width: clamp(188px, 45vw, 238px) !important;
+    height: auto !important;
+    max-height: 82px !important;
+    object-fit: contain !important;
+    display: block !important;
+  }
+
+  /* Instagram visível e padronizado no mobile */
+  html body header a[href*="instagram.com"],
+  html body .sl-header a[href*="instagram.com"],
+  html body header .sl-header-instagram,
+  html body header .sl-social-link--instagram,
+  html body .sl-header .sl-header-instagram,
+  html body .sl-header .sl-social-link--instagram {
+    display: inline-flex !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    flex: 0 0 42px !important;
+    width: 42px !important;
+    min-width: 42px !important;
+    max-width: 42px !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    max-height: 42px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    background: #ffffff !important;
+    border: 1.5px solid #f4b3c7 !important;
+    box-shadow: 0 8px 18px rgba(11, 34, 57, .06) !important;
+    overflow: hidden !important;
+  }
+
+  html body header a[href*="instagram.com"] svg,
+  html body .sl-header a[href*="instagram.com"] svg,
+  html body header .sl-header-instagram svg,
+  html body .sl-header .sl-header-instagram svg {
+    width: 21px !important;
+    height: 21px !important;
+    display: block !important;
+  }
+
+  html body header a[href*="instagram.com"] svg rect,
+  html body header a[href*="instagram.com"] svg circle,
+  html body .sl-header a[href*="instagram.com"] svg rect,
+  html body .sl-header a[href*="instagram.com"] svg circle {
+    fill: none !important;
+    stroke: #c13584 !important;
+    stroke-width: 1.9 !important;
+  }
+
+  /* WhatsApp compacto para caber com logo e Instagram */
+  html body header .sl-whatsapp,
+  html body header .sl-nav-cta,
+  html body .sl-header .sl-whatsapp,
+  html body .sl-header .sl-nav-cta,
+  html body header a[href*="whatsapp"],
+  html body header a[href*="wa.me"],
+  html body header a[href*="api.whatsapp.com"] {
+    flex: 0 0 auto !important;
+    min-width: 126px !important;
+    max-width: 138px !important;
+    height: 46px !important;
+    padding: 0 14px !important;
+    border-radius: 999px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    font-size: 0 !important;
+  }
+
+  html body header .sl-whatsapp svg,
+  html body header .sl-nav-cta svg,
+  html body header a[href*="whatsapp"] svg,
+  html body header a[href*="wa.me"] svg,
+  html body header a[href*="api.whatsapp.com"] svg {
+    display: none !important;
+  }
+
+  html body header .sl-whatsapp::before,
+  html body header .sl-nav-cta::before,
+  html body header a[href*="whatsapp"]::before,
+  html body header a[href*="wa.me"]::before,
+  html body header a[href*="api.whatsapp.com"]::before {
+    content: "WhatsApp" !important;
+    font-size: 1rem !important;
+    line-height: 1 !important;
+    font-weight: 900 !important;
+    color: #ffffff !important;
+  }
+}
+
+@media (max-width: 390px) {
+  html body header,
+  html body .sl-header,
+  html body header.sl-header {
+    min-height: 92px !important;
+    height: 92px !important;
+  }
+
+  html body header .sl-container,
+  html body .sl-header .sl-container,
+  html body .sl-header-in,
+  html body .sl-header-inner {
+    min-height: 92px !important;
+    height: 92px !important;
+    padding: 7px 10px !important;
+    gap: 6px !important;
+  }
+
+  html body header .sl-logo img,
+  html body header .sl-brand img,
+  html body .sl-header .sl-logo img,
+  html body .sl-header .sl-brand img,
+  html body header img[src*="logo"] {
+    width: clamp(168px, 44vw, 206px) !important;
+    height: auto !important;
+    max-height: 76px !important;
+  }
+
+  html body header a[href*="instagram.com"],
+  html body .sl-header a[href*="instagram.com"],
+  html body header .sl-header-instagram,
+  html body .sl-header .sl-header-instagram {
+    flex-basis: 39px !important;
+    width: 39px !important;
+    min-width: 39px !important;
+    max-width: 39px !important;
+    height: 39px !important;
+    min-height: 39px !important;
+    max-height: 39px !important;
+  }
+
+  html body header .sl-whatsapp,
+  html body header .sl-nav-cta,
+  html body .sl-header .sl-whatsapp,
+  html body .sl-header .sl-nav-cta,
+  html body header a[href*="whatsapp"],
+  html body header a[href*="wa.me"],
+  html body header a[href*="api.whatsapp.com"] {
+    min-width: 112px !important;
+    max-width: 124px !important;
+    height: 42px !important;
+    padding: 0 11px !important;
+  }
+
+  html body header .sl-whatsapp::before,
+  html body header .sl-nav-cta::before,
+  html body header a[href*="whatsapp"]::before,
+  html body header a[href*="wa.me"]::before,
+  html body header a[href*="api.whatsapp.com"]::before {
+    font-size: .92rem !important;
+  }
+}
+
+/* Desktop: mantém submenu de contato com e-mail */
+@media (min-width: 961px) {
+  .sl-has-sub,
+  .sl-contact-wrap {
+    position: relative !important;
+    display: inline-flex !important;
+    align-items: center !important;
+  }
+
+  .sl-submenu {
+    display: none !important;
+    position: absolute !important;
+    top: calc(100% + 14px) !important;
+    right: 0 !important;
+    min-width: 245px !important;
+    padding: 10px !important;
+    border-radius: 14px !important;
+    background: #ffffff !important;
+    border: 1px solid rgba(11,34,57,.10) !important;
+    box-shadow: 0 18px 38px rgba(11,34,57,.12) !important;
+    z-index: 9999 !important;
+  }
+
+  .sl-submenu::before {
+    content: "" !important;
+    position: absolute !important;
+    top: -14px !important;
+    left: 0 !important;
+    right: 0 !important;
+    height: 14px !important;
+  }
+
+  .sl-has-sub:hover .sl-submenu,
+  .sl-has-sub:focus-within .sl-submenu,
+  .sl-contact-wrap:hover .sl-submenu,
+  .sl-contact-wrap:focus-within .sl-submenu {
+    display: block !important;
+  }
+
+  .sl-submenu a {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    padding: 10px 12px !important;
+    border-radius: 10px !important;
+    text-decoration: none !important;
+    color: #0b3348 !important;
+    font-weight: 750 !important;
+    font-size: .9rem !important;
+    white-space: nowrap !important;
+  }
+
+  .sl-submenu a:hover {
+    background: rgba(30,181,171,.10) !important;
+    color: #07857d !important;
+  }
+}
+</style>
+
+
+<script id="soprolife-contact-submenu-final-v5">
+(function(){
+  function ensureContactSubmenu(){
+    var links = document.querySelectorAll('header nav a, .sl-main-nav a, .sl-nav a');
+    links.forEach(function(a){
+      var text = (a.textContent || '').trim().toLowerCase();
+      if(text !== 'contato') return;
+
+      var parent = a.parentElement;
+      if(parent && (parent.classList.contains('sl-has-sub') || parent.classList.contains('sl-contact-wrap'))) return;
+      if(parent && parent.querySelector && parent.querySelector('.sl-submenu')) return;
+
+      var wrap = document.createElement('div');
+      wrap.className = 'sl-contact-wrap sl-has-sub';
+
+      a.classList.add('sl-nav-link');
+      a.setAttribute('href', '/#contato');
+      a.setAttribute('aria-haspopup', 'true');
+
+      var submenu = document.createElement('div');
+      submenu.className = 'sl-submenu';
+      submenu.setAttribute('role', 'menu');
+      submenu.setAttribute('aria-label', 'Contato');
+      submenu.innerHTML = '<a href="mailto:contato@soprolife.com.br" role="menuitem">✉ contato@soprolife.com.br</a>';
+
+      parent.insertBefore(wrap, a);
+      wrap.appendChild(a);
+      wrap.appendChild(submenu);
+    });
+  }
+
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', ensureContactSubmenu);
+  } else {
+    ensureContactSubmenu();
+  }
+})();
+</script>
+<style id="soprolife-telemed-whatsapp-newline-final-v2-style">
+.sl-slot.is-selected,
+.sl-tele-slot.is-selected,
+button.sopro-telemed-time-selected {
+  background: #1eb5ab !important;
+  color: #ffffff !important;
+  border-color: #1eb5ab !important;
+  box-shadow: 0 10px 22px rgba(30,181,171,.24) !important;
+}
+</style>
+<script id="soprolife-telemed-whatsapp-newline-final-v2">
+(function(){
+  const SOPRO_PHONE = "5521998901775";
+  const NL = String.fromCharCode(10);
+
+  function norm(txt){
+    return (txt || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function formatDateBR(value){
+    if (!value) return "";
+    value = String(value).trim();
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      const parts = value.split("-");
+      return parts[2] + "/" + parts[1] + "/" + parts[0];
+    }
+
+    return value;
+  }
+
+  function findDoctorName(el){
+    const card = el.closest("article, .sl-doctor-card, .doctor-card, .sl-provider-card, .card, section, div");
+
+    if (card) {
+      const nameEl = card.querySelector(".sl-doctor-name, [data-doctor-name], h3, h2");
+      if (nameEl && norm(nameEl.textContent).includes("dra")) {
+        return nameEl.textContent.trim().replace(/\s+/g, " ");
+      }
+    }
+
+    const pageName = document.querySelector(".sl-doctor-name, [data-doctor-name]");
+    if (pageName) {
+      return pageName.textContent.trim().replace(/\s+/g, " ");
+    }
+
+    return "Profissional da Sopro Life";
+  }
+
+  function getSelectedDate(btn){
+    const scope = btn.closest("[role='dialog'], .sl-modal, .modal, section") || document;
+    const input = scope.querySelector("#sl-tele-date, input[type='date']")
+      || document.getElementById("sl-tele-date")
+      || document.querySelector("input[type='date']");
+    return input && input.value ? formatDateBR(input.value) : "a combinar";
+  }
+
+  function buildMessage(doctor, date, time){
+    return [
+      "Olá! Gostaria de agendar uma teleconsulta médica respiratória pela Sopro Life.",
+      "",
+      "Profissional: " + doctor,
+      "Data: " + date,
+      "Horário: " + time,
+      "",
+      "Motivo: avaliação respiratória e orientação médica."
+    ].join(NL);
+  }
+
+  function fixWhatsappUrl(url){
+    try {
+      const u = new URL(url, window.location.href);
+      const isWhats =
+        u.hostname.includes("whatsapp.com") ||
+        u.hostname.includes("wa.me");
+
+      if (!isWhats) return url;
+
+      const txt = u.searchParams.get("text");
+      if (txt) {
+        const clean = txt.replace(/\n/g, NL);
+        u.searchParams.set("text", clean);
+      }
+
+      return u.toString()
+        .replace(/%5Cn/gi, "%0A")
+        .replace(/%5C%6E/gi, "%0A");
+    } catch(e) {
+      return String(url)
+        .replace(/%5Cn/gi, "%0A")
+        .replace(/%5C%6E/gi, "%0A")
+        .replace(/\n/g, "%0A");
+    }
+  }
+
+  const originalOpen = window.open;
+  window.open = function(url, target, features){
+    return originalOpen.call(window, fixWhatsappUrl(url), target, features);
+  };
+
+  let currentDoctor = "";
+
+  document.addEventListener("click", function(e){
+    const trigger = e.target.closest("button, a");
+    if (!trigger) return;
+
+    const txt = norm(trigger.textContent);
+    if (
+      txt.includes("solicitar horario") ||
+      txt.includes("ver horarios") ||
+      txt.includes("agendar horario")
+    ) {
+      currentDoctor = findDoctorName(trigger);
+    }
+  }, true);
+
+  function prepareTimeButtons(root){
+    root.querySelectorAll("button").forEach(function(btn){
+      const txt = (btn.textContent || "").replace("✓", "").trim();
+
+      if (!/^\d{1,2}:\d{2}$/.test(txt)) return;
+      if (btn.dataset.soproNewlineFixed === "1") return;
+
+      const clean = btn.cloneNode(true);
+      clean.dataset.soproNewlineFixed = "1";
+      clean.type = "button";
+
+      clean.addEventListener("click", function(e){
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+
+        const time = (clean.textContent || "").replace("✓", "").trim();
+        const date = getSelectedDate(clean);
+        const doctor = currentDoctor || findDoctorName(clean);
+
+        const group = clean.closest(".sl-slots, .slots, .slot-grid, .sl-modal-body, [role='dialog']") || document;
+        group.querySelectorAll("button").forEach(function(other){
+          other.classList.remove("is-selected", "sopro-telemed-time-selected");
+        });
+
+        clean.classList.add("is-selected", "sopro-telemed-time-selected");
+
+        const msg = buildMessage(doctor, date, time);
+        const url = "https://api.whatsapp.com/send?phone=" + SOPRO_PHONE + "&text=" + encodeURIComponent(msg);
+
+        window.open(url, "_blank", "noopener");
+      }, true);
+
+      btn.replaceWith(clean);
+    });
+  }
+
+  document.addEventListener("click", function(e){
+    const a = e.target.closest("a[href]");
+    if (!a) return;
+
+    if (
+      a.href.includes("whatsapp.com") ||
+      a.href.includes("wa.me")
+    ) {
+      a.href = fixWhatsappUrl(a.href);
+    }
+  }, true);
+
+  function run(){
+    prepareTimeButtons(document);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", run);
+  } else {
+    run();
+  }
+
+  window.addEventListener("load", run);
+
+  const observer = new MutationObserver(function(mutations){
+    mutations.forEach(function(m){
+      m.addedNodes.forEach(function(node){
+        if (node.nodeType === 1) prepareTimeButtons(node);
+      });
+    });
+  });
+
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true
+  });
+})();
+</script>
+<link rel="stylesheet" href="/assets/sl-modern.css?v=m26-11">
+<script src="/assets/sl-modern.js?v=m26-11" defer></script>
+<link rel="stylesheet" href="/assets/sl-editorial.css?v=20260928-footer1">
+<aside class="ed-contact-bar" aria-label="Fale com a SoproLife"><div class="ed-contact-bar__inner"><p>Como podemos ajudar?</p><a href="https://api.whatsapp.com/send?phone=5521998901775&amp;text=Ol%C3%A1!%20Gostaria%20de%20informa%C3%A7%C3%B5es%20sobre%20o%20atendimento%20da%20SoproLife." target="_blank" rel="noopener">Falar no WhatsApp <span aria-hidden="true">↗</span></a></div></aside>
+<p class="sl-privacy-link" style="text-align:center;font-size:.85rem;margin:12px 16px 72px"><a href="/politica-de-privacidade/">Política de privacidade</a> · <a href="#" data-cookie-prefs>Preferências de cookies</a></p>
+</body>
+</html>
